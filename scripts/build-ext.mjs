@@ -15,7 +15,7 @@ import { build } from 'esbuild';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const dist = path.join(root, 'dist');
 const STATIC_FILES = ['manifest.json', 'popup.html'];
-const STATIC_DIR = root; // where STATIC_FILES live
+const STATIC_DIR = path.join(root, 'static'); // where STATIC_FILES live
 
 const rd = (p) => fs.readFileSync(path.join(root, p), 'utf8');
 

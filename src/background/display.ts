@@ -13,6 +13,43 @@ export interface ChromeLike {
   system?: { display?: { getInfo(): Promise<DisplayLike[]> } };
 }
 
-export function distToRect(_x: number, _y: number, _b: Bounds): number { throw new Error('not implemented'); }
-export async function resolveDisplay(_windowId: number, _chromeLike: ChromeLike): Promise<ResolvedDisplay | null> { throw new Error('not implemented'); }
-export async function safeResolve(_windowId: number | null | undefined, _chromeLike: ChromeLike): Promise<ResolvedDisplay | null> { throw new Error('not implemented'); }
+/** Squared distance from a point to a rectangle (0 when inside). */
+export function distToRect(x: number, y: number, b: Bounds): number {
+  const dx = Math.max(b.left - x, 0, x - (b.left + b.width));
+  const dy = Math.max(b.top - y, 0, y - (b.top + b.height));
+  return dx * dx + dy * dy;
+}
+
+export async function resolveDisplay(windowId: number, chromeLike: ChromeLike): Promise<ResolvedDisplay | null> {
+  const win = await chromeLike.windows.get(windowId);
+  // Minimized windows report off-screen/stale bounds on some platforms; don't guess.
+  if (!win || win.state === 'minimized') return null;
+  const displays = await chromeLike.system?.display?.getInfo();
+  if (!displays || !displays.length) return null;
+
+  const cx = (win.left || 0) + (win.width || 0) / 2;
+  const cy = (win.top || 0) + (win.height || 0) / 2;
+
+  let best: DisplayLike | null = null;
+  let bestDist = Infinity;
+  for (const d of displays) {
+    const dist = distToRect(cx, cy, d.bounds);
+    if (dist < bestDist) {
+      bestDist = dist;
+      best = d;
+      if (dist === 0) break;
+    }
+  }
+  if (!best) return null;
+  return { id: best.id, name: best.name || '', isPrimary: !!best.isPrimary, bounds: best.bounds };
+}
+
+export async function safeResolve(windowId: number | null | undefined, chromeLike: ChromeLike): Promise<ResolvedDisplay | null> {
+  try {
+    if (!chromeLike.system || !chromeLike.system.display) return null;
+    if (windowId === undefined || windowId === null || windowId < 0) return null;
+    return await resolveDisplay(windowId, chromeLike);
+  } catch (_) {
+    return null;
+  }
+}

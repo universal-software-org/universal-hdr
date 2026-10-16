@@ -17,5 +17,89 @@ export const SLIDERS = {
 
 export type SliderKey = keyof typeof SLIDERS;
 
-export function line(_parent: Element, _key: string, _value: string, _cls?: string): HTMLElement { throw new Error('not implemented'); }
-export function renderStatus(_frames: StatusFrame[], _root: HTMLElement): void { throw new Error('not implemented'); }
+export function line(parent: Element, key: string, value: string, cls?: string): HTMLElement {
+  const doc = parent.ownerDocument;
+  const d = doc.createElement('div');
+  d.className = 'status-line';
+  const k = doc.createElement('span');
+  k.className = 'k';
+  k.textContent = `${key}: `;
+  const v = doc.createElement('span');
+  if (cls) v.className = cls;
+  v.textContent = value;
+  d.append(k, v);
+  parent.appendChild(d);
+  return d;
+}
+
+export function renderStatus(frames: StatusFrame[], root: HTMLElement): void {
+  const doc = root.ownerDocument;
+  root.replaceChildren();
+
+  const [firstFrame] = frames;
+  if (!firstFrame) {
+    line(root, 'Page', 'extension not active on this page', 'warn');
+    return;
+  }
+
+  const first = frames.find((f) => f.gpu) || firstFrame;
+  const unsupported = frames.every((f) => !f.supported);
+  if (unsupported) {
+    line(root, 'WebGPU', firstFrame.gpuError || 'not available', 'bad');
+    return;
+  }
+
+  const gpu = first.gpu;
+  if (gpu) {
+    const name = [gpu.vendor, gpu.architecture || gpu.device, gpu.description].filter(Boolean).join(' / ');
+    line(root, 'GPU', name || 'unknown adapter');
+  } else {
+    line(root, 'GPU', 'not initialised yet (no video eligible)', 'warn');
+  }
+
+  const displayHdr = frames.some((f) => f.displayHdr);
+  const tone = frames.some((f) => f.overlays.some((o) => o.toneMapping));
+  const hdrAvail = frames.some((f) => f.hdrAvailable && f.overlays.length);
+  if (!displayHdr) line(root, 'Display HDR', 'off - Windows HDR is disabled, SDR output only', 'warn');
+  else line(root, 'Display HDR', 'on', 'ok');
+  if (frames.some((f) => f.overlays.length)) {
+    line(root, 'Extended tone mapping', tone ? 'available' : 'unavailable', tone ? 'ok' : 'warn');
+    line(root, 'HDR output', hdrAvail ? 'active' : 'inactive (SDR clamp)', hdrAvail ? 'ok' : 'warn');
+  }
+
+  const siteOff = frames.some((f) => f.siteDisabled);
+  const enabled = frames.every((f) => f.enabled);
+  if (!enabled) line(root, 'State', 'disabled', 'warn');
+  else if (siteOff) line(root, 'State', 'disabled on this site', 'warn');
+
+  let count = 0;
+  for (const f of frames) {
+    for (const o of f.overlays) {
+      count += 1;
+      const item = doc.createElement('div');
+      item.className = 'overlay-item';
+      line(item, `Video ${count}`, `${o.srcW}x${o.srcH} \u2192 ${o.w}x${o.h}`);
+      line(item, 'FPS', String(o.fps));
+      line(item, 'State', o.state);
+      if (o.upscaler) line(item, 'Upscaler', o.upscaler);
+      if (o.sourceHdr) line(item, 'Source', `native HDR (${(o.sourceTransfer || 'hdr').toUpperCase()}) - tone mapping disabled`, 'ok');
+      if (o.colorSpace) line(item, 'Canvas', `${o.colorSpace}, ${o.encoding} output`);
+      root.appendChild(item);
+    }
+  }
+  if (count === 0 && enabled && !siteOff) line(root, 'Videos', 'none processed', 'warn');
+
+  const seen = new Set<string>();
+  for (const f of frames) {
+    for (const fail of f.failures) {
+      const key = `${fail.src}|${fail.reason}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const item = doc.createElement('div');
+      item.className = 'overlay-item';
+      line(item, 'Fallback', fail.reason, 'bad');
+      line(item, 'Source', fail.src);
+      root.appendChild(item);
+    }
+  }
+}

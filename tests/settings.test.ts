@@ -1,0 +1,313 @@
+import { describe, expect, it } from 'vitest';
+import {
+  DEFAULTS, PROFILE_KEYS, SETTINGS_KEY, currentProfile, getValue, isProfileActive,
+  mergeSettings, resetToDefaults, resolveSettings, setProfileEnabled, setSiteDisabled, setValue,
+} from '../src/shared/settings';
+import type { Settings } from '../src/shared/types';
+
+// Literal copy of DEFAULTS from the old content.js / popup.js (they were identical).
+const OLD_DEFAULTS = {
+  enabled: true,
+  hdr: true,
+  vsr: true,
+  paperWhite: 203,
+  peakNits: 1000,
+  hdrStrength: 0.75,
+  saturation: 1.12,
+  blackFloor: 0.006,
+  shadowGamma: 1.08,
+  sharpness: 0.6,
+  adaptive: 0.6,
+  cleanup: 0.4,
+  encoding: 'auto',
+  upscaler: 'easu',
+  disabledSites: [],
+  profiles: {},
+};
+
+const OLD_PROFILE_KEYS = [
+  'paperWhite', 'peakNits', 'hdrStrength', 'saturation', 'blackFloor',
+  'shadowGamma', 'sharpness', 'adaptive', 'cleanup', 'hdr', 'vsr', 'encoding', 'upscaler',
+];
+
+describe('constants', () => {
+  it('storage key is uhdr', () => expect(SETTINGS_KEY).toBe('uhdr'));
+  it('DEFAULTS equal the old values', () => expect(DEFAULTS).toEqual(OLD_DEFAULTS));
+  it('DEFAULTS is frozen', () => expect(Object.isFrozen(DEFAULTS)).toBe(true));
+  it('PROFILE_KEYS equal the old list, in order', () => expect([...PROFILE_KEYS]).toEqual(OLD_PROFILE_KEYS));
+  it('every profile key exists in DEFAULTS', () => {
+    for (const k of PROFILE_KEYS) expect(DEFAULTS).toHaveProperty(k);
+  });
+});
+
+describe('mergeSettings', () => {
+  it.each([undefined, null, 5, 'str', true])('returns defaults for non-object %s', (raw) => {
+    expect(mergeSettings(raw)).toEqual(OLD_DEFAULTS);
+  });
+  it('overlays stored values on defaults', () => {
+    const s = mergeSettings({ peakNits: 600, enabled: false });
+    expect(s.peakNits).toBe(600);
+    expect(s.enabled).toBe(false);
+    expect(s.paperWhite).toBe(203);
+  });
+  it('keeps unknown keys (spread semantics of the old code)', () => {
+    expect((mergeSettings({ foo: 1 }) as unknown as Record<string, unknown>).foo).toBe(1);
+  });
+  it.each([null, 'a', 7, {}, true])('replaces non-array disabledSites (%s) with []', (v) => {
+    expect(mergeSettings({ disabledSites: v }).disabledSites).toEqual([]);
+  });
+  it('keeps array disabledSites', () => {
+    expect(mergeSettings({ disabledSites: ['a.com'] }).disabledSites).toEqual(['a.com']);
+  });
+  it.each([null, [], 'x', 3, undefined])('replaces non-object profiles (%s) with {}', (v) => {
+    expect(mergeSettings({ profiles: v }).profiles).toEqual({});
+  });
+  it('keeps object profiles', () => {
+    const profiles = { '1': { name: 'A', enabled: true, values: { peakNits: 500 } } };
+    expect(mergeSettings({ profiles }).profiles).toEqual(profiles);
+  });
+  it('never aliases the (frozen) default containers', () => {
+    const s = mergeSettings(null);
+    expect(s.disabledSites).not.toBe(DEFAULTS.disabledSites);
+    expect(s.profiles).not.toBe(DEFAULTS.profiles);
+    s.profiles['1'] = { name: '', enabled: true, values: {} };
+    s.disabledSites.push('x');
+    expect(DEFAULTS.profiles).toEqual({});
+    expect(DEFAULTS.disabledSites).toEqual([]);
+  });
+});
+
+function withProfile(id: string, p: unknown, extra: Record<string, unknown> = {}): Settings {
+  return mergeSettings({ ...extra, profiles: { [id]: p } });
+}
+
+describe('resolveSettings', () => {
+  it('no profile: returns the stored settings, inactive', () => {
+    const r = resolveSettings(mergeSettings({ peakNits: 700 }), 1);
+    expect(r.profileActive).toBe(false);
+    expect(r.settings.peakNits).toBe(700);
+  });
+  it.each([null, undefined])('displayId %s -> inactive', (id) => {
+    const raw = withProfile('1', { enabled: true, values: { peakNits: 5 } });
+    expect(resolveSettings(raw, id).profileActive).toBe(false);
+    expect(resolveSettings(raw, id).settings.peakNits).toBe(1000);
+  });
+  it('displayId number and string both match the string key', () => {
+    const raw = withProfile('7', { enabled: true, values: { peakNits: 5 } });
+    expect(resolveSettings(raw, 7).settings.peakNits).toBe(5);
+    expect(resolveSettings(raw, '7').settings.peakNits).toBe(5);
+    expect(resolveSettings(raw, 7).profileActive).toBe(true);
+  });
+  it('displayId 0 is a valid id', () => {
+    const raw = withProfile('0', { enabled: true, values: { peakNits: 5 } });
+    expect(resolveSettings(raw, 0).profileActive).toBe(true);
+  });
+  it('non-matching display id ignores the profile', () => {
+    const raw = withProfile('7', { enabled: true, values: { peakNits: 5 } });
+    expect(resolveSettings(raw, 8).profileActive).toBe(false);
+  });
+  it('disabled profile is ignored', () => {
+    const raw = withProfile('7', { enabled: false, values: { peakNits: 5 } });
+    const r = resolveSettings(raw, 7);
+    expect(r.profileActive).toBe(false);
+    expect(r.settings.peakNits).toBe(1000);
+  });
+  it.each([
+    ['no values', { enabled: true }],
+    ['null values', { enabled: true, values: null }],
+    ['string values', { enabled: true, values: 'x' }],
+    ['null profile', null],
+    ['string profile', 'x'],
+  ])('malformed profile (%s) is inactive', (_n, p) => {
+    expect(resolveSettings(withProfile('7', p), 7).profileActive).toBe(false);
+  });
+  it('overrides only PROFILE_KEYS; other keys in values are ignored', () => {
+    const raw = withProfile('7', {
+      enabled: true,
+      values: { peakNits: 5, enabled: false, disabledSites: ['evil'], profiles: {}, bogus: 1 },
+    }, { enabled: true });
+    const { settings } = resolveSettings(raw, 7);
+    expect(settings.peakNits).toBe(5);
+    expect(settings.enabled).toBe(true);
+    expect(settings.disabledSites).toEqual([]);
+    expect(settings).not.toHaveProperty('bogus');
+  });
+  it('undefined values do not override', () => {
+    const raw = withProfile('7', { enabled: true, values: { peakNits: undefined, hdr: false } });
+    const { settings } = resolveSettings(raw, 7);
+    expect(settings.peakNits).toBe(1000);
+    expect(settings.hdr).toBe(false);
+  });
+  it('falsy-but-defined values override (0, false, "")', () => {
+    const raw = withProfile('7', { enabled: true, values: { cleanup: 0, vsr: false } });
+    const { settings } = resolveSettings(raw, 7);
+    expect(settings.cleanup).toBe(0);
+    expect(settings.vsr).toBe(false);
+  });
+  it('does not mutate the input', () => {
+    const raw = withProfile('7', { enabled: true, values: { peakNits: 5 } });
+    resolveSettings(raw, 7);
+    expect(raw.peakNits).toBe(1000);
+  });
+  it('tolerates un-merged / invalid raw', () => {
+    expect(resolveSettings(null, 1)).toEqual({ settings: OLD_DEFAULTS, profileActive: false });
+    expect(resolveSettings({ profiles: 'x' }, 1).profileActive).toBe(false);
+  });
+});
+
+const D = { id: 3, name: 'Dell' };
+
+describe('currentProfile / isProfileActive', () => {
+  it('null display -> null / false', () => {
+    const s = withProfile('3', { name: 'x', enabled: true, values: {} });
+    expect(currentProfile(s, null)).toBeNull();
+    expect(isProfileActive(s, null)).toBe(false);
+  });
+  it('returns the profile object for the display', () => {
+    const p = { name: 'x', enabled: false, values: {} };
+    const s = withProfile('3', p);
+    expect(currentProfile(s, D)).toEqual(p);
+    expect(isProfileActive(s, D)).toBe(false);
+  });
+  it('non-object profile -> null', () => {
+    expect(currentProfile(withProfile('3', 'junk'), D)).toBeNull();
+  });
+  it('active requires enabled and object values', () => {
+    expect(isProfileActive(withProfile('3', { enabled: true, values: {} }), D)).toBe(true);
+    expect(isProfileActive(withProfile('3', { enabled: true }), D)).toBe(false);
+    expect(isProfileActive(withProfile('3', { enabled: true, values: null }), D)).toBe(false);
+  });
+  it('string display id works', () => {
+    expect(isProfileActive(withProfile('3', { enabled: true, values: {} }), { id: '3', name: '' })).toBe(true);
+  });
+});
+
+describe('getValue / setValue', () => {
+  it('without a profile reads and writes global', () => {
+    const s = mergeSettings(null);
+    setValue(s, D, 'peakNits', 800);
+    expect(s.peakNits).toBe(800);
+    expect(getValue(s, D, 'peakNits')).toBe(800);
+  });
+  it('with an active profile writes into profile.values, not global', () => {
+    const s = withProfile('3', { name: 'Dell', enabled: true, values: {} });
+    setValue(s, D, 'peakNits', 800);
+    expect(s.peakNits).toBe(1000);
+    expect(s.profiles['3']?.values.peakNits).toBe(800);
+    expect(getValue(s, D, 'peakNits')).toBe(800);
+  });
+  it('getValue falls back to global when the profile lacks the key', () => {
+    const s = withProfile('3', { name: 'Dell', enabled: true, values: { hdr: false } });
+    expect(getValue(s, D, 'hdr')).toBe(false);
+    expect(getValue(s, D, 'vsr')).toBe(true);
+  });
+  it("'enabled' is always global", () => {
+    const s = withProfile('3', { name: 'Dell', enabled: true, values: { enabled: false } });
+    setValue(s, D, 'enabled', false);
+    expect(s.enabled).toBe(false);
+    expect(s.profiles['3']?.values).toEqual({ enabled: false });
+    s.enabled = true;
+    expect(getValue(s, D, 'enabled')).toBe(true);
+  });
+  it('inactive profile is not written', () => {
+    const s = withProfile('3', { name: 'Dell', enabled: false, values: {} });
+    setValue(s, D, 'sharpness', 0.1);
+    expect(s.sharpness).toBe(0.1);
+    expect(s.profiles['3']?.values).toEqual({});
+  });
+});
+
+describe('setProfileEnabled', () => {
+  it('no display: no-op', () => {
+    const s = mergeSettings(null);
+    setProfileEnabled(s, null, true);
+    expect(s.profiles).toEqual({});
+  });
+  it('enabling with no profile snapshots the current effective values of every PROFILE_KEY', () => {
+    const s = mergeSettings({ peakNits: 777, hdr: false });
+    setProfileEnabled(s, D, true);
+    const p = s.profiles['3'];
+    expect(p?.enabled).toBe(true);
+    expect(p?.name).toBe('Dell');
+    expect(Object.keys(p?.values ?? {}).sort()).toEqual([...PROFILE_KEYS].sort());
+    expect(p?.values.peakNits).toBe(777);
+    expect(p?.values.hdr).toBe(false);
+    expect(s.peakNits).toBe(777);
+  });
+  it('name defaults to empty string', () => {
+    const s = mergeSettings(null);
+    setProfileEnabled(s, { id: 3, name: '' }, true);
+    expect(s.profiles['3']?.name).toBe('');
+  });
+  it('disabling retains values', () => {
+    const s = mergeSettings(null);
+    setProfileEnabled(s, D, true);
+    setValue(s, D, 'peakNits', 1234);
+    setProfileEnabled(s, D, false);
+    expect(s.profiles['3']?.enabled).toBe(false);
+    expect(s.profiles['3']?.values.peakNits).toBe(1234);
+  });
+  it('re-enabling reuses retained values and refreshes the name', () => {
+    const s = withProfile('3', { name: 'Old', enabled: false, values: { peakNits: 321 } });
+    setProfileEnabled(s, D, true);
+    expect(s.profiles['3']).toEqual({ name: 'Dell', enabled: true, values: { peakNits: 321 } });
+  });
+  it('re-enabling keeps the old name when the display has none', () => {
+    const s = withProfile('3', { name: 'Old', enabled: false, values: {} });
+    setProfileEnabled(s, { id: 3, name: '' }, true);
+    expect(s.profiles['3']?.name).toBe('Old');
+  });
+  it('disabling with no profile is a no-op', () => {
+    const s = mergeSettings(null);
+    setProfileEnabled(s, D, false);
+    expect(s.profiles).toEqual({});
+  });
+  it('enabling over a malformed profile (no values) snapshots fresh', () => {
+    const s = withProfile('3', { enabled: false });
+    setProfileEnabled(s, D, true);
+    expect(s.profiles['3']?.values.paperWhite).toBe(203);
+  });
+});
+
+describe('resetToDefaults', () => {
+  it('global: restores defaults but keeps disabledSites and profiles', () => {
+    const s = mergeSettings({ peakNits: 5, enabled: false, disabledSites: ['a.com'], profiles: { '1': { name: 'x', enabled: false, values: {} } } });
+    const r = resetToDefaults(s, null);
+    expect(r.peakNits).toBe(1000);
+    expect(r.enabled).toBe(true);
+    expect(r.disabledSites).toEqual(['a.com']);
+    expect(r.profiles).toEqual({ '1': { name: 'x', enabled: false, values: {} } });
+  });
+  it('active profile: resets only the profile values, leaves globals', () => {
+    const s = withProfile('3', { name: 'Dell', enabled: true, values: { peakNits: 5 } }, { peakNits: 600, enabled: false });
+    const r = resetToDefaults(s, D);
+    expect(r.peakNits).toBe(600);
+    expect(r.enabled).toBe(false);
+    const v = r.profiles['3']?.values ?? {};
+    expect(Object.keys(v).sort()).toEqual([...PROFILE_KEYS].sort());
+    expect(v.peakNits).toBe(1000);
+    expect(v.encoding).toBe('auto');
+  });
+  it('inactive profile: global reset', () => {
+    const s = withProfile('3', { name: 'Dell', enabled: false, values: { peakNits: 5 } }, { peakNits: 600 });
+    expect(resetToDefaults(s, D).peakNits).toBe(1000);
+  });
+});
+
+describe('setSiteDisabled', () => {
+  it('adds, dedupes and removes hosts', () => {
+    const s = mergeSettings({ disabledSites: ['a.com'] });
+    setSiteDisabled(s, 'b.com', true);
+    setSiteDisabled(s, 'b.com', true);
+    expect(s.disabledSites).toEqual(['a.com', 'b.com']);
+    setSiteDisabled(s, 'a.com', false);
+    expect(s.disabledSites).toEqual(['b.com']);
+    setSiteDisabled(s, 'zzz', false);
+    expect(s.disabledSites).toEqual(['b.com']);
+  });
+  it('empty host is a no-op', () => {
+    const s = mergeSettings(null);
+    setSiteDisabled(s, '', true);
+    expect(s.disabledSites).toEqual([]);
+  });
+});

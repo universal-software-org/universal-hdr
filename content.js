@@ -9,7 +9,7 @@
   // ---------------------------------------------------------------------------
   const WGSL = `// Universal HDR + VSR shaders.
 // Pass 0 (fs_clean, optional): external video texture -> cleanTex at source resolution (temporal denoise, deblock, bilateral denoise).
-// Pass A (fs_easu): external video texture (or cleanTex when clean-up is on) -> rgba16float intermediate (gamma space), FSR1 EASU or bilinear.
+// Pass A (fs_easu): external video texture (or cleanTex when clean-up is on) -> rgba16float intermediate (gamma space), FSR1 EASU, Lanczos3 or bilinear.
 // Compute (cs_hist, cs_stats, optional): intermediate -> luma histogram -> smoothed scene stats used by the adaptive tone curve.
 // Pass B (fs_final): intermediate -> de-band -> RCAS -> dither -> black floor -> linearize -> Oklab grade + inverse tone map -> canvas (scRGB linear).
 
@@ -23,7 +23,7 @@ struct Params {
   // vsr (0/1), hdr (0/1), hdrAvailable (0/1), sharpness (0..1).
   flags: vec4<f32>,
   // x: 1 when the canvas is configured as 'srgb' (output must be sRGB-encoded, extended above 1.0),
-  //    0 when it is 'srgb-linear' (output is linear scRGB). yzw unused.
+  //    0 when it is 'srgb-linear' (output is linear scRGB). y: 1 = Lanczos3 upscaler instead of EASU. zw unused.
   misc: vec4<f32>,
   // x: black floor (0..0.06, gamma-space pedestal removal), y: shadow gamma (1 = off). zw unused.
   grade: vec4<f32>,
@@ -224,6 +224,18 @@ fn easu_tap(off: vec2<f32>, dir: vec2<f32>, len2: vec2<f32>, lob: f32, clp: f32,
   return vec4<f32>(c * w, w);
 }
 
+fn lanczos3_w(t: f32) -> f32 {
+  let a = abs(t);
+  if (a < 1e-5) {
+    return 1.0;
+  }
+  if (a >= 3.0) {
+    return 0.0;
+  }
+  let pa = 3.14159265 * a;
+  return 3.0 * sin(pa) * sin(pa / 3.0) / (pa * pa);
+}
+
 @fragment
 fn fs_easu(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
   let sdim = src_dims();
@@ -246,6 +258,28 @@ fn fs_easu(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
   let pp = sp - base;
   let fp = vec2<i32>(base);
   let mx = vec2<i32>(sdim) - vec2<i32>(1);
+
+  // Lanczos3 option (misc.y): 6x6 taps, clamped to the four nearest texels (same deringing as EASU).
+  if (P.misc.y > 0.5) {
+    var lacc = vec3<f32>(0.0);
+    var lws = 0.0;
+    var lmn = vec3<f32>(1e9);
+    var lmx = vec3<f32>(-1e9);
+    for (var jj = -2; jj <= 3; jj = jj + 1) {
+      let wy = lanczos3_w(f32(jj) - pp.y);
+      for (var ii = -2; ii <= 3; ii = ii + 1) {
+        let wt = lanczos3_w(f32(ii) - pp.x) * wy;
+        let c = src_load(fp, vec2<i32>(ii, jj), mx);
+        lacc += c * wt;
+        lws += wt;
+        if (ii >= 0 && ii <= 1 && jj >= 0 && jj <= 1) {
+          lmn = min(lmn, c);
+          lmx = max(lmx, c);
+        }
+      }
+    }
+    return vec4<f32>(clamp(lacc / lws, lmn, lmx), 1.0);
+  }
 
   //    b c
   //  e f g h
@@ -633,6 +667,7 @@ fn cs_stats() {
     // Output transfer for the canvas: 'auto' follows the configured colorSpace
     // (linear for 'srgb-linear', sRGB curve for the 'srgb' fallback); 'srgb'/'linear' force it.
     encoding: 'auto',
+    upscaler: 'easu', // 'easu' (fast) or 'lanczos' (sharper on fine texture, more GPU)
     disabledSites: [],
     // Per-monitor overrides: { [displayId]: { name, enabled, values: {...} } }
     profiles: {},
@@ -640,7 +675,7 @@ fn cs_stats() {
 
   const PROFILE_KEYS = [
     'paperWhite', 'peakNits', 'hdrStrength', 'saturation', 'blackFloor',
-    'shadowGamma', 'sharpness', 'adaptive', 'cleanup', 'hdr', 'vsr', 'encoding',
+    'shadowGamma', 'sharpness', 'adaptive', 'cleanup', 'hdr', 'vsr', 'encoding', 'upscaler',
   ];
 
   const MIN_W = 256;
@@ -1510,7 +1545,7 @@ fn cs_stats() {
     //   [ 4.. 7] dstRect : x, y, w, h   (canvas pixels)
     //   [ 8..11] tone    : paperWhite, peakNits, hdrStrength, saturation
     //   [12..15] flags   : vsr, hdr, hdrAvailable, sharpness
-    //   [16..19] misc    : encodeSrgb, 0, 0, 0
+    //   [16..19] misc    : encodeSrgb, lanczos, 0, 0
     //   [20..23] grade   : blackFloor, shadowGamma, 0, 0
     //   [24..27] adapt   : adaptive, cleanup (0 when off), resetPrev, resetStats
     writeUniforms() {
@@ -1529,6 +1564,7 @@ fn cs_stats() {
       u[14] = this.hdrAvailable ? 1 : 0;
       u[15] = settings.sharpness;
       u[16] = this.useSrgbEncoding() ? 1 : 0;
+      u[17] = settings.upscaler === 'lanczos' ? 1 : 0;
       // Clamped: the shader divides by (1 - blackFloor) and needs shadowGamma > 0 for pow().
       const bf = Number(settings.blackFloor);
       const sg = Number(settings.shadowGamma);
@@ -1818,6 +1854,7 @@ fn cs_stats() {
         sourceTransfer: this.sourceTransfer || null,
         colorSpace: this.encodeSrgb ? 'srgb (fallback)' : 'srgb-linear',
         encoding: this.useSrgbEncoding() ? 'sRGB curve' : 'linear',
+        upscaler: settings.upscaler === 'lanczos' ? 'Lanczos3' : 'EASU',
         adaptive: this.uniforms[24],
         cleanup: this.uniforms[25],
       };

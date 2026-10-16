@@ -29,8 +29,8 @@ describe('dist/', () => {
     expect(wgsl.includes('// Web host prelude')).toBe(true);
   });
 
-  it('content.js does not contain the virtual module specifier', () => {
-    expect(read('content.js').includes('virtual:wgsl')).toBe(false);
+  it('content.js has no unresolved virtual module import (esbuild leaves only a path comment)', () => {
+    expect(/(from|import|require)\s*\(?\s*["']virtual:wgsl/.test(read('content.js'))).toBe(false);
   });
 
   it.each(['content.js', 'popup.js', 'background.js'])('%s is syntactically valid, non-empty classic script', (f) => {

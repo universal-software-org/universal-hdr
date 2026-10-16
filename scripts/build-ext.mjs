@@ -1,0 +1,66 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+// Builds the extension into dist/ (load that folder unpacked in chrome://extensions).
+//   src/content/index.ts    -> dist/content.js     (iife; WGSL embedded via the virtual:wgsl module)
+//   src/popup/index.ts      -> dist/popup.js       (iife)
+//   src/background/index.ts -> dist/background.js  (iife; classic service worker)
+//   static files (manifest.json, popup.html)  -> dist/
+// The WGSL is shared/prelude_web.wgsl followed by shared/shaders.wgsl (web prelude first).
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { build } from 'esbuild';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const dist = path.join(root, 'dist');
+const STATIC_FILES = ['manifest.json', 'popup.html'];
+const STATIC_DIR = root; // where STATIC_FILES live
+
+const rd = (p) => fs.readFileSync(path.join(root, p), 'utf8');
+
+export function readWgsl() {
+  return rd('shared/prelude_web.wgsl') + rd('shared/shaders.wgsl');
+}
+
+// Resolves `import WGSL from 'virtual:wgsl'` to the shader source as a string constant.
+const wgslPlugin = {
+  name: 'virtual-wgsl',
+  setup(b) {
+    b.onResolve({ filter: /^virtual:wgsl$/ }, () => ({ path: 'virtual:wgsl', namespace: 'uhdr-wgsl' }));
+    b.onLoad({ filter: /.*/, namespace: 'uhdr-wgsl' }, () => ({
+      contents: `export default ${JSON.stringify(readWgsl())};`,
+      loader: 'js',
+    }));
+  },
+};
+
+export async function buildExtension() {
+  fs.rmSync(dist, { recursive: true, force: true });
+  fs.mkdirSync(dist, { recursive: true });
+
+  const entries = {
+    'content.js': 'src/content/index.ts',
+    'popup.js': 'src/popup/index.ts',
+    'background.js': 'src/background/index.ts',
+  };
+  for (const [out, entry] of Object.entries(entries)) {
+    await build({
+      absWorkingDir: root,
+      entryPoints: [entry],
+      outfile: path.join(dist, out),
+      bundle: true,
+      format: 'iife',
+      target: 'chrome120',
+      platform: 'browser',
+      plugins: [wgslPlugin],
+      logLevel: 'warning',
+    });
+  }
+  for (const f of STATIC_FILES) fs.copyFileSync(path.join(STATIC_DIR, f), path.join(dist, f));
+  console.log(`built: ${[...Object.keys(entries), ...STATIC_FILES].join(', ')} -> dist/`);
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  await buildExtension();
+}

@@ -1,0 +1,7 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "types": ["@webgpu/types", "chrome", "node"]
+  },
+  "include": ["src/**/*.ts", "tests/**/*.ts"]
+}

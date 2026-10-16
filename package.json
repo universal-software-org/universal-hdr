@@ -1,0 +1,23 @@
+{
+  "name": "universal-hdr",
+  "version": "1.0.0",
+  "private": true,
+  "license": "MPL-2.0",
+  "type": "module",
+  "description": "Universal HDR + VSR Chrome MV3 extension (TypeScript)",
+  "scripts": {
+    "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.test.json",
+    "test": "vitest run",
+    "build": "node scripts/build-ext.mjs",
+    "check": "npm run typecheck && npm run test && npm run build"
+  },
+  "devDependencies": {
+    "@types/chrome": "^0.3.5",
+    "@types/node": "^26.6.5",
+    "@webgpu/types": "^0.1.74",
+    "esbuild": "^0.28.2",
+    "happy-dom": "^21.0.3",
+    "typescript": "^7.0.2",
+    "vitest": "^5.0.5"
+  }
+}

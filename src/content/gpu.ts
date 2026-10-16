@@ -1,0 +1,183 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+import WGSL from 'virtual:wgsl';
+import { errMessage } from '../shared/errors';
+import type { GpuInfo } from '../shared/types';
+import { MAX_GPU_ERROR_LOGS, overlays } from './state';
+
+export interface GpuState {
+  adapter: GPUAdapter;
+  device: GPUDevice;
+  layoutEasu: GPUBindGroupLayout;
+  layoutFinal: GPUBindGroupLayout;
+  layoutClean: GPUBindGroupLayout;
+  layoutCompute: GPUBindGroupLayout;
+  sampler: GPUSampler;
+  easuPipeline: GPURenderPipeline;
+  finalPipeline: GPURenderPipeline;
+  cleanPipeline: GPURenderPipeline;
+  histPipeline: GPUComputePipeline;
+  statsPipeline: GPUComputePipeline;
+}
+
+// GPU singleton (one per frame)
+let gpuPromise: Promise<GpuState> | null = null;
+let gpuState: GpuState | null = null; // resolved singleton
+let gpuErrorMsg: string | null = null;
+let adapterInfoCache: GpuInfo | null = null;
+
+export const gpuStatus = {
+  get error(): string | null { return gpuErrorMsg; },
+  set error(v: string | null) { gpuErrorMsg = v; },
+  get adapterInfo(): GpuInfo | null { return adapterInfoCache; },
+};
+
+type LegacyAdapter = GPUAdapter & { requestAdapterInfo?: () => Promise<GPUAdapterInfo> };
+
+async function createGPU(): Promise<GpuState> {
+  const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
+  if (!adapter) throw new Error('No WebGPU adapter available');
+  let info: GPUAdapterInfo | null = null;
+  try {
+    // requestAdapterInfo() is the pre-adapter.info API; it is absent from current typings, hence the cast.
+    const legacy = adapter as LegacyAdapter;
+    info = adapter.info || (legacy.requestAdapterInfo ? await legacy.requestAdapterInfo() : null);
+  } catch (_) { /* ignore */ }
+  adapterInfoCache = info
+    ? {
+        vendor: info.vendor || '',
+        architecture: info.architecture || '',
+        device: info.device || '',
+        description: info.description || '',
+      }
+    : { vendor: '', architecture: '', device: '', description: '' };
+
+  const device = await adapter.requestDevice();
+  let errorLogs = 0;
+  device.addEventListener('uncapturederror', (ev) => {
+    if (errorLogs >= MAX_GPU_ERROR_LOGS) return;
+    errorLogs += 1;
+    console.warn('[Universal HDR] WebGPU error:', ev.error && ev.error.message);
+  });
+
+  const module = device.createShaderModule({ label: 'uhdr', code: WGSL });
+  const compilation = await module.getCompilationInfo();
+  const errors = compilation.messages.filter((m) => m.type === 'error');
+  if (errors.length) {
+    throw new Error('WGSL compile error: ' + errors.map((m) => `${m.lineNum}:${m.linePos} ${m.message}`).join('; '));
+  }
+
+  const FRAGMENT = GPUShaderStage.FRAGMENT;
+  const layoutEasu = device.createBindGroupLayout({
+    label: 'uhdr-easu-layout',
+    entries: [
+      { binding: 0, visibility: FRAGMENT, buffer: { type: 'uniform' } },
+      { binding: 1, visibility: FRAGMENT, sampler: { type: 'filtering' } },
+      { binding: 2, visibility: FRAGMENT, externalTexture: {} },
+      { binding: 5, visibility: FRAGMENT, texture: { sampleType: 'float', viewDimension: '2d' } },
+    ],
+  });
+  const layoutClean = device.createBindGroupLayout({
+    label: 'uhdr-clean-layout',
+    entries: [
+      { binding: 0, visibility: FRAGMENT, buffer: { type: 'uniform' } },
+      { binding: 2, visibility: FRAGMENT, externalTexture: {} },
+      { binding: 6, visibility: FRAGMENT, texture: { sampleType: 'unfilterable-float', viewDimension: '2d' } },
+    ],
+  });
+  const COMPUTE = GPUShaderStage.COMPUTE;
+  const layoutCompute = device.createBindGroupLayout({
+    label: 'uhdr-compute-layout',
+    entries: [
+      { binding: 0, visibility: COMPUTE, buffer: { type: 'uniform' } },
+      { binding: 3, visibility: COMPUTE, texture: { sampleType: 'unfilterable-float', viewDimension: '2d' } },
+      { binding: 7, visibility: COMPUTE, buffer: { type: 'storage' } },
+      { binding: 8, visibility: COMPUTE, buffer: { type: 'storage' } },
+    ],
+  });
+  const layoutFinal = device.createBindGroupLayout({
+    label: 'uhdr-final-layout',
+    entries: [
+      { binding: 0, visibility: FRAGMENT, buffer: { type: 'uniform' } },
+      { binding: 3, visibility: FRAGMENT, texture: { sampleType: 'unfilterable-float', viewDimension: '2d' } },
+      { binding: 4, visibility: FRAGMENT, buffer: { type: 'read-only-storage' } },
+    ],
+  });
+
+  const sampler = device.createSampler({
+    magFilter: 'linear',
+    minFilter: 'linear',
+    addressModeU: 'clamp-to-edge',
+    addressModeV: 'clamp-to-edge',
+  });
+
+  const [easuPipeline, finalPipeline, cleanPipeline, histPipeline, statsPipeline] = await Promise.all([
+    device.createRenderPipelineAsync({
+      label: 'uhdr-easu',
+      layout: device.createPipelineLayout({ bindGroupLayouts: [layoutEasu] }),
+      vertex: { module, entryPoint: 'vs_main' },
+      fragment: { module, entryPoint: 'fs_easu', targets: [{ format: 'rgba16float' }] },
+      primitive: { topology: 'triangle-list' },
+    }),
+    device.createRenderPipelineAsync({
+      label: 'uhdr-final',
+      layout: device.createPipelineLayout({ bindGroupLayouts: [layoutFinal] }),
+      vertex: { module, entryPoint: 'vs_main' },
+      fragment: { module, entryPoint: 'fs_final', targets: [{ format: 'rgba16float' }] },
+      primitive: { topology: 'triangle-list' },
+    }),
+    device.createRenderPipelineAsync({
+      label: 'uhdr-clean',
+      layout: device.createPipelineLayout({ bindGroupLayouts: [layoutClean] }),
+      vertex: { module, entryPoint: 'vs_main' },
+      fragment: { module, entryPoint: 'fs_clean', targets: [{ format: 'rgba16float' }] },
+      primitive: { topology: 'triangle-list' },
+    }),
+    device.createComputePipelineAsync({
+      label: 'uhdr-hist',
+      layout: device.createPipelineLayout({ bindGroupLayouts: [layoutCompute] }),
+      compute: { module, entryPoint: 'cs_hist' },
+    }),
+    device.createComputePipelineAsync({
+      label: 'uhdr-stats',
+      layout: device.createPipelineLayout({ bindGroupLayouts: [layoutCompute] }),
+      compute: { module, entryPoint: 'cs_stats' },
+    }),
+  ]);
+
+  const g: GpuState = {
+    adapter, device, layoutEasu, layoutFinal, layoutClean, layoutCompute, sampler,
+    easuPipeline, finalPipeline, cleanPipeline, histPipeline, statsPipeline,
+  };
+
+  void device.lost.then((lostInfo) => {
+    if (gpuState === g) {
+      gpuState = null;
+      gpuPromise = null;
+      console.warn('[Universal HDR] GPU device lost:', lostInfo && lostInfo.message);
+      for (const ov of Array.from(overlays)) ov.onDeviceLost();
+    }
+  });
+
+  return g;
+}
+
+export function getGPU(): Promise<GpuState> {
+  if (gpuState) return Promise.resolve(gpuState);
+  if (!gpuPromise) {
+    gpuPromise = createGPU().then(
+      (g) => {
+        gpuState = g;
+        gpuErrorMsg = null;
+        return g;
+      },
+      (err: unknown) => {
+        gpuPromise = null;
+        gpuErrorMsg = errMessage(err);
+        throw err;
+      },
+    );
+  }
+  return gpuPromise;
+}

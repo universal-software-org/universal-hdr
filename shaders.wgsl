@@ -1,5 +1,7 @@
 // Universal HDR + VSR shaders.
-// Pass A (fs_easu): external video texture -> rgba16float intermediate (gamma space), FSR1 EASU or bilinear.
+// Pass 0 (fs_clean, optional): external video texture -> cleanTex at source resolution (temporal denoise, deblock, bilateral denoise).
+// Pass A (fs_easu): external video texture (or cleanTex when clean-up is on) -> rgba16float intermediate (gamma space), FSR1 EASU or bilinear.
+// Compute (cs_hist, cs_stats, optional): intermediate -> luma histogram -> smoothed scene stats used by the adaptive tone curve.
 // Pass B (fs_final): intermediate -> de-band -> RCAS -> dither -> black floor -> linearize -> Oklab grade + inverse tone map -> canvas (scRGB linear).
 
 struct Params {
@@ -16,12 +18,22 @@ struct Params {
   misc: vec4<f32>,
   // x: black floor (0..0.06, gamma-space pedestal removal), y: shadow gamma (1 = off). zw unused.
   grade: vec4<f32>,
+  // x: adaptive HDR strength (0..1), y: source clean-up strength (0..1, 0 = pass 0 not run),
+  // z: 1 = reset temporal state (ignore prevTex), w: 1 = snap scene stats to the current frame.
+  adapt: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> P: Params;
 @group(0) @binding(1) var samp: sampler;
 @group(0) @binding(2) var srcTex: texture_external;
 @group(0) @binding(3) var midTex: texture_2d<f32>;
+// Scene stats written by cs_stats: [0] = (avg, p50, p95, p99.5) of gamma-space luma, [1].x = valid flag.
+@group(0) @binding(4) var<storage, read> stats: array<vec4<f32>, 2>;
+// Source-resolution cleaned frame (read by fs_easu) and the previous cleaned frame (read by fs_clean).
+@group(0) @binding(5) var cleanTex: texture_2d<f32>;
+@group(0) @binding(6) var prevTex: texture_2d<f32>;
+@group(0) @binding(7) var<storage, read_write> hist: array<atomic<u32>, 64>;
+@group(0) @binding(8) var<storage, read_write> statsRW: array<vec4<f32>, 2>;
 
 @vertex
 fn vs_main(@builtin(vertex_index) vi: u32) -> @builtin(position) vec4<f32> {
@@ -34,11 +46,130 @@ fn vs_main(@builtin(vertex_index) vi: u32) -> @builtin(position) vec4<f32> {
 }
 
 // ---------------------------------------------------------------------------
+// Pass 0: source clean-up at video resolution (codec pixel grid).
+// ---------------------------------------------------------------------------
+
+fn luma709(c: vec3<f32>) -> f32 {
+  return dot(c, vec3<f32>(0.2126, 0.7152, 0.0722));
+}
+
+// Range weight of a bilateral tap: 1 when equal luma, 0 at thr.
+fn bil_w(c: vec3<f32>, l0: f32, spatial: f32, thr: f32) -> f32 {
+  return spatial * clamp(1.0 - abs(luma709(c) - l0) / thr, 0.0, 1.0);
+}
+
+// HEVC-style weak deblock along one axis. m = coordinate mod 8; samples at -2..+2 along the axis.
+// Only the two pixels touching an 8-pixel grid edge move (p0 at m == 7, q0 at m == 0).
+// Returns the offset to add to s0.
+fn deblock_axis(m: i32, sm2: vec3<f32>, sm1: vec3<f32>, sp1: vec3<f32>, sp2: vec3<f32>, s0: vec3<f32>, strength: f32) -> vec3<f32> {
+  var p1 = sm1;
+  var p0 = s0;
+  var q0 = sp1;
+  var q1 = sp2;
+  var sgn = 1.0;
+  if (m == 0) {
+    p1 = sm2;
+    p0 = sm1;
+    q0 = s0;
+    q1 = sp1;
+    sgn = -1.0;
+  } else if (m != 7) {
+    return vec3<f32>(0.0);
+  }
+  let stp = q0 - p0;
+  let ls = abs(luma709(stp));
+  let gp = abs(luma709(p0 - p1));
+  let gq = abs(luma709(q1 - q0));
+  let flat_ok = ls < 6.0 / 255.0 && gp < 4.0 / 255.0 && gq < 4.0 / 255.0;
+  if (!flat_ok) {
+    return vec3<f32>(0.0);
+  }
+  let lim = 4.0 / 255.0;
+  let delta = clamp((9.0 * stp - 3.0 * (q1 - p1)) / 16.0, vec3<f32>(-lim), vec3<f32>(lim));
+  return sgn * delta * strength;
+}
+
+@fragment
+fn fs_clean(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
+  // cleanTex is sized from videoWidth/videoHeight (prevTex has the same size). If the external
+  // texture reports different dimensions (e.g. non-square pixels), map the output texel to the
+  // source texel instead of assuming a 1:1 grid; when the sizes match this is exactly pos.xy.
+  let op = vec2<i32>(pos.xy);
+  let sdimc = textureDimensions(srcTex);
+  let odim = textureDimensions(prevTex);
+  let ip = vec2<i32>(floor(pos.xy * vec2<f32>(sdimc) / vec2<f32>(odim)));
+  let mx = vec2<i32>(sdimc) - vec2<i32>(1);
+  let cleanup = clamp(P.adapt.y, 0.0, 1.0);
+
+  let c0 = ext_load(ip, mx);
+  let cn = ext_load(ip + vec2<i32>(0, -1), mx);
+  let cs = ext_load(ip + vec2<i32>(0, 1), mx);
+  let cw = ext_load(ip + vec2<i32>(-1, 0), mx);
+  let ce = ext_load(ip + vec2<i32>(1, 0), mx);
+  let cnw = ext_load(ip + vec2<i32>(-1, -1), mx);
+  let cne = ext_load(ip + vec2<i32>(1, -1), mx);
+  let csw = ext_load(ip + vec2<i32>(-1, 1), mx);
+  let cse = ext_load(ip + vec2<i32>(1, 1), mx);
+
+  // Edge-preserving 3x3 bilateral: range threshold scales with the clean-up strength.
+  let l0 = luma709(c0);
+  let thr = max(8.0 / 255.0 * cleanup, 1e-5);
+  let wn = bil_w(cn, l0, 1.0, thr);
+  let ws = bil_w(cs, l0, 1.0, thr);
+  let ww = bil_w(cw, l0, 1.0, thr);
+  let we = bil_w(ce, l0, 1.0, thr);
+  let wnw = bil_w(cnw, l0, 0.6, thr);
+  let wne = bil_w(cne, l0, 0.6, thr);
+  let wsw = bil_w(csw, l0, 0.6, thr);
+  let wse = bil_w(cse, l0, 0.6, thr);
+  let wsum = 1.0 + wn + ws + ww + we + wnw + wne + wsw + wse;
+  var col = (c0 + cn * wn + cs * ws + cw * ww + ce * we + cnw * wnw + cne * wne + csw * wsw + cse * wse) / wsum;
+
+  // Deblock on the 8-pixel source grid, vertical and horizontal edges.
+  let ds = min(1.0, cleanup * 1.5);
+  let cw2 = ext_load(ip + vec2<i32>(-2, 0), mx);
+  let ce2 = ext_load(ip + vec2<i32>(2, 0), mx);
+  let cn2 = ext_load(ip + vec2<i32>(0, -2), mx);
+  let cs2 = ext_load(ip + vec2<i32>(0, 2), mx);
+  col = col + deblock_axis(ip.x & 7, cw2, cw, ce, ce2, c0, ds);
+  col = col + deblock_axis(ip.y & 7, cn2, cn, cs, cs2, c0, ds);
+  col = clamp(col, vec3<f32>(0.0), vec3<f32>(1.0));
+
+  // Temporal denoise: blend toward the previous cleaned frame where luma barely changed.
+  if (P.adapt.z < 0.5) {
+    let prev = textureLoad(prevTex, op, 0).rgb;
+    let dl = abs(luma709(col) - luma709(prev));
+    let w = cleanup * 0.6 * (1.0 - smoothstep(2.0 / 255.0, 8.0 / 255.0, dl));
+    col = mix(col, prev, w);
+  }
+  return vec4<f32>(col, 1.0);
+}
+
+// ---------------------------------------------------------------------------
 // FSR1 EASU (Edge Adaptive Spatial Upsampling) port.
 // ---------------------------------------------------------------------------
 
+fn ext_load(p: vec2<i32>, mx: vec2<i32>) -> vec3<f32> {
+  return textureLoad(srcTex, clamp(p, vec2<i32>(0), mx)).rgb;
+}
+
+// True when pass 0 produced cleanTex this frame (the uniform is zeroed when clean-up is off).
+fn use_clean() -> bool {
+  return P.adapt.y > 0.001;
+}
+
+fn src_dims() -> vec2<f32> {
+  if (use_clean()) {
+    return vec2<f32>(textureDimensions(cleanTex));
+  }
+  return vec2<f32>(textureDimensions(srcTex));
+}
+
 fn src_load(fp: vec2<i32>, o: vec2<i32>, mx: vec2<i32>) -> vec3<f32> {
-  return textureLoad(srcTex, clamp(fp + o, vec2<i32>(0), mx)).rgb;
+  if (use_clean()) {
+    return textureLoad(cleanTex, clamp(fp + o, vec2<i32>(0), mx), 0).rgb;
+  }
+  return ext_load(fp + o, mx);
 }
 
 fn easu_luma(c: vec3<f32>) -> f32 {
@@ -86,7 +217,7 @@ fn easu_tap(off: vec2<f32>, dir: vec2<f32>, len2: vec2<f32>, lob: f32, clp: f32,
 
 @fragment
 fn fs_easu(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
-  let sdim = vec2<f32>(textureDimensions(srcTex));
+  let sdim = src_dims();
   let rectSize = P.srcRect.zw - P.srcRect.xy;
   let dstSize = P.dstRect.zw;
   // pos.xy is the pixel center in the intermediate texture (which is dstSize pixels).
@@ -94,6 +225,9 @@ fn fs_easu(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
   let upscale = (dstSize.x > rectSize.x * sdim.x * 1.001) || (dstSize.y > rectSize.y * sdim.y * 1.001);
 
   if (!(P.flags.x > 0.5 && upscale)) {
+    if (use_clean()) {
+      return vec4<f32>(textureSampleBaseClampToEdge(cleanTex, samp, uv).rgb, 1.0);
+    }
     return vec4<f32>(textureSampleBaseClampToEdge(srcTex, samp, uv).rgb, 1.0);
   }
 
@@ -281,16 +415,35 @@ fn oklab_to_linear(lab: vec3<f32>) -> vec3<f32> {
 // SDR white level, so paper white stays at 1.0 and the headroom is peak / paperWhite.
 // Luminance is reshaped (shadow gamma, then a C1 Hermite highlight expansion above the knee),
 // and the resulting ratio scales Oklab L and chroma so hue and saturation survive.
-fn grade_and_tonemap(lin: vec3<f32>, hdrActive: bool) -> vec3<f32> {
+// spec (0..1) marks a local bright peak (pixel brighter than its neighbours); it only matters when adaptive HDR is on.
+fn grade_and_tonemap(lin: vec3<f32>, hdrActive: bool, spec: f32) -> vec3<f32> {
   let sat = P.tone.w;
   let strength = P.tone.z;
   let y = dot(lin, vec3<f32>(0.2126, 0.7152, 0.0722));
   let ys = pow(max(y, 0.0), P.grade.y);
-  let knee = 0.55;
+  // Scene adaptation weight: 0 when adaptive HDR is off or the stats are not valid yet (exact legacy curve).
+  let ad = P.adapt.x * stats[1].x;
+  var knee = 0.55;
+  if (hdrActive && ad > 0.0) {
+    knee = mix(0.55, clamp(stats[0].y + 0.15, 0.45, 0.7), ad);
+  }
   var yo = ys;
   if (hdrActive) {
     let maxHeadroom = max(P.tone.y / max(P.tone.x, 80.0), 1.0);
-    let p1 = mix(1.0, maxHeadroom, strength);
+    var p1 = mix(1.0, maxHeadroom, strength);
+    if (ad > 0.0) {
+      // Bright / high-APL scenes expand less; dark scenes with small bright highlights expand more.
+      let avg = stats[0].x;
+      let p95 = stats[0].z;
+      let p995 = stats[0].w;
+      let bright = smoothstep(0.35, 0.75, avg);
+      let peaky = smoothstep(0.7, 0.95, p995) * (1.0 - smoothstep(0.5, 0.85, p95));
+      let gain = clamp(1.0 - 0.45 * bright + 0.4 * peaky * (1.0 - bright), 0.4, 1.4);
+      let p1s = mix(1.0, maxHeadroom, clamp(strength * gain, 0.0, 1.0));
+      p1 = mix(p1, p1s, ad);
+      // Local specular boost: up to +15% headroom on pixels that stand out from their neighbours.
+      p1 = min(p1 * (1.0 + 0.15 * spec * ad), maxHeadroom);
+    }
     let tt = clamp((ys - knee) / (1.0 - knee), 0.0, 1.0);
     let t2 = tt * tt;
     let t3 = t2 * tt;
@@ -357,7 +510,13 @@ fn fs_final(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
 
   let lin = srgb_to_linear(col);
   let hdrActive = P.flags.y > 0.5 && P.flags.z > 0.5;
-  var outc = grade_and_tonemap(lin, hdrActive);
+  // Local peak measure from the already-loaded neighbours (eL: pixel luma, nl: mean of b/d/f/h; both 0..2 scale).
+  var spec = 0.0;
+  if (hdrActive && P.adapt.x > 0.0) {
+    let nl = 0.25 * (easu_luma(b) + easu_luma(d) + easu_luma(f) + easu_luma(h));
+    spec = clamp((eL - nl) * 3.0, 0.0, 1.0) * smoothstep(1.1, 1.7, eL);
+  }
+  var outc = grade_and_tonemap(lin, hdrActive, spec);
   if (!hdrActive) {
     outc = min(outc, vec3<f32>(1.0));
   }
@@ -365,4 +524,80 @@ fn fs_final(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     return vec4<f32>(linear_to_srgb(outc), 1.0);
   }
   return vec4<f32>(outc, 1.0);
+}
+
+// ---------------------------------------------------------------------------
+// Scene analysis (compute): luma histogram of a 64x36 grid of the intermediate, then smoothed stats.
+// ---------------------------------------------------------------------------
+
+var<workgroup> lhist: array<atomic<u32>, 64>;
+
+@compute @workgroup_size(64)
+fn cs_hist(@builtin(local_invocation_id) lid: vec3<u32>) {
+  atomicStore(&lhist[lid.x], 0u);
+  workgroupBarrier();
+  let idim = textureDimensions(midTex);
+  let dims = vec2<f32>(idim);
+  let mx = vec2<i32>(idim) - vec2<i32>(1);
+  for (var gy = 0u; gy < 36u; gy = gy + 1u) {
+    let uv = (vec2<f32>(f32(lid.x), f32(gy)) + vec2<f32>(0.5)) / vec2<f32>(64.0, 36.0);
+    let ip = clamp(vec2<i32>(uv * dims), vec2<i32>(0), mx);
+    let c = textureLoad(midTex, ip, 0).rgb;
+    let yl = clamp(dot(c, vec3<f32>(0.2126, 0.7152, 0.0722)), 0.0, 1.0);
+    let bin = min(u32(yl * 64.0), 63u);
+    atomicAdd(&lhist[bin], 1u);
+  }
+  workgroupBarrier();
+  atomicAdd(&hist[lid.x], atomicLoad(&lhist[lid.x]));
+}
+
+@compute @workgroup_size(1)
+fn cs_stats() {
+  var counts: array<f32, 64>;
+  var total = 0.0;
+  for (var i = 0u; i < 64u; i = i + 1u) {
+    let n = f32(atomicLoad(&hist[i]));
+    counts[i] = n;
+    total = total + n;
+    atomicStore(&hist[i], 0u);
+  }
+  if (total < 1.0) {
+    return;
+  }
+  let t50 = 0.5 * total;
+  let t95 = 0.95 * total;
+  let t995 = 0.995 * total;
+  var avg = 0.0;
+  var p50 = -1.0;
+  var p95 = -1.0;
+  var p995 = -1.0;
+  var cum = 0.0;
+  for (var i = 0u; i < 64u; i = i + 1u) {
+    let n = counts[i];
+    let nxt = cum + n;
+    avg = avg + n * ((f32(i) + 0.5) / 64.0);
+    if (n > 0.0) {
+      if (p50 < 0.0 && nxt >= t50) {
+        p50 = (f32(i) + (t50 - cum) / n) / 64.0;
+      }
+      if (p95 < 0.0 && nxt >= t95) {
+        p95 = (f32(i) + (t95 - cum) / n) / 64.0;
+      }
+      if (p995 < 0.0 && nxt >= t995) {
+        p995 = (f32(i) + (t995 - cum) / n) / 64.0;
+      }
+    }
+    cum = nxt;
+  }
+  avg = avg / total;
+  let cur = vec4<f32>(avg, max(p50, 0.0), max(p95, 0.0), max(p995, 0.0));
+  let prev = statsRW[0];
+  let valid = statsRW[1].x;
+  var outv = mix(prev, cur, 0.08);
+  // Snap on the first run, after a reset, and on scene cuts.
+  if (valid < 0.5 || P.adapt.w > 0.5 || abs(avg - prev.x) > 0.25) {
+    outv = cur;
+  }
+  statsRW[0] = outv;
+  statsRW[1] = vec4<f32>(1.0, 0.0, 0.0, 0.0);
 }

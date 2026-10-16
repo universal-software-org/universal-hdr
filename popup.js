@@ -12,6 +12,8 @@ const DEFAULTS = Object.freeze({
   blackFloor: 0.006,
   shadowGamma: 1.08,
   sharpness: 0.6,
+  adaptive: 0.6,
+  cleanup: 0.4,
   encoding: 'auto',
   disabledSites: [],
   profiles: {},
@@ -25,11 +27,13 @@ const SLIDERS = {
   blackFloor: (v) => Number(v).toFixed(3),
   shadowGamma: (v) => Number(v).toFixed(2),
   sharpness: (v) => Number(v).toFixed(2),
+  adaptive: (v) => Number(v).toFixed(2),
+  cleanup: (v) => Number(v).toFixed(2),
 };
 const CHECKS = ['enabled', 'hdr', 'vsr'];
 const PROFILE_KEYS = [
   'paperWhite', 'peakNits', 'hdrStrength', 'saturation', 'blackFloor',
-  'shadowGamma', 'sharpness', 'hdr', 'vsr', 'encoding',
+  'shadowGamma', 'sharpness', 'adaptive', 'cleanup', 'hdr', 'vsr', 'encoding',
 ];
 const ENCODINGS = ['auto', 'srgb', 'linear'];
 
@@ -263,6 +267,7 @@ function renderStatus(frames) {
       line(item, `Video ${count}`, `${o.srcW}x${o.srcH} → ${o.w}x${o.h}`);
       line(item, 'FPS', String(o.fps));
       line(item, 'State', o.state);
+      if (o.sourceHdr) line(item, 'Source', `native HDR (${(o.sourceTransfer || 'hdr').toUpperCase()}) - tone mapping disabled`, 'ok');
       if (o.colorSpace) line(item, 'Canvas', `${o.colorSpace}, ${o.encoding} output`);
       root.appendChild(item);
     }

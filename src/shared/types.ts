@@ -1,0 +1,105 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+// Types shared by the content script (producer), popup (consumer) and background worker.
+
+export type Encoding = 'auto' | 'srgb' | 'linear';
+export type Upscaler = 'easu' | 'lanczos';
+
+export interface Settings {
+  enabled: boolean;
+  hdr: boolean;
+  vsr: boolean;
+  paperWhite: number;
+  peakNits: number;
+  hdrStrength: number;
+  saturation: number;
+  blackFloor: number;
+  shadowGamma: number;
+  sharpness: number;
+  adaptive: number;
+  cleanup: number;
+  encoding: Encoding;
+  upscaler: Upscaler;
+  disabledSites: string[];
+  profiles: Record<string, Profile>;
+}
+
+export type ProfileKey =
+  | 'paperWhite' | 'peakNits' | 'hdrStrength' | 'saturation' | 'blackFloor'
+  | 'shadowGamma' | 'sharpness' | 'adaptive' | 'cleanup' | 'hdr' | 'vsr' | 'encoding' | 'upscaler';
+
+export type ProfileValues = Partial<Pick<Settings, ProfileKey>>;
+
+/** Per-monitor override: { name, enabled, values }. */
+export interface Profile {
+  name: string;
+  enabled: boolean;
+  values: ProfileValues;
+}
+
+/** Display as seen by the popup / content script (id is a string in content, number in background). */
+export interface DisplayRef {
+  id: string | number;
+  name: string;
+}
+
+/** Display as resolved by the background worker. */
+export interface ResolvedDisplay {
+  id: string;
+  name: string;
+  isPrimary: boolean;
+  bounds: { left: number; top: number; width: number; height: number };
+}
+
+export type RuntimeMessage =
+  | { type: 'uhdr-get-display'; windowId?: number }
+  | { type: 'uhdr-display'; display: ResolvedDisplay | DisplayRef | null };
+
+export interface GpuInfo {
+  vendor: string;
+  architecture: string;
+  device: string;
+  description: string;
+}
+
+/** Per-video status line data (content Overlay.status() -> popup). */
+export interface OverlayStatus {
+  w: number;
+  h: number;
+  srcW: number;
+  srcH: number;
+  fps: number;
+  state: string;
+  hdrAvailable: boolean;
+  toneMapping: boolean;
+  sourceHdr: boolean;
+  sourceTransfer: string | null;
+  colorSpace: string;
+  encoding: string;
+  upscaler: string;
+  adaptive: number;
+  cleanup: number;
+}
+
+export interface FailureEntry {
+  src: string;
+  reason: string;
+}
+
+/** Per-frame status returned by globalThis.__uhdrStatus() (content -> popup). */
+export interface StatusFrame {
+  frame: string;
+  supported: boolean;
+  secureContext: boolean;
+  enabled: boolean;
+  display: DisplayRef | null;
+  profileActive: boolean;
+  siteDisabled: boolean;
+  gpu: GpuInfo | null;
+  gpuError: string | null;
+  hdrAvailable: boolean;
+  displayHdr: boolean;
+  overlays: OverlayStatus[];
+  failures: FailureEntry[];
+}

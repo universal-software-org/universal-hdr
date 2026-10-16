@@ -53,6 +53,7 @@ export async function buildExtension() {
       format: 'iife',
       target: 'chrome120',
       platform: 'browser',
+      charset: 'utf8',
       plugins: [wgslPlugin],
       logLevel: 'warning',
     });

@@ -1,4 +1,214 @@
 // This Source Code Form is subject to the terms of the Mozilla Public
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
-export {};
+import {
+  SETTINGS_KEY, getValue as getV, isProfileActive, mergeSettings,
+  resetToDefaults, setProfileEnabled, setSiteDisabled, setValue as setV,
+} from '../shared/settings';
+import type { DisplayRef, ProfileKey, RuntimeMessage, Settings, StatusFrame } from '../shared/types';
+import { SLIDERS, line, renderStatus } from './status';
+import type { SliderKey } from './status';
+
+const CHECKS = ['enabled', 'hdr', 'vsr'] as const;
+const ENCODINGS = ['auto', 'srgb', 'linear'];
+const UPSCALERS = ['easu', 'lanczos'];
+const SLIDER_IDS = Object.keys(SLIDERS) as SliderKey[];
+
+function $(id: string): HTMLElement {
+  const el = document.getElementById(id);
+  if (!el) throw new Error(`#${id} not found`);
+  return el;
+}
+// The popup markup guarantees these ids are <input> / <select> elements.
+const input = (id: string): HTMLInputElement => $(id) as HTMLInputElement;
+const select = (id: string): HTMLSelectElement => $(id) as HTMLSelectElement;
+
+let settings: Settings = mergeSettings(null);
+let activeTab: chrome.tabs.Tab | null = null;
+let host = '';
+let display: DisplayRef | null = null; // { id, name } of the monitor the popup's window is on, or null
+
+const getValue = <K extends keyof Settings>(key: K): Settings[K] => getV(settings, display, key);
+const setValue = (key: ProfileKey | 'enabled', v: unknown): void => setV(settings, display, key, v);
+const profileActive = (): boolean => isProfileActive(settings, display);
+
+// --- persistence ---------------------------------------------------------------
+// chrome.storage.local (not sync): sync allows only 120 writes/minute, which live
+// slider dragging exceeds within seconds and then silently drops the final value.
+
+const THROTTLE_MS = 80;
+let lastWrite = 0;
+let trailingTimer: ReturnType<typeof setTimeout> | undefined;
+
+function writeNow(): void {
+  lastWrite = Date.now();
+  chrome.storage.local.set({ [SETTINGS_KEY]: settings }, () => {
+    const err = chrome.runtime.lastError;
+    $('saveMsg').textContent = err ? `Could not save: ${err.message}` : '';
+  });
+}
+
+function scheduleSave(): void {
+  clearTimeout(trailingTimer);
+  const wait = THROTTLE_MS - (Date.now() - lastWrite);
+  if (wait <= 0) writeNow();
+  else trailingTimer = setTimeout(writeNow, wait);
+}
+
+function flushSave(): void {
+  clearTimeout(trailingTimer);
+  writeNow();
+}
+
+// --- UI binding -----------------------------------------------------------------
+
+function refreshUi(): void {
+  for (const id of CHECKS) input(id).checked = !!getValue(id);
+  for (const id of SLIDER_IDS) {
+    input(id).value = String(getValue(id));
+    $(`${id}Val`).textContent = SLIDERS[id](getValue(id));
+  }
+  const enc = getValue('encoding');
+  select('encoding').value = ENCODINGS.includes(enc) ? enc : 'auto';
+  const up = getValue('upscaler');
+  select('upscaler').value = UPSCALERS.includes(up) ? up : 'easu';
+  $('monitorName').textContent = display ? (display.name || `Display ${display.id}`) : 'unknown';
+  input('profileOn').disabled = !display;
+  input('profileOn').checked = profileActive();
+  input('siteOff').checked = !!host && settings.disabledSites.includes(host);
+  input('siteOff').disabled = !host;
+  $('siteLabel').textContent = host ? `Disable on ${host}` : 'Disable on this site';
+  $('hdrSection').classList.toggle('disabled', !settings.enabled);
+  $('vsrSection').classList.toggle('disabled', !settings.enabled);
+}
+
+function bind(): void {
+  for (const id of CHECKS) {
+    input(id).addEventListener('change', () => {
+      setValue(id, input(id).checked);
+      refreshUi();
+      flushSave();
+    });
+  }
+
+  for (const id of SLIDER_IDS) {
+    const el = input(id);
+    el.addEventListener('input', () => {
+      const v = Number(el.value);
+      setValue(id, v);
+      $(`${id}Val`).textContent = SLIDERS[id](v);
+      scheduleSave();
+    });
+    el.addEventListener('change', flushSave);
+  }
+
+  select('encoding').addEventListener('change', () => {
+    setValue('encoding', select('encoding').value);
+    flushSave();
+  });
+
+  select('upscaler').addEventListener('change', () => {
+    setValue('upscaler', select('upscaler').value);
+    flushSave();
+  });
+
+  input('profileOn').addEventListener('change', () => {
+    if (!display) return;
+    setProfileEnabled(settings, display, input('profileOn').checked);
+    refreshUi();
+    flushSave();
+  });
+
+  input('siteOff').addEventListener('change', () => {
+    if (!host) return;
+    setSiteDisabled(settings, host, input('siteOff').checked);
+    flushSave();
+  });
+
+  $('reset').addEventListener('click', () => {
+    settings = resetToDefaults(settings, display);
+    refreshUi();
+    flushSave();
+  });
+}
+
+// --- status panel ---------------------------------------------------------------
+
+async function pollStatus(): Promise<void> {
+  if (!activeTab || activeTab.id === undefined) {
+    renderStatus([], $('status'));
+    return;
+  }
+  try {
+    const results = await chrome.scripting.executeScript({
+      target: { tabId: activeTab.id, allFrames: true },
+      func: () => (globalThis.__uhdrStatus ? globalThis.__uhdrStatus() : null),
+    });
+    renderStatus(results.map((r) => r.result).filter((r): r is StatusFrame => !!r), $('status'));
+  } catch (_) {
+    const root = $('status');
+    root.replaceChildren();
+    line(root, 'Page', 'cannot be inspected (restricted page)', 'warn');
+  }
+}
+
+// --- display detection ------------------------------------------------------------
+
+function queryDisplay(windowId: number | undefined): Promise<DisplayRef | null> {
+  return new Promise((resolve) => {
+    try {
+      const msg: RuntimeMessage = { type: 'uhdr-get-display', ...(windowId !== undefined ? { windowId } : {}) };
+      chrome.runtime.sendMessage(msg, (res: { display?: { id: string | number; name?: string } | null } | undefined) => {
+        void chrome.runtime.lastError; // no background worker / permission denied
+        resolve(res && res.display ? { id: res.display.id, name: res.display.name || '' } : null);
+      });
+    } catch (_) {
+      resolve(null);
+    }
+  });
+}
+
+async function updateDisplay(): Promise<void> {
+  let next: DisplayRef | null = null;
+  try {
+    const win = await chrome.windows.getCurrent();
+    next = await queryDisplay(win.id);
+  } catch (_) {
+    next = null;
+  }
+  // Keep the last known monitor on a transient lookup failure so edits don't silently
+  // switch from the monitor profile to the global settings mid-session.
+  if (!next && display) return;
+  const changed = (next ? String(next.id) : null) !== (display ? String(display.id) : null)
+    || (next && display && next.name !== display.name);
+  display = next;
+  if (changed) refreshUi();
+}
+
+// --- init -----------------------------------------------------------------------
+
+async function init(): Promise<void> {
+  const stored = await chrome.storage.local.get(SETTINGS_KEY);
+  settings = mergeSettings(stored[SETTINGS_KEY]);
+
+  const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
+  activeTab = tabs[0] || null;
+  try {
+    const url = activeTab && activeTab.url ? new URL(activeTab.url) : null;
+    host = url && /^https?:$/.test(url.protocol) ? url.hostname : '';
+  } catch (_) {
+    host = '';
+  }
+
+  await updateDisplay();
+
+  bind();
+  refreshUi();
+  void pollStatus();
+  setInterval(() => {
+    void pollStatus();
+    void updateDisplay();
+  }, 1000);
+}
+
+void init();

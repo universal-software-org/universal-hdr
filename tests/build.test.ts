@@ -24,8 +24,10 @@ describe('dist/', () => {
     const wgsl = fs.readFileSync(path.join(root, 'shared/prelude_web.wgsl'), 'utf8')
       + fs.readFileSync(path.join(root, 'shared/shaders.wgsl'), 'utf8');
     const content = read('content.js');
-    // esbuild emits the string as a JSON-escaped literal; compare the decoded literal.
-    expect(content.includes(JSON.stringify(wgsl).slice(1, -1))).toBe(true);
+    // esbuild emits the string as a double-quoted JSON-escaped literal: decode it and compare exactly.
+    const m = /var \w*wgsl\w* = ("(?:[^"\\\n]|\\.)*");/.exec(content);
+    expect(m, 'WGSL string literal not found').not.toBeNull();
+    expect(JSON.parse((m as RegExpExecArray)[1] as string)).toBe(wgsl);
     expect(wgsl.includes('// Web host prelude')).toBe(true);
   });
 
@@ -45,7 +47,7 @@ describe('dist/', () => {
     const m = JSON.parse(read('manifest.json')) as {
       manifest_version: number;
       background?: { service_worker?: string; type?: string };
-      content_scripts?: { js?: string[]; css?: string[] }[];
+      content_scripts?: { js?: string[]; css?: string[]; matches?: string[]; run_at?: string; all_frames?: boolean }[];
       action?: { default_popup?: string; default_icon?: string | Record<string, string> };
       icons?: Record<string, string>;
     };
@@ -62,6 +64,8 @@ describe('dist/', () => {
     for (const r of refs) expect(fs.existsSync(path.join(dist, r)), r).toBe(true);
     expect(m.background?.type).toBeUndefined(); // classic worker
     expect(m.content_scripts?.[0]?.js).toEqual(['content.js']);
+    // Same injection as the old extension: every frame, at document_idle, on all URLs.
+    expect(m.content_scripts?.[0]).toMatchObject({ matches: ['<all_urls>'], run_at: 'document_idle', all_frames: true });
   });
 
   it('popup.html loads popup.js', () => {

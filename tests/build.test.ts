@@ -25,12 +25,12 @@ describe('dist/', () => {
       + fs.readFileSync(path.join(root, 'shared/shaders.wgsl'), 'utf8');
     const content = read('content.js');
     // esbuild emits the string as a JSON-escaped literal; compare the decoded literal.
-    expect(content).toContain(JSON.stringify(wgsl).slice(1, -1));
+    expect(content.includes(JSON.stringify(wgsl).slice(1, -1))).toBe(true);
     expect(wgsl.includes('// Web host prelude')).toBe(true);
   });
 
   it('content.js does not contain the virtual module specifier', () => {
-    expect(read('content.js')).not.toContain('virtual:wgsl');
+    expect(read('content.js').includes('virtual:wgsl')).toBe(false);
   });
 
   it.each(['content.js', 'popup.js', 'background.js'])('%s is syntactically valid, non-empty classic script', (f) => {

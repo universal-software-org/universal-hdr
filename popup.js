@@ -15,6 +15,7 @@ const DEFAULTS = Object.freeze({
   adaptive: 0.6,
   cleanup: 0.4,
   encoding: 'auto',
+  upscaler: 'easu',
   disabledSites: [],
   profiles: {},
 });
@@ -33,9 +34,10 @@ const SLIDERS = {
 const CHECKS = ['enabled', 'hdr', 'vsr'];
 const PROFILE_KEYS = [
   'paperWhite', 'peakNits', 'hdrStrength', 'saturation', 'blackFloor',
-  'shadowGamma', 'sharpness', 'adaptive', 'cleanup', 'hdr', 'vsr', 'encoding',
+  'shadowGamma', 'sharpness', 'adaptive', 'cleanup', 'hdr', 'vsr', 'encoding', 'upscaler',
 ];
 const ENCODINGS = ['auto', 'srgb', 'linear'];
+const UPSCALERS = ['easu', 'lanczos'];
 
 const $ = (id) => document.getElementById(id);
 
@@ -122,6 +124,8 @@ function refreshUi() {
   }
   const enc = getValue('encoding');
   $('encoding').value = ENCODINGS.includes(enc) ? enc : 'auto';
+  const up = getValue('upscaler');
+  $('upscaler').value = UPSCALERS.includes(up) ? up : 'easu';
   $('monitorName').textContent = display ? (display.name || `Display ${display.id}`) : 'unknown';
   $('profileOn').disabled = !display;
   $('profileOn').checked = profileActive();
@@ -154,6 +158,11 @@ function bind() {
 
   $('encoding').addEventListener('change', () => {
     setValue('encoding', $('encoding').value);
+    flushSave();
+  });
+
+  $('upscaler').addEventListener('change', () => {
+    setValue('upscaler', $('upscaler').value);
     flushSave();
   });
 
@@ -267,6 +276,7 @@ function renderStatus(frames) {
       line(item, `Video ${count}`, `${o.srcW}x${o.srcH} → ${o.w}x${o.h}`);
       line(item, 'FPS', String(o.fps));
       line(item, 'State', o.state);
+      if (o.upscaler) line(item, 'Upscaler', o.upscaler);
       if (o.sourceHdr) line(item, 'Source', `native HDR (${(o.sourceTransfer || 'hdr').toUpperCase()}) - tone mapping disabled`, 'ok');
       if (o.colorSpace) line(item, 'Canvas', `${o.colorSpace}, ${o.encoding} output`);
       root.appendChild(item);

@@ -133,8 +133,15 @@
   <section id="vsrSection">
     <h2>Super Resolution</h2>
     <div class="row">
-      <label class="name" for="vsr">EASU upscale + RCAS sharpen</label>
+      <label class="name" for="vsr">Upscale + RCAS sharpen</label>
       <input type="checkbox" id="vsr">
+    </div>
+    <div class="row">
+      <label class="name" for="upscaler">Upscaler</label>
+      <select id="upscaler">
+        <option value="easu">EASU (fast)</option>
+        <option value="lanczos">Lanczos3 (sharper, more GPU)</option>
+      </select>
     </div>
     <div class="slider-row">
       <label for="sharpness">Sharpness</label><span class="val" id="sharpnessVal"></span>

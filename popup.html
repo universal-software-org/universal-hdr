@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Universal HDR + VSR</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root {
+    --bg: #14161a;
+    --panel: #1c1f25;
+    --line: #2a2e36;
+    --text: #e6e8ec;
+    --muted: #8b919c;
+    --accent: #5aa2ff;
+    --warn: #ffb454;
+    --bad: #ff6b6b;
+    --good: #5fd38d;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    width: 320px;
+    background: var(--bg);
+    color: var(--text);
+    font: 13px/1.4 system-ui, "Segoe UI", sans-serif;
+    padding: 12px;
+  }
+  h1 { font-size: 15px; margin: 0 0 8px; font-weight: 600; }
+  h2 {
+    font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em;
+    color: var(--muted); margin: 0 0 8px; font-weight: 600;
+  }
+  section {
+    background: var(--panel); border: 1px solid var(--line);
+    border-radius: 8px; padding: 10px; margin-bottom: 10px;
+  }
+  .row { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 6px 0; }
+  .row label.name { flex: 0 0 auto; }
+  .slider-row { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; margin: 8px 0; }
+  .slider-row input[type=range] { grid-column: 1 / -1; width: 100%; accent-color: var(--accent); margin: 0; }
+  .val { color: var(--accent); font-variant-numeric: tabular-nums; }
+  input[type=checkbox] { width: 16px; height: 16px; accent-color: var(--accent); margin: 0; }
+  button {
+    background: #262a33; color: var(--text); border: 1px solid var(--line);
+    border-radius: 6px; padding: 6px 10px; cursor: pointer; font: inherit; width: 100%;
+  }
+  button:hover { border-color: var(--accent); }
+  select {
+    background: #262a33; color: var(--text); border: 1px solid var(--line);
+    border-radius: 6px; padding: 3px 6px; font: inherit;
+  }
+  .hint { color: var(--muted); font-size: 11px; margin: 6px 0 0; }
+  .status-line { margin: 3px 0; word-break: break-word; }
+  .status-line .k { color: var(--muted); }
+  .ok { color: var(--good); }
+  .warn { color: var(--warn); }
+  .bad { color: var(--bad); }
+  .overlay-item { border-top: 1px solid var(--line); margin-top: 6px; padding-top: 6px; }
+  .disabled { opacity: 0.45; pointer-events: none; }
+</style>
+</head>
+<body>
+  <h1>Universal HDR + VSR</h1>
+
+  <section>
+    <div class="row">
+      <label class="name" for="enabled">Enabled</label>
+      <input type="checkbox" id="enabled">
+    </div>
+    <div class="row">
+      <label class="name" for="siteOff" id="siteLabel">Disable on this site</label>
+      <input type="checkbox" id="siteOff">
+    </div>
+  </section>
+
+  <section>
+    <div class="row">
+      <span>Monitor: <span class="val" id="monitorName">unknown</span></span>
+    </div>
+    <div class="row">
+      <label class="name" for="profileOn">Separate profile for this monitor</label>
+      <input type="checkbox" id="profileOn">
+    </div>
+  </section>
+
+  <section id="hdrSection">
+    <h2>HDR</h2>
+    <div class="row">
+      <label class="name" for="hdr">Inverse tone mapping</label>
+      <input type="checkbox" id="hdr">
+    </div>
+    <div class="slider-row">
+      <label for="paperWhite">SDR white (match Windows)</label><span class="val" id="paperWhiteVal"></span>
+      <input type="range" id="paperWhite" min="80" max="400" step="1">
+    </div>
+    <div class="slider-row">
+      <label for="peakNits">Peak brightness</label><span class="val" id="peakNitsVal"></span>
+      <input type="range" id="peakNits" min="400" max="4000" step="50">
+    </div>
+    <div class="slider-row">
+      <label for="hdrStrength">Highlight strength</label><span class="val" id="hdrStrengthVal"></span>
+      <input type="range" id="hdrStrength" min="0" max="1" step="0.01">
+    </div>
+    <div class="slider-row">
+      <label for="saturation">Color saturation / Vibrance</label><span class="val" id="saturationVal"></span>
+      <input type="range" id="saturation" min="0.8" max="1.5" step="0.05">
+    </div>
+    <div class="slider-row">
+      <label for="blackFloor">Black level / Shadow depth</label><span class="val" id="blackFloorVal"></span>
+      <input type="range" id="blackFloor" min="0" max="0.06" step="0.002">
+    </div>
+    <div class="slider-row">
+      <label for="shadowGamma">Shadow contrast (gamma)</label><span class="val" id="shadowGammaVal"></span>
+      <input type="range" id="shadowGamma" min="0.9" max="1.3" step="0.01">
+    </div>
+    <div class="row">
+      <label class="name" for="encoding">Output encoding</label>
+      <select id="encoding">
+        <option value="auto">Auto</option>
+        <option value="srgb">sRGB curve</option>
+        <option value="linear">Linear</option>
+      </select>
+    </div>
+    <p class="hint">Washed out? Raise Black level or Saturation, or try Linear. Dark and crushed? Lower Black level or try sRGB curve.</p>
+    <p class="hint">Set SDR white to your Windows &ldquo;SDR content brightness&rdquo; level; highlights expand up to Peak brightness.</p>
+    <p class="hint">Windows HDR must be ON (Settings &rarr; Display &rarr; Use HDR).</p>
+  </section>
+
+  <section id="vsrSection">
+    <h2>Super Resolution</h2>
+    <div class="row">
+      <label class="name" for="vsr">EASU upscale + RCAS sharpen</label>
+      <input type="checkbox" id="vsr">
+    </div>
+    <div class="slider-row">
+      <label for="sharpness">Sharpness</label><span class="val" id="sharpnessVal"></span>
+      <input type="range" id="sharpness" min="0" max="1" step="0.01">
+    </div>
+  </section>
+
+  <section>
+    <h2>Status</h2>
+    <div id="status"><div class="status-line warn">Querying page...</div></div>
+  </section>
+
+  <button id="reset" type="button">Reset to defaults</button>
+  <div class="hint" id="saveMsg"></div>
+
+  <script src="popup.js"></script>
+</body>
+</html>

@@ -139,7 +139,9 @@ export class Overlay {
     this.gpu = g;
     const device = g.device;
     const ctx = this.ctx;
-    if (!ctx) return;
+    // Unreachable while not destroyed; the old code threw here (null.configure), which start() /
+    // onDeviceLost() turn into destroy(). Throw too, so the video is never left hidden.
+    if (!ctx) throw new Error('canvas context missing');
 
     try {
       ctx.unconfigure();
@@ -643,12 +645,13 @@ export class Overlay {
     this.renderOnce();
   }
 
-  ensureMid(g: GpuState, w: number, h: number): boolean {
-    if (this.midTexture && this.midW === w && this.midH === h) return true;
+  ensureMid(g: GpuState, w: number, h: number): void {
+    if (this.midTexture && this.midW === w && this.midH === h) return;
     const uniformBuffer = this.uniformBuffer;
     const statsBuffer = this.statsBuffer;
     const histBuffer = this.histBuffer;
-    if (!uniformBuffer || !statsBuffer || !histBuffer) return false;
+    // Invariant (all created together in initGPU). The old code threw from createBindGroup here.
+    if (!uniformBuffer || !statsBuffer || !histBuffer) throw new Error('GPU buffers missing');
     if (this.midTexture) {
       try { this.midTexture.destroy(); } catch (_) { /* ignore */ }
     }
@@ -680,7 +683,6 @@ export class Overlay {
         { binding: 8, resource: { buffer: statsBuffer } },
       ],
     });
-    return true;
   }
 
   // --- rendering ---------------------------------------------------------
@@ -779,12 +781,14 @@ export class Overlay {
       return;
     }
 
-    if (!this.ensureMid(g, L.w, L.h)) return;
+    this.ensureMid(g, L.w, L.h);
     const midView = this.midView;
     const bindGroupFinal = this.bindGroupFinal;
     const bindGroupCompute = this.bindGroupCompute;
     const dummyView = this.dummyView;
-    if (!midView || !bindGroupFinal || !bindGroupCompute || !dummyView) return;
+    // Invariants; the old code threw (WebGPU TypeError on a null resource), so render() destroys the
+    // overlay and restores the video instead of leaving it hidden behind a frozen canvas.
+    if (!midView || !bindGroupFinal || !bindGroupCompute || !dummyView) throw new Error('GPU resources missing');
 
     // Optional stages follow the uniforms actually uploaded (single source of truth for the shader).
     const u = this.uniforms;
@@ -807,7 +811,7 @@ export class Overlay {
 
     // The external texture is only valid within this task: fresh bind group every frame.
     const easuClean = cleanActive ? curView : dummyView;
-    if (!easuClean) return;
+    if (!easuClean) throw new Error('clean texture missing');
     const bindGroupEasu = device.createBindGroup({
       label: 'uhdr-easu-bg',
       layout: g.layoutEasu,
@@ -820,7 +824,7 @@ export class Overlay {
     });
 
     if (cleanActive) {
-      if (!curView || !prevView) return;
+      if (!curView || !prevView) throw new Error('clean textures missing');
       const bindGroupClean = device.createBindGroup({
         label: 'uhdr-clean-bg',
         layout: g.layoutClean,

@@ -17,7 +17,10 @@ struct Params {
   // vsr (0/1), hdr (0/1), hdrAvailable (0/1), sharpness (0..1).
   flags: vec4<f32>,
   // x: 1 when the canvas is configured as 'srgb' (output must be sRGB-encoded, extended above 1.0),
-  //    0 when it is 'srgb-linear' (output is linear scRGB). y: 1 = Lanczos3 upscaler instead of EASU. zw unused.
+  //    0 when it is 'srgb-linear' (output is linear scRGB). y: 1 = Lanczos3 upscaler instead of EASU.
+  //    z: linear output scale for absolute-scRGB hosts (0 = none, see fs_final).
+  //    w: non-web hosts only, see prelude_texture.wgsl src_decode: > 0 = source is linear fp16 scRGB with SDR white at this
+  //    value (sdr_white_nits / 80), converted to gamma-encoded SDR on load; 0 = source already gamma-encoded. Web host: 0.
   misc: vec4<f32>,
   // x: black floor (0..0.06, gamma-space pedestal removal), y: shadow gamma (1 = off). zw unused.
   grade: vec4<f32>,

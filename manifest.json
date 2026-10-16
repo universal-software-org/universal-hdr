@@ -1,0 +1,23 @@
+{
+  "manifest_version": 3,
+  "name": "Universal HDR + VSR",
+  "version": "1.0.0",
+  "description": "WebGPU SDR-to-HDR inverse tone mapping and FSR1-style super resolution for any HTML5 video. Requires Windows HDR.",
+  "permissions": ["storage", "activeTab", "scripting", "system.display"],
+  "host_permissions": ["<all_urls>"],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "js": ["content.js"],
+      "run_at": "document_idle",
+      "all_frames": true
+    }
+  ],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Universal HDR + VSR"
+  }
+}

@@ -43,6 +43,8 @@ export class Overlay {
   resetStats = true; // snap scene stats on the next analysis
   cleanRanLast = false;
   statsRanLast = false;
+  statsDt = 0; // seconds between the last two scene analyses (frame-rate independent stats smoothing)
+  statsStamp = 0;
   aiTex = new AiTextures(); // AI upscaler feature maps (empty unless the AI upscaler is running)
   aiRanLast = false;
   aiFailed = false; // building the AI pipelines failed: stay on EASU until the settings change
@@ -641,6 +643,7 @@ export class Overlay {
       canvasSrgbFallback: this.encodeSrgb,
       resetPrev: this.resetPrev,
       resetStats: this.resetStats,
+      statsDt: this.statsDt,
     }, this.uniforms);
     this.gpu.device.queue.writeBuffer(this.uniformBuffer, 0, this.uniforms);
   }
@@ -814,8 +817,13 @@ export class Overlay {
       this.releaseClean();
     }
     if (adaptActive && !this.statsRanLast) this.resetStats = true;
-    // Re-upload only when the reset flags changed.
-    if (u[U.RESET_PREV] !== (this.resetPrev ? 1 : 0) || u[U.RESET_STATS] !== (this.resetStats ? 1 : 0)) this.writeUniforms();
+    if (adaptActive) {
+      const t = performance.now();
+      this.statsDt = this.statsRanLast && this.statsStamp > 0 ? Math.min((t - this.statsStamp) / 1000, 0.25) : 0;
+      this.statsStamp = t;
+    }
+    // Re-upload when the reset flags changed or (adaptive on) every analysis, since the frame interval changes.
+    if (adaptActive || u[U.RESET_PREV] !== (this.resetPrev ? 1 : 0) || u[U.RESET_STATS] !== (this.resetStats ? 1 : 0)) this.writeUniforms();
     const curIdx = cleanActive ? this.cleanIdx : cur;
     const prevIdx = 1 - curIdx;
     const curView = this.cleanView[curIdx as 0 | 1];

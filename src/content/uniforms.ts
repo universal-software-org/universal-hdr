@@ -12,7 +12,7 @@ export const U = {
   PAPER_WHITE: 8, PEAK_NITS: 9, HDR_STRENGTH: 10, SATURATION: 11,
   VSR: 12, HDR: 13, HDR_AVAILABLE: 14, SHARPNESS: 15,
   ENCODE_SRGB: 16, LANCZOS: 17,
-  BLACK_FLOOR: 20, SHADOW_GAMMA: 21,
+  BLACK_FLOOR: 20, SHADOW_GAMMA: 21, STATS_DT: 22,
   ADAPTIVE: 24, CLEANUP: 25, RESET_PREV: 26, RESET_STATS: 27,
 } as const;
 
@@ -31,6 +31,8 @@ export interface UniformInputs {
   canvasSrgbFallback: boolean;
   resetPrev: boolean;
   resetStats: boolean;
+  /** Seconds since the previous scene analysis (0 / omitted = unknown, the shader assumes 60 fps). */
+  statsDt?: number;
 }
 
 /** 'srgb' / 'linear' force the output transfer; anything else ('auto') follows the canvas color-space fallback. */
@@ -46,7 +48,7 @@ function clampOrDefault(v: unknown, lo: number, hi: number, fallback: number): n
 }
 
 /**
- * Packs the shader uniforms. Writes into `out` when given (slots 18, 19, 22, 23 are never written).
+ * Packs the shader uniforms. Writes into `out` when given (slots 18, 19, 23 are never written).
  *
  * Layout (Float32Array, 28 floats = 112 bytes, seven vec4<f32>):
  *   [ 0.. 3] srcRect : u0, v0, u1, v1
@@ -54,7 +56,7 @@ function clampOrDefault(v: unknown, lo: number, hi: number, fallback: number): n
  *   [ 8..11] tone    : paperWhite, peakNits, hdrStrength, saturation
  *   [12..15] flags   : vsr, hdr, hdrAvailable, sharpness
  *   [16..19] misc    : encodeSrgb, lanczos, 0, 0
- *   [20..23] grade   : blackFloor, shadowGamma, 0, 0
+ *   [20..23] grade   : blackFloor, shadowGamma, statsDt, 0
  *   [24..27] adapt   : adaptive, cleanup (0 when off), resetPrev, resetStats
  */
 export function packUniforms(inputs: UniformInputs, out: Float32Array = new Float32Array(UNIFORM_FLOATS)): Float32Array {
@@ -76,6 +78,7 @@ export function packUniforms(inputs: UniformInputs, out: Float32Array = new Floa
   // Clamped: the shader divides by (1 - blackFloor) and needs shadowGamma > 0 for pow().
   u[U.BLACK_FLOOR] = clampOrDefault(st.blackFloor, 0, 0.2, DEFAULTS.blackFloor);
   u[U.SHADOW_GAMMA] = clampOrDefault(st.shadowGamma, 0.5, 2, DEFAULTS.shadowGamma);
+  u[U.STATS_DT] = clampOrDefault(inputs.statsDt ?? 0, 0, 0.25, 0);
   u[U.ADAPTIVE] = clampOrDefault(st.adaptive, 0, 1, DEFAULTS.adaptive);
   let c = clampOrDefault(st.cleanup, 0, 1, DEFAULTS.cleanup);
   if (c <= 0.001) c = 0; // matches the shader's use_clean() threshold: pass 0 is skipped iff 0

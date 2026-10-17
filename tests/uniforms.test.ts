@@ -29,6 +29,16 @@ function expectVector(actual: Float32Array, expected: number[]): void {
   expect(Array.from(actual)).toEqual(Array.from(new Float32Array(expected)));
 }
 
+describe('statsDt', () => {
+  it('defaults to 0 (unknown), passes through, and clamps to 0..0.25 s', () => {
+    expect(packUniforms(inputs())[U.STATS_DT]).toBe(0);
+    expect(packUniforms(inputs({ statsDt: 0.016 }))[U.STATS_DT]).toBeCloseTo(0.016, 6);
+    expect(packUniforms(inputs({ statsDt: 5 }))[U.STATS_DT]).toBe(0.25);
+    expect(packUniforms(inputs({ statsDt: -1 }))[U.STATS_DT]).toBe(0);
+    expect(packUniforms(inputs({ statsDt: NaN }))[U.STATS_DT]).toBe(0);
+  });
+});
+
 describe('layout constants', () => {
   it('has 28 floats (7 x vec4)', () => {
     expect(UNIFORM_FLOATS).toBe(28);
@@ -40,7 +50,7 @@ describe('layout constants', () => {
       PAPER_WHITE: 8, PEAK_NITS: 9, HDR_STRENGTH: 10, SATURATION: 11,
       VSR: 12, HDR: 13, HDR_AVAILABLE: 14, SHARPNESS: 15,
       ENCODE_SRGB: 16, LANCZOS: 17,
-      BLACK_FLOOR: 20, SHADOW_GAMMA: 21,
+      BLACK_FLOOR: 20, SHADOW_GAMMA: 21, STATS_DT: 22,
       ADAPTIVE: 24, CLEANUP: 25, RESET_PREV: 26, RESET_STATS: 27,
     });
   });
@@ -244,7 +254,7 @@ describe('output buffer handling', () => {
     const out = new Float32Array(28).fill(9);
     const r = packUniforms(inputs(), out);
     expect(r).toBe(out);
-    for (const i of [18, 19, 22, 23]) expect(out[i]).toBe(9);
+    for (const i of [18, 19, 23]) expect(out[i]).toBe(9);
     expect(out[0]).toBe(0);
     expect(out[8]).toBe(203);
   });

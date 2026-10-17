@@ -522,18 +522,50 @@ fn fs_final(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
   // at ~2.5/255 (8-bit codes), so 1-2 code band steps are smoothed while real edges stay intact.
   // easu_luma spans 0..2, hence the 0.5 to normalize the difference to 0..1.
   let eL = easu_luma(e0);
-  let invThr = 0.5 * 255.0 / 2.5;
+  // The highlight expansion is steepest near white, so codec block steps there are amplified many times over: widen
+  // the threshold (up to ~4x) on bright pixels while HDR is active. Real edges are far above even the widened threshold.
+  var thrCodes = 2.5;
+  if (P.flags.y > 0.5 && P.flags.z > 0.5) {
+    thrCodes = thrCodes * (1.0 + 5.0 * smoothstep(1.3, 1.8, eL) * clamp(P.tone.z + 0.25, 0.0, 1.0));
+  }
+  let invThr = 0.5 * 255.0 / thrCodes;
   let wb = clamp(1.0 - abs(easu_luma(b) - eL) * invThr, 0.0, 1.0);
   let wd = clamp(1.0 - abs(easu_luma(d) - eL) * invThr, 0.0, 1.0);
   let wf = clamp(1.0 - abs(easu_luma(f) - eL) * invThr, 0.0, 1.0);
   let wh = clamp(1.0 - abs(easu_luma(h) - eL) * invThr, 0.0, 1.0);
-  let e = (e0 + b * wb + d * wd + f * wf + h * wh) / (1.0 + wb + wd + wf + wh);
+  var e = (e0 + b * wb + d * wd + f * wf + h * wh) / (1.0 + wb + wd + wf + wh);
+  // Codec mosquito noise on flat bright areas forms blobs several pixels wide, which the 5-tap kernel cannot average
+  // out. On bright pixels, also gather a wider ring (radius 2, 4 and 6) with the same luma-similarity weights.
+  let hiW = clamp((thrCodes - 2.5) / 12.5, 0.0, 1.0);
+  if (thrCodes > 2.6) {
+    var wide = vec3<f32>(0.0);
+    var wws = 0.0;
+    var offs = array<vec2<i32>, 20>(
+      vec2<i32>(2, 0), vec2<i32>(-2, 0), vec2<i32>(0, 2), vec2<i32>(0, -2),
+      vec2<i32>(2, 2), vec2<i32>(-2, 2), vec2<i32>(2, -2), vec2<i32>(-2, -2),
+      vec2<i32>(4, 0), vec2<i32>(-4, 0), vec2<i32>(0, 4), vec2<i32>(0, -4),
+      vec2<i32>(4, 4), vec2<i32>(-4, 4), vec2<i32>(4, -4), vec2<i32>(-4, -4),
+      vec2<i32>(6, 0), vec2<i32>(-6, 0), vec2<i32>(0, 6), vec2<i32>(0, -6)
+    );
+    for (var oi = 0; oi < 20; oi = oi + 1) {
+      let c = mid_load(ip, offs[oi], mx);
+      let w = clamp(1.0 - abs(easu_luma(c) - eL) * invThr, 0.0, 1.0);
+      wide += c * w;
+      wws += w;
+    }
+    let ew = (e * 3.0 + wide) / (3.0 + wws);
+    e = mix(e, ew, min(1.0, hiW * 1.5));
+  }
   var col = e;
 
   let sharp = P.flags.w;
   if (P.flags.x > 0.5 && sharp > 0.001) {
     let amount = exp2(-(1.0 - sharp) * 2.0) * min(1.0, sharp * 20.0);
-    col = rcas(b, d, e, f, h, amount);
+    // RCAS works on the raw neighbours and would re-sharpen the noise just smoothed away: back it off on flat bright areas.
+    let rg = max(max(easu_luma(b), easu_luma(d)), max(max(easu_luma(f), easu_luma(h)), eL))
+      - min(min(easu_luma(b), easu_luma(d)), min(min(easu_luma(f), easu_luma(h)), eL));
+    let flat = 1.0 - smoothstep(0.03, 0.12, rg);
+    col = rcas(b, d, e, f, h, amount * (1.0 - 0.9 * hiW * flat));
   }
 
   // Triangular-PDF dither, +-1 LSB of 8-bit, in gamma space.
@@ -551,7 +583,7 @@ fn fs_final(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
   var spec = 0.0;
   if (hdrActive && P.adapt.x > 0.0) {
     let nl = 0.25 * (easu_luma(b) + easu_luma(d) + easu_luma(f) + easu_luma(h));
-    spec = clamp((eL - nl) * 3.0, 0.0, 1.0) * smoothstep(1.1, 1.7, eL);
+    spec = clamp((eL - nl - 0.08) * 3.0, 0.0, 1.0) * smoothstep(1.1, 1.7, eL);
   }
   var outc = grade_and_tonemap(lin, hdrActive, spec);
   if (!hdrActive) {

@@ -75,10 +75,10 @@ describe('golden vectors', () => {
     expectVector(packUniforms(inputs()), [
       0, 0, 1, 1,
       0, 0, 1920, 1080,
-      203, 1000, 0.75, 1.12,
+      203, 1000, 0.75, 1,
       1, 1, 1, 0.6,
       0, 0, 0, 0,
-      0.006, 1.08, 0, 0,
+      0, 1.08, 0, 0,
       0.6, 0.4, 1, 1,
     ]);
   });
@@ -91,10 +91,10 @@ describe('golden vectors', () => {
     })), [
       0, 0, 1, 1,
       0, 140, 1920, 800,
-      203, 1000, 0.75, 1.12,
+      203, 1000, 0.75, 1,
       0, 0, 0, 0.6,
       1, 0, 0, 0,
-      0.006, 1.08, 0, 0,
+      0, 1.08, 0, 0,
       0.6, 0.4, 0, 0,
     ]);
   });
@@ -106,10 +106,10 @@ describe('golden vectors', () => {
     })), [
       0.25, 0, 0.75, 1,
       10, 20, 640, 360,
-      203, 1000, 0.75, 1.12,
+      203, 1000, 0.75, 1,
       1, 0, 1, 0.6,
       1, 0, 0, 0,
-      0.006, 1.08, 0, 0,
+      0, 1.08, 0, 0,
       0.6, 0.4, 0, 1,
     ]);
   });
@@ -138,7 +138,7 @@ describe('golden vectors', () => {
     })), [
       0, 0, 1, 1,
       0, 0, 1920, 1080,
-      203, 1000, 0.75, 1.12,
+      203, 1000, 0.75, 1,
       1, 1, 1, 0.6,
       0, 0, 0, 0,
       0.2, 2, 0, 0,
@@ -152,7 +152,7 @@ describe('golden vectors', () => {
     })), [
       0, 0, 1, 1,
       0, 0, 1920, 1080,
-      203, 1000, 0.75, 1.12,
+      203, 1000, 0.75, 1,
       1, 1, 1, 0.6,
       0, 0, 0, 0,
       0, 0.5, 0, 0,
@@ -166,10 +166,10 @@ describe('golden vectors', () => {
     })), [
       0, 0, 1, 1,
       0, 0, 1920, 1080,
-      203, 1000, 0.75, 1.12,
+      203, 1000, 0.75, 1,
       1, 1, 1, 0.6,
       0, 0, 0, 0,
-      0.006, 1.08, 0, 0,
+      0, 1.08, 0, 0,
       0.6, 0.4, 1, 1,
     ]);
   });
@@ -178,8 +178,8 @@ describe('golden vectors', () => {
     for (const cl of [0.001, 0.0005, 0, 1e-9]) {
       const u = packUniforms(inputs({ settings: settings({ cleanup: cl }) }));
       expectVector(u, [
-        0, 0, 1, 1, 0, 0, 1920, 1080, 203, 1000, 0.75, 1.12, 1, 1, 1, 0.6,
-        0, 0, 0, 0, 0.006, 1.08, 0, 0, 0.6, 0, 1, 1,
+        0, 0, 1, 1, 0, 0, 1920, 1080, 203, 1000, 0.75, 1, 1, 1, 1, 0.6,
+        0, 0, 0, 0, 0, 1.08, 0, 0, 0.6, 0, 1, 1,
       ]);
     }
   });
@@ -187,8 +187,8 @@ describe('golden vectors', () => {
   it('6b. cleanup just above the threshold is kept', () => {
     const u = packUniforms(inputs({ settings: settings({ cleanup: 0.002 }) }));
     expectVector(u, [
-      0, 0, 1, 1, 0, 0, 1920, 1080, 203, 1000, 0.75, 1.12, 1, 1, 1, 0.6,
-      0, 0, 0, 0, 0.006, 1.08, 0, 0, 0.6, 0.002, 1, 1,
+      0, 0, 1, 1, 0, 0, 1920, 1080, 203, 1000, 0.75, 1, 1, 1, 1, 0.6,
+      0, 0, 0, 0, 0, 1.08, 0, 0, 0.6, 0.002, 1, 1,
     ]);
   });
 });
@@ -196,7 +196,7 @@ describe('golden vectors', () => {
 describe('input coercion', () => {
   it.each([[Infinity], [-Infinity], [undefined], ['abc']])('non-finite grade input %s -> defaults', (v) => {
     const u = packUniforms(inputs({ settings: settings({ blackFloor: v, shadowGamma: v, adaptive: v, cleanup: v }) }));
-    expect(u[U.BLACK_FLOOR]).toBeCloseTo(0.006, 6);
+    expect(u[U.BLACK_FLOOR]).toBeCloseTo(0, 6);
     expect(u[U.SHADOW_GAMMA]).toBeCloseTo(1.08, 6);
     expect(u[U.ADAPTIVE]).toBeCloseTo(0.6, 6);
     expect(u[U.CLEANUP]).toBeCloseTo(0.4, 6);

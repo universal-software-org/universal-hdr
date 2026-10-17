@@ -4,11 +4,17 @@
 import WGSL from 'virtual:wgsl';
 import { errMessage } from '../shared/errors';
 import type { GpuInfo } from '../shared/types';
+import { createAiGpu } from './ai';
+import type { AiGpu } from './ai';
 import { MAX_GPU_ERROR_LOGS, overlays } from './state';
 
 export interface GpuState {
   adapter: GPUAdapter;
   device: GPUDevice;
+  module: GPUShaderModule;
+  /** AI upscaler pipelines; null until `ensureAi` finishes (created lazily, they are only needed when the AI upscaler is selected). */
+  ai: AiGpu | null;
+  aiPending: boolean;
   layoutEasu: GPUBindGroupLayout;
   layoutFinal: GPUBindGroupLayout;
   layoutClean: GPUBindGroupLayout;
@@ -147,7 +153,7 @@ async function createGPU(): Promise<GpuState> {
   ]);
 
   const g: GpuState = {
-    adapter, device, layoutEasu, layoutFinal, layoutClean, layoutCompute, sampler,
+    adapter, device, module, ai: null, aiPending: false, layoutEasu, layoutFinal, layoutClean, layoutCompute, sampler,
     easuPipeline, finalPipeline, cleanPipeline, histPipeline, statsPipeline,
   };
 
@@ -180,4 +186,20 @@ export function getGPU(): Promise<GpuState> {
     );
   }
   return gpuPromise;
+}
+
+/** Starts building the AI pipelines (once per device). Resolves when `g.ai` is set; rejects (and allows a retry) on failure. */
+export function ensureAi(g: GpuState): Promise<void> {
+  if (g.ai || g.aiPending) return Promise.resolve();
+  g.aiPending = true;
+  return createAiGpu(g.device, g.module).then(
+    (ai) => {
+      g.ai = ai;
+      g.aiPending = false;
+    },
+    (err: unknown) => {
+      g.aiPending = false;
+      throw err;
+    },
+  );
 }

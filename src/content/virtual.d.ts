@@ -6,3 +6,9 @@ declare module 'virtual:wgsl' {
   const WGSL: string;
   export default WGSL;
 }
+
+// The AI upscaler weight blob (shared/ai/artcnn_c4f16.bin), base64 encoded.
+declare module 'virtual:ai-weights' {
+  const WEIGHTS_B64: string;
+  export default WEIGHTS_B64;
+}

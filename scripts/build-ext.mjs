@@ -2,7 +2,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 // Builds the extension into dist/ (load that folder unpacked in chrome://extensions).
-//   src/content/index.ts    -> dist/content.js     (iife; WGSL embedded via the virtual:wgsl module)
+//   src/content/index.ts    -> dist/content.js     (iife; WGSL and the AI weights embedded via the virtual:wgsl / virtual:ai-weights modules)
 //   src/popup/index.ts      -> dist/popup.js       (iife)
 //   src/background/index.ts -> dist/background.js  (iife; classic service worker)
 //   static files (manifest.json, popup.html)  -> dist/
@@ -23,13 +23,18 @@ export function readWgsl() {
   return rd('shared/prelude_web.wgsl') + rd('shared/shaders.wgsl');
 }
 
-// Resolves `import WGSL from 'virtual:wgsl'` to the shader source as a string constant.
+export function readAiWeightsBase64() {
+  return fs.readFileSync(path.join(root, 'shared/ai/artcnn_c4f16.bin')).toString('base64');
+}
+
+// Resolves `import WGSL from 'virtual:wgsl'` to the shader source as a string constant, and
+// `import W from 'virtual:ai-weights'` to the AI upscaler weight blob (shared/ai/artcnn_c4f16.bin) as a base64 string.
 const wgslPlugin = {
   name: 'virtual-wgsl',
   setup(b) {
-    b.onResolve({ filter: /^virtual:wgsl$/ }, () => ({ path: 'virtual:wgsl', namespace: 'uhdr-wgsl' }));
-    b.onLoad({ filter: /.*/, namespace: 'uhdr-wgsl' }, () => ({
-      contents: `export default ${JSON.stringify(readWgsl())};`,
+    b.onResolve({ filter: /^virtual:(wgsl|ai-weights)$/ }, (a) => ({ path: a.path, namespace: 'uhdr-virtual' }));
+    b.onLoad({ filter: /.*/, namespace: 'uhdr-virtual' }, (a) => ({
+      contents: `export default ${JSON.stringify(a.path === 'virtual:wgsl' ? readWgsl() : readAiWeightsBase64())};`,
       loader: 'js',
     }));
   },

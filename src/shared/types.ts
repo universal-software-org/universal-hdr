@@ -4,7 +4,7 @@
 // Types shared by the content script (producer), popup (consumer) and background worker.
 
 export type Encoding = 'auto' | 'srgb' | 'linear';
-export type Upscaler = 'easu' | 'lanczos';
+export type Upscaler = 'easu' | 'lanczos' | 'ai';
 
 export interface Settings {
   enabled: boolean;

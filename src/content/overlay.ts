@@ -3,7 +3,9 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 import { errMessage } from '../shared/errors';
 import type { OverlayStatus } from '../shared/types';
-import { getGPU } from './gpu';
+import { AiTextures } from './ai';
+import { aiWanted } from './aimath';
+import { ensureAi, getGPU } from './gpu';
 import type { GpuState } from './gpu';
 import { parseObjectPosition, positionOffset } from './position';
 import {
@@ -41,6 +43,9 @@ export class Overlay {
   resetStats = true; // snap scene stats on the next analysis
   cleanRanLast = false;
   statsRanLast = false;
+  aiTex = new AiTextures(); // AI upscaler feature maps (empty unless the AI upscaler is running)
+  aiRanLast = false;
+  aiFailed = false; // building the AI pipelines failed: stay on EASU until the settings change
 
   destroyed = false;
   starting = true;
@@ -197,6 +202,7 @@ export class Overlay {
     });
     this.dummyView = this.dummyTex.createView();
     this.releaseClean();
+    this.aiTex.release();
     this.midTexture = null;
     this.midView = null;
     this.bindGroupFinal = null;
@@ -495,6 +501,9 @@ export class Overlay {
     this.cleanView = [null, null];
     this.cleanW = 0;
     this.cleanH = 0;
+    this.aiTex = new AiTextures(); // the old device's textures are gone with it
+    this.aiRanLast = false;
+    this.aiFailed = false;
     this.midW = 0;
     this.midH = 0;
     this.resetPrev = true;
@@ -534,6 +543,7 @@ export class Overlay {
       if (this.dummyTex) this.dummyTex.destroy();
     } catch (_) { /* ignore */ }
     this.releaseClean();
+    this.aiTex.release();
     this.histBuffer = null;
     this.statsBuffer = null;
     this.dummyTex = null;
@@ -641,6 +651,7 @@ export class Overlay {
 
   applySettings(): void {
     if (this.destroyed || this.starting) return;
+    this.aiFailed = false; // a settings change is the retry point after a failed AI pipeline build
     this.writeUniforms();
     this.renderOnce();
   }
@@ -727,6 +738,7 @@ export class Overlay {
       // Frames are skipped: prevTex and the scene stats go stale, so reset both on resume.
       this.cleanRanLast = false;
       this.statsRanLast = false;
+      this.aiRanLast = false;
       return;
     }
     const video = this.video;
@@ -843,13 +855,33 @@ export class Overlay {
       pass0.end();
     }
 
-    const passA = encoder.beginRenderPass({
-      colorAttachments: [{ view: midView, loadOp: 'clear', storeOp: 'store', clearValue: CLEAR_BLACK }],
-    });
-    passA.setPipeline(g.easuPipeline);
-    passA.setBindGroup(0, bindGroupEasu);
-    passA.draw(3);
-    passA.end();
+    // AI upscaler: only while upscaling by more than 1.3x. The pipelines are built lazily; until they exist (or if that failed) the
+    // normal EASU pass below runs.
+    let aiActive = false;
+    if (aiWanted(state.settings.upscaler, state.settings.vsr, L.w, L.h, video.videoWidth, video.videoHeight, L.u1 - L.u0, L.v1 - L.v0)) {
+      if (g.ai) aiActive = true;
+      else if (!g.aiPending && !this.aiFailed) {
+        ensureAi(g).then(() => this.renderOnce(), (err: unknown) => {
+          this.aiFailed = true;
+          console.warn('[Universal HDR] AI upscaler unavailable:', errMessage(err));
+        });
+      }
+    } else if (this.aiTex.ready) {
+      this.aiTex.release();
+    }
+
+    if (aiActive && g.ai) {
+      this.aiTex.encode(encoder, g, g.ai, this.uniformBuffer, external, easuClean, video.videoWidth, video.videoHeight);
+      this.aiTex.resample(encoder, g, g.ai, midView, this.uniformBuffer, external, easuClean);
+    } else {
+      const passA = encoder.beginRenderPass({
+        colorAttachments: [{ view: midView, loadOp: 'clear', storeOp: 'store', clearValue: CLEAR_BLACK }],
+      });
+      passA.setPipeline(g.easuPipeline);
+      passA.setBindGroup(0, bindGroupEasu);
+      passA.draw(3);
+      passA.end();
+    }
 
     if (adaptActive) {
       const cp = encoder.beginComputePass({ label: 'uhdr-analyze' });
@@ -878,6 +910,7 @@ export class Overlay {
     if (adaptActive) this.resetStats = false;
     this.cleanRanLast = cleanActive;
     this.statsRanLast = adaptActive;
+    this.aiRanLast = aiActive;
   }
 
   // Detects a native HDR source (PQ / HLG transfer) via the decoded frame's color space.
@@ -923,7 +956,7 @@ export class Overlay {
       sourceTransfer: this.sourceTransfer || null,
       colorSpace: this.encodeSrgb ? 'srgb (fallback)' : 'srgb-linear',
       encoding: this.useSrgbEncoding() ? 'sRGB curve' : 'linear',
-      upscaler: state.settings.upscaler === 'lanczos' ? 'Lanczos3' : 'EASU',
+      upscaler: this.aiRanLast ? 'AI (ArtCNN)' : state.settings.upscaler === 'lanczos' ? 'Lanczos3' : 'EASU',
       adaptive: this.uniforms[U.ADAPTIVE] as number,
       cleanup: this.uniforms[U.CLEANUP] as number,
     };

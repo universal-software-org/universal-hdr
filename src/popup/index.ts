@@ -13,7 +13,7 @@ import type { SliderKey } from './status';
 
 const CHECKS = ['enabled', 'hdr', 'vsr'] as const;
 const ENCODINGS = ['auto', 'srgb', 'linear'];
-const UPSCALERS = ['easu', 'lanczos'];
+const UPSCALERS = ['easu', 'lanczos', 'ai'];
 const SLIDER_IDS = Object.keys(SLIDERS) as SliderKey[];
 
 function $(id: string): HTMLElement {

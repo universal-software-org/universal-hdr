@@ -31,7 +31,8 @@ export function headroom(paperWhite: number, peak: number): number {
 export function paperWhiteHint(paperWhite: number, peak: number, shadowGamma: number): string {
   const ref = referencePaperWhite(peak);
   const mid = `mid-gray ${Math.round(midGrayNits(paperWhite, shadowGamma))} nits`;
+  const room = `headroom ${headroom(paperWhite, peak).toFixed(1)}x`;
   return Math.abs(paperWhite - ref) <= 1
-    ? `${mid} (ITU reference for ${Math.round(peak)} nits peak)`
-    : `${mid} (custom; ITU reference for ${Math.round(peak)} nits peak is ${ref})`;
+    ? `${mid}, ${room} (ITU reference for ${Math.round(peak)} nits peak)`
+    : `${mid}, ${room} (custom; ITU reference for ${Math.round(peak)} nits peak is ${ref})`;
 }

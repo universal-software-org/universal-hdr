@@ -2,11 +2,11 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 import {
-  SETTINGS_KEY, getValue as getV, isProfileActive, mergeSettings,
+  SETTINGS_KEY, displayLabel, getValue as getV, isProfileActive, mergeSettings,
   resetToDefaults, setProfileEnabled, setSiteDisabled, setValue as setV,
 } from '../shared/settings';
 import { detectPlatform } from '../shared/platform';
-import { PEAK_PRESETS, headroom, matchingPreset, paperWhiteHint } from '../shared/presets';
+import { PEAK_PRESETS, matchingPreset, paperWhiteHint } from '../shared/presets';
 import type { DisplayRef, ProfileKey, RuntimeMessage, Settings, StatusFrame } from '../shared/types';
 import { SLIDERS, line, renderStatus } from './status';
 import type { SliderKey } from './status';
@@ -28,6 +28,7 @@ const select = (id: string): HTMLSelectElement => $(id) as HTMLSelectElement;
 let settings: Settings = mergeSettings(null);
 let activeTab: chrome.tabs.Tab | null = null;
 let host = '';
+let hasDisplayAccess = false; // optional 'system.display' permission granted
 let display: DisplayRef | null = null; // { id, name } of the monitor the popup's window is on, or null
 
 const getValue = <K extends keyof Settings>(key: K): Settings[K] => getV(settings, display, key);
@@ -66,7 +67,7 @@ function flushSave(): void {
 
 function paperWhiteText(): string {
   const pw = getValue('paperWhite');
-  return `${paperWhiteHint(pw, getValue('peakNits'), getValue('shadowGamma'))}; headroom ${headroom(pw, getValue('peakNits')).toFixed(1)}x`;
+  return paperWhiteHint(pw, getValue('peakNits'), getValue('shadowGamma'));
 }
 
 function refreshUi(): void {
@@ -82,8 +83,9 @@ function refreshUi(): void {
   $('paperWhiteHint').textContent = paperWhiteText();
   const pi = matchingPreset(getValue('peakNits'), getValue('paperWhite'));
   select('peakPreset').value = pi >= 0 ? String(PEAK_PRESETS[pi]![0]) : 'custom';
-  $('monitorName').textContent = display ? (display.name || `Display ${display.id}`) : 'unknown';
-  input('profileOn').disabled = !display;
+  $('monitorName').textContent = display ? displayLabel(display) : (hasDisplayAccess ? 'unknown' : 'needs display access');
+  // Without the permission the box stays clickable: ticking it asks for access.
+  input('profileOn').disabled = !display && hasDisplayAccess;
   input('profileOn').checked = profileActive();
   input('siteOff').checked = !!host && settings.disabledSites.includes(host);
   input('siteOff').disabled = !host;
@@ -135,7 +137,12 @@ function bind(): void {
   });
 
   input('profileOn').addEventListener('change', () => {
-    if (!display) return;
+    if (!display) {
+      // chrome.permissions.request needs the click's user gesture, so it must be the first call here.
+      if (!hasDisplayAccess && input('profileOn').checked) void requestDisplayAccess();
+      else input('profileOn').checked = false;
+      return;
+    }
     setProfileEnabled(settings, display, input('profileOn').checked);
     refreshUi();
     flushSave();
@@ -180,9 +187,13 @@ function queryDisplay(windowId: number | undefined): Promise<DisplayRef | null> 
   return new Promise((resolve) => {
     try {
       const msg: RuntimeMessage = { type: 'uhdr-get-display', ...(windowId !== undefined ? { windowId } : {}) };
-      chrome.runtime.sendMessage(msg, (res: { display?: { id: string | number; name?: string } | null } | undefined) => {
+      chrome.runtime.sendMessage(msg, (res: { display?: { id: string | number; name?: string; isPrimary?: boolean } | null } | undefined) => {
         void chrome.runtime.lastError; // no background worker / permission denied
-        resolve(res && res.display ? { id: res.display.id, name: res.display.name || '' } : null);
+        const d = res && res.display;
+        if (!d) return resolve(null);
+        const parts: string[] = [];
+        if (d.isPrimary) parts.push('primary');
+        resolve({ id: d.id, name: d.name || '', ...(parts.length ? { detail: parts.join(', ') } : {}) });
       });
     } catch (_) {
       resolve(null);
@@ -202,9 +213,25 @@ async function updateDisplay(): Promise<void> {
   // switch from the monitor profile to the global settings mid-session.
   if (!next && display) return;
   const changed = (next ? String(next.id) : null) !== (display ? String(display.id) : null)
-    || (next && display && next.name !== display.name);
+    || (next && display && (next.name !== display.name || next.detail !== display.detail));
   display = next;
   if (changed) refreshUi();
+}
+
+async function requestDisplayAccess(): Promise<void> {
+  let granted = false;
+  try {
+    granted = await chrome.permissions.request({ permissions: ['system.display'] });
+  } catch (_) { /* ignore */ }
+  hasDisplayAccess = granted;
+  if (granted) {
+    await updateDisplay();
+    if (display) {
+      setProfileEnabled(settings, display, true);
+      flushSave();
+    }
+  }
+  refreshUi();
 }
 
 // --- init -----------------------------------------------------------------------
@@ -231,6 +258,11 @@ async function init(): Promise<void> {
     host = '';
   }
 
+  try {
+    hasDisplayAccess = await chrome.permissions.contains({ permissions: ['system.display'] });
+  } catch (_) {
+    hasDisplayAccess = false;
+  }
   await updateDisplay();
 
   bind();

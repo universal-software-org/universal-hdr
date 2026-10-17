@@ -84,10 +84,22 @@ chrome.tabs.onAttached.addListener((tabId, info) => {
   });
 });
 
-if (chrome.system && chrome.system.display) {
+// system.display is an optional permission (requested from the popup's per-monitor profile checkbox), so the
+// API is absent until it is granted: listen now if present, otherwise as soon as it is added.
+let watchingDisplays = false;
+function watchDisplays(): void {
+  if (watchingDisplays || !chrome.system || !chrome.system.display) return;
+  watchingDisplays = true;
   chrome.system.display.onDisplayChanged.addListener(() => {
     // Display layout changed: ids/bounds may differ, so re-push to every window.
     lastDisplayByWindow.clear();
     void pushAllWindows();
   });
 }
+watchDisplays();
+chrome.permissions.onAdded.addListener((p) => {
+  if (p.permissions && p.permissions.includes('system.display')) {
+    watchDisplays();
+    void pushAllWindows();
+  }
+});

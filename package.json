@@ -10,6 +10,8 @@
     "test": "vitest run",
     "build": "node scripts/build-ext.mjs",
     "package": "node scripts/package.mjs",
+    "package:sideload": "UHDR_SIDELOAD=1 node scripts/package.mjs",
+    "build:sideload": "UHDR_SIDELOAD=1 node scripts/build-ext.mjs",
     "check": "npm run typecheck && npm run test && npm run build"
   },
   "devDependencies": {

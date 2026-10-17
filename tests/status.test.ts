@@ -7,7 +7,7 @@ function overlay(over: Partial<OverlayStatus> = {}): OverlayStatus {
   return {
     w: 1920, h: 1080, srcW: 1280, srcH: 720, fps: 30, state: 'running',
     hdrAvailable: true, toneMapping: true, sourceHdr: false, sourceTransfer: null,
-    colorSpace: 'srgb-linear', encoding: 'linear', upscaler: 'EASU', adaptive: 0.6, cleanup: 0.4,
+    colorSpace: 'srgb-linear', encoding: 'linear', upscaler: 'EASU', upscalerNote: null, adaptive: 0.6, cleanup: 0.4,
     ...over,
   };
 }
@@ -217,6 +217,12 @@ describe('renderStatus', () => {
     it('Upscaler line shows Lanczos3', () => {
       renderStatus([frame({ overlays: [overlay({ upscaler: 'Lanczos3' })] })], root);
       expect(find('Upscaler')?.value).toBe('Lanczos3');
+    });
+    it('Upscaler note shows why AI is not running', () => {
+      renderStatus([frame({ overlays: [overlay({ upscalerNote: 'AI unavailable, using EASU: boom' })] })], root);
+      expect(find('Upscaler note')).toMatchObject({ value: 'AI unavailable, using EASU: boom', cls: 'bad' });
+      renderStatus([frame({ overlays: [overlay({ upscalerNote: 'AI only runs when upscaled' })] })], root);
+      expect(find('Upscaler note')?.cls).toBe('warn');
     });
     it('Upscaler line omitted when empty', () => {
       renderStatus([frame({ overlays: [overlay({ upscaler: '' })] })], root);

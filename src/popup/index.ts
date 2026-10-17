@@ -2,7 +2,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 import {
-  SETTINGS_KEY, displayLabel, getValue as getV, isProfileActive, mergeSettings,
+  SETTINGS_KEY, displayLabel, getValue as getV, deleteProfile, isProfileActive, listProfiles, mergeSettings,
   resetToDefaults, setProfileEnabled, setSiteDisabled, setValue as setV,
 } from '../shared/settings';
 import { detectPlatform } from '../shared/platform';
@@ -87,11 +87,46 @@ function refreshUi(): void {
   // Without the permission the box stays clickable: ticking it asks for access.
   input('profileOn').disabled = !display && hasDisplayAccess;
   input('profileOn').checked = profileActive();
+  $('profileId').textContent = display ? String(display.id) : '-';
+  renderProfiles();
   input('siteOff').checked = !!host && settings.disabledSites.includes(host);
   input('siteOff').disabled = !host;
   $('siteLabel').textContent = host ? `Disable on ${host}` : 'Disable on this site';
   $('hdrSection').classList.toggle('disabled', !settings.enabled);
   $('vsrSection').classList.toggle('disabled', !settings.enabled);
+}
+
+function renderProfiles(): void {
+  const list = $('profileList');
+  const profiles = listProfiles(settings);
+  $('profileCount').textContent = String(profiles.length);
+  list.replaceChildren();
+  if (!profiles.length) {
+    const p = document.createElement('p');
+    p.className = 'hint';
+    p.textContent = 'No saved profiles.';
+    list.append(p);
+    return;
+  }
+  for (const [id, prof] of profiles) {
+    const row = document.createElement('div');
+    row.className = 'row';
+    const label = document.createElement('span');
+    label.className = 'pname';
+    const current = display && String(display.id) === id ? ' (this monitor)' : '';
+    label.textContent = `${prof.name || 'Display'} [${id}]${prof.enabled ? '' : ' - off'}${current}`;
+    label.title = label.textContent;
+    const del = document.createElement('button');
+    del.type = 'button';
+    del.textContent = 'Delete';
+    del.addEventListener('click', () => {
+      deleteProfile(settings, id);
+      refreshUi();
+      flushSave();
+    });
+    row.append(label, del);
+    list.append(row);
+  }
 }
 
 function bind(): void {

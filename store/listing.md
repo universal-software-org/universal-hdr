@@ -8,7 +8,7 @@
 Universal HDR + VSR makes ordinary SDR video look brighter and more vivid on HDR displays, and sharper when it is scaled up.
 
 - SDR-to-HDR inverse tone mapping with presets, plus an adaptive mode driven by live scene statistics
-- Super resolution: FSR1-style upscaling, or an experimental on-device neural upscaler (ArtCNN)
+- Super resolution: FSR1-style upscaling, or an on-device neural upscaler (ArtCNN)
 - Works on any HTML5 video, in any frame, on any site
 - Everything runs locally on your GPU. No accounts, no tracking, no network requests.
 

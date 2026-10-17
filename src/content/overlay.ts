@@ -78,6 +78,9 @@ export class Overlay {
   readonly layout: Layout = { x: 0, y: 0, w: 0, h: 0, u0: 0, v0: 0, u1: 1, v1: 1 };
 
   sourceHdr = false;
+  // Native HDR (PQ / HLG) source: the browser already plays it as HDR, so the overlay steps aside (video shown, canvas hidden)
+  // instead of upscaling the browser's tone-mapped SDR version of it.
+  sourceBypass = false;
   sourceTransfer: string | null = null;
   hdrProbeCount = 0;
   hdrProbeSrc: string | undefined = undefined;
@@ -301,7 +304,7 @@ export class Overlay {
       ['transform', cs.transform],
       ['transform-origin', origin],
       ['border-radius', cs.borderRadius],
-      ['display', cs.display === 'none' ? 'none' : 'block'],
+      ['display', cs.display === 'none' || this.sourceBypass ? 'none' : 'block'],
       ['visibility', cs.visibility === 'hidden' ? 'hidden' : 'visible'],
       ['clip-path', this.clipBottom > 0 ? `inset(0px 0px ${this.clipBottom}px 0px)` : 'none'],
     ];
@@ -452,7 +455,7 @@ export class Overlay {
   // Native <video controls> are painted by the video itself, so opacity 0 would make them
   // invisible. While hovered or paused, show the video and clip the canvas off the bottom strip.
   updateControlsMode(): void {
-    if (this.destroyed || this.starting || this.suspended) return;
+    if (this.destroyed || this.starting || this.suspended || this.sourceBypass) return;
     const video = this.video;
     const show = video.controls && (this.hover || video.paused);
     const clip = show ? Math.min(CONTROLS_STRIP_PX, Math.floor(this.cssH)) : 0;
@@ -766,6 +769,12 @@ export class Overlay {
     }
 
     this.detectSourceHdr(video);
+    if (this.sourceBypass) {
+      this.cleanRanLast = false;
+      this.statsRanLast = false;
+      this.aiRanLast = false;
+      return;
+    }
 
     let canvasView: GPUTextureView;
     try {
@@ -937,6 +946,7 @@ export class Overlay {
       this.sourceTransfer = t || null;
       if (hdr !== this.sourceHdr) {
         this.sourceHdr = hdr;
+        this.setSourceBypass(hdr);
         this.writeUniforms();
       }
     } catch (_) {
@@ -946,9 +956,26 @@ export class Overlay {
     }
   }
 
+  setSourceBypass(on: boolean): void {
+    if (on === this.sourceBypass) return;
+    this.sourceBypass = on;
+    if (on) {
+      this.restoreVideo();
+      this.applyCanvasStyle();
+    } else if (!this.suspended) {
+      this.updateControlsMode();
+      this.applyCanvasStyle();
+      this.updateLayout();
+      this.renderOnce();
+    } else {
+      this.applyCanvasStyle();
+    }
+  }
+
   status(): OverlayStatus {
     let st = 'running';
     if (this.suspended) st = 'suspended (video fullscreen)';
+    else if (this.sourceBypass) st = 'bypassed (native HDR source)';
     else if (!this.visible) st = 'offscreen';
     else if (this.video.paused) st = 'paused';
     return {

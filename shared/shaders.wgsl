@@ -901,6 +901,28 @@ fn oklab_to_linear(lab: vec3<f32>) -> vec3<f32> {
   );
 }
 
+// Oklab -> linear sRGB with out-of-gamut colours pulled in along chroma (hue and lightness kept) instead of clamping each channel,
+// which would shift the hue. Uniformly scaling L and chroma together never leaves the gamut, so only the saturation / highlight
+// chroma boost can get here; the bisection runs only for those pixels.
+fn gamut_fit(lab: vec3<f32>) -> vec3<f32> {
+  let rgb = oklab_to_linear(lab);
+  if (min(rgb.r, min(rgb.g, rgb.b)) >= 0.0) {
+    return rgb;
+  }
+  var lo = 0.0;
+  var hi = 1.0;
+  for (var i = 0; i < 8; i = i + 1) {
+    let mid = 0.5 * (lo + hi);
+    let c = oklab_to_linear(vec3<f32>(lab.x, lab.y * mid, lab.z * mid));
+    if (min(c.r, min(c.g, c.b)) >= 0.0) {
+      lo = mid;
+    } else {
+      hi = mid;
+    }
+  }
+  return max(oklab_to_linear(vec3<f32>(lab.x, lab.y * lo, lab.z * lo)), vec3<f32>(0.0));
+}
+
 // Chroma-preserving grade + inverse tone map in Oklab. Chromium maps canvas 1.0 to the OS
 // SDR white level, so paper white stays at 1.0 and the headroom is peak / paperWhite.
 // Luminance is reshaped (shadow gamma, then a C1 Hermite highlight expansion above the knee),
@@ -955,7 +977,7 @@ fn grade_and_tonemap(lin: vec3<f32>, hdrActive: bool, spec: f32) -> vec3<f32> {
   }
   var lab = linear_to_oklab(lin);
   lab = vec3<f32>(lab.x * k, lab.y * k * chroma, lab.z * k * chroma);
-  return max(oklab_to_linear(lab), vec3<f32>(0.0));
+  return gamut_fit(lab);
 }
 
 @fragment

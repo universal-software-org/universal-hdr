@@ -1022,7 +1022,12 @@ fn fs_final(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
   // Triangular-PDF dither, +-1 LSB of 8-bit, in gamma space.
   let n1 = hash12(pos.xy);
   let n2 = hash12(pos.xy + vec2<f32>(17.0, 59.0));
-  col = clamp(col + vec3<f32>((n1 + n2 - 1.0) / 255.0), vec3<f32>(0.0), vec3<f32>(1.0));
+  // The highlight expansion that follows is steepest near white and would amplify the noise there, so fade it out on bright pixels while HDR is active.
+  var ditherAmp = 1.0;
+  if (P.flags.y > 0.5 && P.flags.z > 0.5) {
+    ditherAmp = 1.0 - 0.8 * smoothstep(0.55, 0.9, luma709(col));
+  }
+  col = clamp(col + vec3<f32>(ditherAmp * (n1 + n2 - 1.0) / 255.0), vec3<f32>(0.0), vec3<f32>(1.0));
 
   // Black floor: remove the video pedestal.
   let bf = P.grade.x;
@@ -1034,7 +1039,8 @@ fn fs_final(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
   var spec = 0.0;
   if (hdrActive && P.adapt.x > 0.0) {
     let nl = 0.25 * (easu_luma(b) + easu_luma(d) + easu_luma(f) + easu_luma(h));
-    spec = clamp((eL - nl - 0.08) * 3.0, 0.0, 1.0) * smoothstep(1.1, 1.7, eL);
+    // Back off where the wide mosquito-noise filter is active: codec noise there would flicker the boost.
+    spec = clamp((eL - nl - 0.08) * 3.0, 0.0, 1.0) * smoothstep(1.1, 1.7, eL) * (1.0 - 0.6 * hiW);
   }
   var outc = grade_and_tonemap(lin, hdrActive, spec);
   if (!hdrActive) {

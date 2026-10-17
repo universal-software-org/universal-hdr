@@ -1,6 +1,7 @@
 // This Source Code Form is subject to the terms of the Mozilla Public
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
+import { parsePlatform, platformNote } from '../shared/platform';
 import type { StatusFrame } from '../shared/types';
 
 function percent(v: number | string): string {
@@ -66,7 +67,10 @@ export function renderStatus(frames: StatusFrame[], root: HTMLElement): void {
   const displayHdr = frames.some((f) => f.displayHdr);
   const tone = frames.some((f) => f.overlays.some((o) => o.toneMapping));
   const hdrAvail = frames.some((f) => f.hdrAvailable && f.overlays.length);
-  if (!displayHdr) line(root, 'Display HDR', 'off - Windows HDR is disabled, SDR output only', 'warn');
+  const platform = parsePlatform(first.platform);
+  const note = platformNote(platform);
+  line(root, 'Platform', note ? `${platform} - ${note}` : platform, note ? 'warn' : undefined);
+  if (!displayHdr) line(root, 'Display HDR', 'off - HDR is disabled for this display in the OS, SDR output only', 'warn');
   else line(root, 'Display HDR', 'on', 'ok');
   if (frames.some((f) => f.overlays.length)) {
     line(root, 'Extended tone mapping', tone ? 'available' : 'unavailable', tone ? 'ok' : 'warn');

@@ -5,6 +5,8 @@
 
 export type Encoding = 'auto' | 'srgb' | 'linear';
 export type Upscaler = 'easu' | 'lanczos';
+/** 'auto' caps HDR headroom on platforms (macOS) where the real EDR headroom is dynamic and not exposed to pages. */
+export type HeadroomMode = 'manual' | 'auto';
 
 export interface Settings {
   enabled: boolean;
@@ -21,13 +23,14 @@ export interface Settings {
   cleanup: number;
   encoding: Encoding;
   upscaler: Upscaler;
+  headroomMode: HeadroomMode;
   disabledSites: string[];
   profiles: Record<string, Profile>;
 }
 
 export type ProfileKey =
   | 'paperWhite' | 'peakNits' | 'hdrStrength' | 'saturation' | 'blackFloor'
-  | 'shadowGamma' | 'sharpness' | 'adaptive' | 'cleanup' | 'hdr' | 'vsr' | 'encoding' | 'upscaler';
+  | 'shadowGamma' | 'sharpness' | 'adaptive' | 'cleanup' | 'hdr' | 'vsr' | 'encoding' | 'upscaler' | 'headroomMode';
 
 export type ProfileValues = Partial<Pick<Settings, ProfileKey>>;
 
@@ -92,6 +95,7 @@ export interface StatusFrame {
   frame: string;
   supported: boolean;
   secureContext: boolean;
+  platform: string;
   enabled: boolean;
   display: DisplayRef | null;
   profileActive: boolean;

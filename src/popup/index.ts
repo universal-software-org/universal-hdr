@@ -5,6 +5,7 @@ import {
   SETTINGS_KEY, getValue as getV, isProfileActive, mergeSettings,
   resetToDefaults, setProfileEnabled, setSiteDisabled, setValue as setV,
 } from '../shared/settings';
+import { detectPlatform } from '../shared/platform';
 import type { DisplayRef, ProfileKey, RuntimeMessage, Settings, StatusFrame } from '../shared/types';
 import { SLIDERS, line, renderStatus } from './status';
 import type { SliderKey } from './status';
@@ -12,6 +13,7 @@ import type { SliderKey } from './status';
 const CHECKS = ['enabled', 'hdr', 'vsr'] as const;
 const ENCODINGS = ['auto', 'srgb', 'linear'];
 const UPSCALERS = ['easu', 'lanczos'];
+const HEADROOMS = ['manual', 'auto'];
 const SLIDER_IDS = Object.keys(SLIDERS) as SliderKey[];
 
 function $(id: string): HTMLElement {
@@ -72,6 +74,9 @@ function refreshUi(): void {
   select('encoding').value = ENCODINGS.includes(enc) ? enc : 'auto';
   const up = getValue('upscaler');
   select('upscaler').value = UPSCALERS.includes(up) ? up : 'easu';
+  const hm = getValue('headroomMode');
+  select('headroomMode').value = HEADROOMS.includes(hm) ? hm : 'manual';
+  $('peakRow').classList.toggle('disabled', select('headroomMode').value === 'auto' && detectPlatform() === 'mac');
   $('monitorName').textContent = display ? (display.name || `Display ${display.id}`) : 'unknown';
   input('profileOn').disabled = !display;
   input('profileOn').checked = profileActive();
@@ -104,6 +109,12 @@ function bind(): void {
 
   select('encoding').addEventListener('change', () => {
     setValue('encoding', select('encoding').value);
+    flushSave();
+  });
+
+  select('headroomMode').addEventListener('change', () => {
+    setValue('headroomMode', select('headroomMode').value);
+    refreshUi();
     flushSave();
   });
 

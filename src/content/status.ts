@@ -2,6 +2,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 import type { StatusFrame } from '../shared/types';
+import { detectPlatform } from '../shared/platform';
 import { gpuStatus } from './gpu';
 import { failureLog, hdrQuery, overlays, siteDisabled, state } from './state';
 
@@ -14,6 +15,7 @@ export function buildStatus(): StatusFrame {
     frame: location.href,
     supported: !!navigator.gpu,
     secureContext: window.isSecureContext,
+    platform: detectPlatform(),
     enabled: !!state.settings.enabled,
     display: state.displayId === null ? null : { id: state.displayId, name: state.displayName },
     profileActive: state.profileActive,

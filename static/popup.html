@@ -90,10 +90,17 @@
       <input type="checkbox" id="hdr">
     </div>
     <div class="slider-row">
-      <label for="paperWhite">SDR white (match Windows)</label><span class="val" id="paperWhiteVal"></span>
+      <label for="paperWhite">SDR white (match your OS setting)</label><span class="val" id="paperWhiteVal"></span>
       <input type="range" id="paperWhite" min="80" max="400" step="1">
     </div>
-    <div class="slider-row">
+    <div class="row">
+      <label class="name" for="headroomMode">Headroom</label>
+      <select id="headroomMode">
+        <option value="manual">Manual (Peak brightness)</option>
+        <option value="auto">Auto (macOS: capped, ignores Peak)</option>
+      </select>
+    </div>
+    <div class="slider-row" id="peakRow">
       <label for="peakNits">Peak brightness</label><span class="val" id="peakNitsVal"></span>
       <input type="range" id="peakNits" min="400" max="4000" step="50">
     </div>
@@ -126,8 +133,8 @@
       </select>
     </div>
     <p class="hint">Washed out? Raise Black level or Saturation, or try Linear. Dark and crushed? Lower Black level or try sRGB curve.</p>
-    <p class="hint">Set SDR white to your Windows &ldquo;SDR content brightness&rdquo; level; highlights expand up to Peak brightness.</p>
-    <p class="hint">Windows HDR must be ON (Settings &rarr; Display &rarr; Use HDR).</p>
+    <p class="hint">Set SDR white to your OS&rsquo;s SDR / reference white level (Windows: &ldquo;SDR content brightness&rdquo;); highlights expand up to Peak brightness.</p>
+    <p class="hint">HDR must be ON for the display in your OS (Windows: Settings &rarr; Display &rarr; Use HDR). Windows is the tested platform.</p>
   </section>
 
   <section id="vsrSection">

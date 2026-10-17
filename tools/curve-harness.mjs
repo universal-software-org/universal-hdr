@@ -76,7 +76,7 @@ function run(file, ad) {
     const { cur, lumas } = frameStats(buf);
     let sm = cur, cut = false;
     if (prev) {
-      cut = Math.abs(cur[0] - prev[0]) > 0.25;
+      cut = Math.abs(cur[0] - prev[0]) > 0.25 || Math.abs(cur[2] - prev[2]) > 0.3;
       sm = cut ? cur : cur.map((c, i) => mix(prev[i], c, 0.08));
     }
     prev = sm;

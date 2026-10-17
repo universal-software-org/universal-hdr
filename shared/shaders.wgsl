@@ -24,7 +24,8 @@ struct Params {
   //    w: non-web hosts only, see prelude_texture.wgsl src_decode: > 0 = source is linear fp16 scRGB with SDR white at this
   //    value (sdr_white_nits / 80), converted to gamma-encoded SDR on load; 0 = source already gamma-encoded. Web host: 0.
   misc: vec4<f32>,
-  // x: black floor (0..0.06, gamma-space pedestal removal), y: shadow gamma (1 = off). zw unused.
+  // x: black floor (0..0.06, gamma-space pedestal removal), y: shadow gamma (1 = off),
+  // z: seconds since the previous scene analysis (0 = unknown: cs_stats assumes 60 fps), w unused.
   grade: vec4<f32>,
   // x: adaptive HDR strength (0..1), y: source clean-up strength (0..1, 0 = pass 0 not run),
   // z: 1 = reset temporal state (ignore prevTex), w: 1 = snap scene stats to the current frame.
@@ -1072,12 +1073,16 @@ fn cs_hist(@builtin(local_invocation_id) lid: vec3<u32>) {
   let dims = vec2<f32>(idim);
   let mx = vec2<i32>(idim) - vec2<i32>(1);
   for (var gy = 0u; gy < 36u; gy = gy + 1u) {
-    let uv = (vec2<f32>(f32(lid.x), f32(gy)) + vec2<f32>(0.5)) / vec2<f32>(64.0, 36.0);
-    let ip = clamp(vec2<i32>(uv * dims), vec2<i32>(0), mx);
-    let c = textureLoad(midTex, ip, 0).rgb;
-    let yl = clamp(dot(c, vec3<f32>(0.2126, 0.7152, 0.0722)), 0.0, 1.0);
-    let bin = min(u32(yl * 64.0), 63u);
-    atomicAdd(&lhist[bin], 1u);
+    // 4 taps per grid cell (quarter-cell offsets): 9216 samples instead of 2304, so p99.5 is not decided by a handful of pixels.
+    for (var k = 0u; k < 4u; k = k + 1u) {
+      let o = vec2<f32>(select(-0.25, 0.25, (k & 1u) != 0u), select(-0.25, 0.25, (k & 2u) != 0u));
+      let uv = (vec2<f32>(f32(lid.x), f32(gy)) + vec2<f32>(0.5) + o) / vec2<f32>(64.0, 36.0);
+      let ip = clamp(vec2<i32>(uv * dims), vec2<i32>(0), mx);
+      let c = textureLoad(midTex, ip, 0).rgb;
+      let yl = clamp(dot(c, vec3<f32>(0.2126, 0.7152, 0.0722)), 0.0, 1.0);
+      let bin = min(u32(yl * 64.0), 63u);
+      atomicAdd(&lhist[bin], 1u);
+    }
   }
   workgroupBarrier();
   atomicAdd(&hist[lid.x], atomicLoad(&lhist[lid.x]));
@@ -1129,11 +1134,16 @@ fn cs_stats() {
   let cur = vec4<f32>(avg, max(p50, 0.0), max(p95, 0.0), max(p995, 0.0));
   let prev = statsRW[0];
   let valid = statsRW[1].x;
-  var outv = mix(prev, cur, 0.08);
+  // Time-based smoothing (tau 0.2 s, equals the old 0.08 per frame at 60 fps) so the response does not depend on the frame rate.
+  var alpha = 0.08;
+  if (P.grade.z > 0.0) {
+    alpha = 1.0 - exp(-clamp(P.grade.z, 0.0, 0.25) / 0.2);
+  }
+  var outv = mix(prev, cur, alpha);
   let hiFrac = hiCount / total;
-  var hiOut = mix(statsRW[1].y, hiFrac, 0.08);
+  var hiOut = mix(statsRW[1].y, hiFrac, alpha);
   // Snap on the first run, after a reset, and on scene cuts.
-  if (valid < 0.5 || P.adapt.w > 0.5 || abs(avg - prev.x) > 0.25) {
+  if (valid < 0.5 || P.adapt.w > 0.5 || abs(avg - prev.x) > 0.25 || abs(cur.z - prev.z) > 0.3) {
     outv = cur;
     hiOut = hiFrac;
   }

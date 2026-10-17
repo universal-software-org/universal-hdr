@@ -26,7 +26,7 @@ describe('presets', () => {
     expect(headroom(400, 300)).toBe(1);
   });
   it('hint flags custom paper white', () => {
-    expect(paperWhiteHint(203, 1000, 1)).toBe('mid-gray 44 nits (ITU reference for 1000 nits peak)');
+    expect(paperWhiteHint(203, 1000, 1)).toBe('mid-gray 44 nits, headroom 4.9x (ITU reference for 1000 nits peak)');
     expect(paperWhiteHint(250, 1000, 1)).toContain('custom');
   });
 });

@@ -64,6 +64,12 @@ export function resolveSettings(raw: unknown, displayId: Id): { settings: Settin
 
 // --- popup-side profile editing (operates on the stored settings object) -----------------
 
+/** UI label for a monitor: its name (or 'Display <id>') plus 'primary' when known. */
+export function displayLabel(d: DisplayRef): string {
+  const name = d.name || `Display ${d.id}`;
+  return d.detail ? `${name} (${d.detail})` : name;
+}
+
 export function currentProfile(s: Settings, display: DisplayRef | null): Profile | null {
   if (!display) return null;
   const p = s.profiles[String(display.id)];

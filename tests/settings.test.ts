@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  DEFAULTS, PROFILE_KEYS, SETTINGS_KEY, currentProfile, getValue, isProfileActive,
+  DEFAULTS, PROFILE_KEYS, SETTINGS_KEY, currentProfile, displayLabel, getValue, isProfileActive,
   mergeSettings, resetToDefaults, resolveSettings, setProfileEnabled, setSiteDisabled, setValue,
 } from '../src/shared/settings';
 import type { Settings } from '../src/shared/types';
@@ -309,5 +309,13 @@ describe('setSiteDisabled', () => {
     const s = mergeSettings(null);
     setSiteDisabled(s, '', true);
     expect(s.disabledSites).toEqual([]);
+  });
+});
+
+describe('displayLabel', () => {
+  it('adds detail to the name, with fallbacks', () => {
+    expect(displayLabel({ id: 3, name: 'Generic PnP Monitor', detail: 'primary' })).toBe('Generic PnP Monitor (primary)');
+    expect(displayLabel({ id: 3, name: 'Dell' })).toBe('Dell');
+    expect(displayLabel({ id: 3, name: '', detail: 'primary' })).toBe('Display 3 (primary)');
   });
 });

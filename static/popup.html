@@ -115,19 +115,19 @@
       <input type="range" id="peakNits" min="400" max="4000" step="50">
     </div>
     <div class="slider-row">
-      <label for="hdrStrength">Highlight strength</label><span class="val" id="hdrStrengthVal"></span>
+      <label for="hdrStrength">HDR strength</label><span class="val" id="hdrStrengthVal"></span>
       <input type="range" id="hdrStrength" min="0" max="1" step="0.01">
     </div>
     <div class="slider-row">
-      <label for="saturation">Color saturation / Vibrance</label><span class="val" id="saturationVal"></span>
+      <label for="saturation">Saturation</label><span class="val" id="saturationVal"></span>
       <input type="range" id="saturation" min="0.8" max="1.5" step="0.05">
     </div>
     <div class="slider-row">
-      <label for="blackFloor">Black level / Shadow depth</label><span class="val" id="blackFloorVal"></span>
+      <label for="blackFloor">Black floor</label><span class="val" id="blackFloorVal"></span>
       <input type="range" id="blackFloor" min="0" max="0.05" step="0.004">
     </div>
     <div class="slider-row">
-      <label for="shadowGamma">Shadow contrast (gamma)</label><span class="val" id="shadowGammaVal"></span>
+      <label for="shadowGamma">Shadow gamma</label><span class="val" id="shadowGammaVal"></span>
       <input type="range" id="shadowGamma" min="0.9" max="1.3" step="0.01">
     </div>
     <div class="slider-row">
@@ -144,10 +144,11 @@
     </div>
     <details class="help">
       <summary>HDR help</summary>
-      <p class="hint">Washed out? Raise Black level or Saturation, or try Linear. Dark and crushed? Lower Black level or try sRGB curve.</p>
+      <p class="hint">Washed out? Raise Black floor or Saturation, or try Linear. Dark and crushed? Lower Black floor or try sRGB curve.</p>
       <p class="hint">Set SDR white equal to your OS&rsquo;s SDR white level. It does not change brightness &mdash; use the OS brightness control for that. It only sets the highlight headroom (Peak &divide; SDR white); a higher value means less highlight expansion.</p>
       <p class="hint" data-os="windows">Windows: SDR white = 80 + &ldquo;SDR content brightness&rdquo; slider &times; 4 nits (0 = 80, 31 &asymp; 203, 100 = 480). Turn HDR on in Settings &rarr; System &rarr; Display &rarr; Use HDR.</p>
       <p class="hint" data-os="mac">macOS: SDR white follows your display brightness, and the HDR headroom above it shrinks as brightness goes up, so lower brightness leaves more room for highlights. Built-in XDR displays are always HDR-capable; on external displays turn on &ldquo;High Dynamic Range&rdquo; in System Settings &rarr; Displays.</p>
+      <p class="hint" data-os="mac">MacBook Pro XDR: pick the 1500 nits preset, then set SDR white to match your current brightness.</p>
       <p class="hint">Tested on Windows and macOS.</p>
     </details>
   </section>

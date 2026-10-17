@@ -42,6 +42,8 @@ export interface Profile {
 export interface DisplayRef {
   id: string | number;
   name: string;
+  /** Extra text that tells monitors apart in the UI, e.g. 'primary'. Not persisted. */
+  detail?: string;
 }
 
 /** Display as resolved by the background worker. */

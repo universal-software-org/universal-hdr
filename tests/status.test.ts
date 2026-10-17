@@ -130,9 +130,9 @@ describe('renderStatus', () => {
       renderStatus([frame({ gpu: { vendor: 'amd', architecture: '', device: 'navi', description: '' } })], root);
       expect(find('GPU')?.value).toBe('amd / navi');
     });
-    it("'unknown adapter' when all fields are empty", () => {
+    it("hidden-adapter message when all fields are empty", () => {
       renderStatus([frame({ gpu: { vendor: '', architecture: '', device: '', description: '' } })], root);
-      expect(find('GPU')?.value).toBe('unknown adapter');
+      expect(find('GPU')?.value).toBe('WebGPU active (adapter details hidden by the browser)');
     });
     it('not initialised when no frame has a gpu', () => {
       renderStatus([frame({ gpu: null, overlays: [] })], root);

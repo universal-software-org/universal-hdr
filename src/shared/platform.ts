@@ -18,7 +18,7 @@ export function detectPlatform(): Platform {
   return parsePlatform(nav?.userAgentData?.platform || nav?.platform);
 }
 
-/** Windows is the tested platform; the rest depend on the browser build and compositor. */
+/** Windows and macOS are tested; the rest depend on the browser build and compositor. */
 export function platformNote(p: Platform): string | null {
-  return p === 'windows' ? null : 'untested platform - HDR output depends on the browser and compositor';
+  return p === 'windows' || p === 'mac' ? null : 'untested platform - HDR output depends on the browser and compositor';
 }

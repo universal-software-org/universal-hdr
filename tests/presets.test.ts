@@ -1,0 +1,32 @@
+import { describe, expect, it } from 'vitest';
+import { PEAK_PRESETS, matchingPreset, headroom, midGrayNits, paperWhiteHint, referencePaperWhite } from '../src/shared/presets';
+
+describe('presets', () => {
+  it('matches the ITU table', () => {
+    expect(PEAK_PRESETS.map((r) => r[1])).toEqual([101, 138, 172, 203, 276, 343]);
+  });
+  it('matchingPreset needs both peak and paper white to match', () => {
+    expect(matchingPreset(1000, 203)).toBe(3);
+    expect(matchingPreset(1000, 250)).toBe(-1);
+    expect(matchingPreset(1100, 203)).toBe(-1);
+  });
+  it('nearest reference row', () => {
+    expect(referencePaperWhite(1000)).toBe(203);
+    expect(referencePaperWhite(450)).toBe(101);
+    expect(referencePaperWhite(1200)).toBe(203);
+    expect(referencePaperWhite(4000)).toBe(343);
+  });
+  it('mid-gray follows the thread (44 nits at 203 / gamma 2.2)', () => {
+    expect(Math.round(midGrayNits(203, 1))).toBe(44);
+    expect(Math.round(midGrayNits(100, 2.4 / 2.2))).toBe(19);
+  });
+  it('headroom is peak over SDR white, at least 1x', () => {
+    expect(headroom(203, 1000)).toBeCloseTo(4.93, 2);
+    expect(headroom(300, 1000)).toBeCloseTo(3.33, 2);
+    expect(headroom(400, 300)).toBe(1);
+  });
+  it('hint flags custom paper white', () => {
+    expect(paperWhiteHint(203, 1000, 1)).toBe('mid-gray 44 nits (ITU reference for 1000 nits peak)');
+    expect(paperWhiteHint(250, 1000, 1)).toContain('custom');
+  });
+});

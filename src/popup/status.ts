@@ -59,7 +59,7 @@ export function renderStatus(frames: StatusFrame[], root: HTMLElement): void {
   const gpu = first.gpu;
   if (gpu) {
     const name = [gpu.vendor, gpu.architecture || gpu.device, gpu.description].filter(Boolean).join(' / ');
-    line(root, 'GPU', name || 'unknown adapter');
+    line(root, 'GPU', name || 'WebGPU active (adapter details hidden by the browser)');
   } else {
     line(root, 'GPU', 'not initialised yet (no video eligible)', 'warn');
   }

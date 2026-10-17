@@ -48,8 +48,12 @@
   select {
     background: #262a33; color: var(--text); border: 1px solid var(--line);
     border-radius: 6px; padding: 3px 6px; font: inherit;
+    min-width: 0; max-width: 170px; text-overflow: ellipsis;
   }
   .hint { color: var(--muted); font-size: 11px; margin: 6px 0 0; }
+  details.help { margin-top: 8px; }
+  details.help summary { cursor: pointer; color: var(--muted); font-size: 11px; user-select: none; }
+  details.help summary:hover { color: var(--text); }
   .status-line { margin: 3px 0; word-break: break-word; }
   .status-line .k { color: var(--muted); }
   .ok { color: var(--good); }
@@ -86,21 +90,27 @@
   <section id="hdrSection">
     <h2>HDR</h2>
     <div class="row">
-      <label class="name" for="hdr">Inverse tone mapping</label>
+      <label class="name" for="hdr">HDR highlight expansion</label>
       <input type="checkbox" id="hdr">
     </div>
-    <div class="slider-row">
-      <label for="paperWhite">SDR white (match your OS setting)</label><span class="val" id="paperWhiteVal"></span>
-      <input type="range" id="paperWhite" min="80" max="400" step="1">
-    </div>
     <div class="row">
-      <label class="name" for="headroomMode">Headroom</label>
-      <select id="headroomMode">
-        <option value="manual">Manual (Peak brightness)</option>
-        <option value="auto">Auto (macOS: capped, ignores Peak)</option>
+      <label class="name" for="peakPreset">Display peak preset</label>
+      <select id="peakPreset">
+        <option value="custom">Custom</option>
+        <option value="400">400 nits (SDR white 101)</option>
+        <option value="600">600 nits (138)</option>
+        <option value="800">800 nits (172)</option>
+        <option value="1000">1000 nits (203)</option>
+        <option value="1500">1500 nits (276)</option>
+        <option value="2000">2000 nits (343)</option>
       </select>
     </div>
-    <div class="slider-row" id="peakRow">
+    <div class="slider-row">
+      <label for="paperWhite">SDR white (set equal to OS)</label><span class="val" id="paperWhiteVal"></span>
+      <input type="range" id="paperWhite" min="80" max="400" step="1">
+    </div>
+    <p class="hint" id="paperWhiteHint"></p>
+    <div class="slider-row">
       <label for="peakNits">Peak brightness</label><span class="val" id="peakNitsVal"></span>
       <input type="range" id="peakNits" min="400" max="4000" step="50">
     </div>
@@ -132,9 +142,14 @@
         <option value="linear">Linear</option>
       </select>
     </div>
-    <p class="hint">Washed out? Raise Black level or Saturation, or try Linear. Dark and crushed? Lower Black level or try sRGB curve.</p>
-    <p class="hint">Set SDR white to your OS&rsquo;s SDR / reference white level (Windows: &ldquo;SDR content brightness&rdquo;); highlights expand up to Peak brightness.</p>
-    <p class="hint">HDR must be ON for the display in your OS (Windows: Settings &rarr; Display &rarr; Use HDR). Windows is the tested platform.</p>
+    <details class="help">
+      <summary>HDR help</summary>
+      <p class="hint">Washed out? Raise Black level or Saturation, or try Linear. Dark and crushed? Lower Black level or try sRGB curve.</p>
+      <p class="hint">Set SDR white equal to your OS&rsquo;s SDR white level. It does not change brightness &mdash; use the OS brightness control for that. It only sets the highlight headroom (Peak &divide; SDR white); a higher value means less highlight expansion.</p>
+      <p class="hint" data-os="windows">Windows: SDR white = 80 + &ldquo;SDR content brightness&rdquo; slider &times; 4 nits (0 = 80, 31 &asymp; 203, 100 = 480). Turn HDR on in Settings &rarr; System &rarr; Display &rarr; Use HDR.</p>
+      <p class="hint" data-os="mac">macOS: SDR white follows your display brightness, and the HDR headroom above it shrinks as brightness goes up, so lower brightness leaves more room for highlights. Built-in XDR displays are always HDR-capable; on external displays turn on &ldquo;High Dynamic Range&rdquo; in System Settings &rarr; Displays.</p>
+      <p class="hint">Tested on Windows and macOS.</p>
+    </details>
   </section>
 
   <section id="vsrSection">

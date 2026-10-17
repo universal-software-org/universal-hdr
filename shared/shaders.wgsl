@@ -5,6 +5,8 @@
 // Pass 0 (fs_clean, optional): external video texture -> cleanTex at source resolution (temporal denoise, deblock, bilateral denoise).
 // Pass A (fs_easu): external video texture (or cleanTex when clean-up is on) -> rgba16float intermediate (gamma space), FSR1 EASU, Lanczos3 or bilinear.
 // Compute (cs_hist, cs_stats, optional): intermediate -> luma histogram -> smoothed scene stats used by the adaptive tone curve.
+// Optional AI upscaler (fs_ai_* + fs_easu_ai): ArtCNN C4F16 on luma at source resolution -> 2x luma, which fs_easu_ai
+// resamples to the destination and swaps in for the luma of the EASU/Lanczos result (chroma is kept).
 // Pass B (fs_final): intermediate -> de-band -> RCAS -> dither -> black floor -> linearize -> Oklab grade + inverse tone map -> canvas (scRGB linear).
 
 struct Params {
@@ -229,8 +231,7 @@ fn lanczos3_w(t: f32) -> f32 {
   return 3.0 * sin(pa) * sin(pa / 3.0) / (pa * pa);
 }
 
-@fragment
-fn fs_easu(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
+fn easu_core(pos: vec4<f32>) -> vec4<f32> {
   let sdim = src_dims();
   let rectSize = P.srcRect.zw - P.srcRect.xy;
   let dstSize = P.dstRect.zw;
@@ -348,6 +349,456 @@ fn fs_easu(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
   let max4 = max(max(f, g), max(j, k));
   pix = clamp(pix, min4, max4);
   return vec4<f32>(pix, 1.0);
+}
+
+@fragment
+fn fs_easu(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
+  return easu_core(pos);
+}
+
+// ---------------------------------------------------------------------------
+// AI upscaler: ArtCNN C4F16 (MIT, https://github.com/Artoriuz/ArtCNN), luma only, 3x3 convs at source resolution.
+//   L0 1->16 | L1..L4 16->16 + ReLU | L5 16->16 | L6 (L5 + L0) 16->4 | depth-to-space(2) | clamp.
+// 16 channels = 4 rgba16float textures (MRT). Weights: shared/ai/artcnn_c4f16.bin (see scripts/convert-artcnn.py for the
+// layout) must match its size.
+// ---------------------------------------------------------------------------
+
+@group(0) @binding(9) var<uniform> aiw: array<vec4<f32>, 3085>;
+// Feature-map groups of the previous layer (11..14) and of L0 for the skip connection (15..18).
+@group(0) @binding(11) var aiIn0: texture_2d<f32>;
+@group(0) @binding(12) var aiIn1: texture_2d<f32>;
+@group(0) @binding(13) var aiIn2: texture_2d<f32>;
+@group(0) @binding(14) var aiIn3: texture_2d<f32>;
+@group(0) @binding(15) var aiSkip0: texture_2d<f32>;
+@group(0) @binding(16) var aiSkip1: texture_2d<f32>;
+@group(0) @binding(17) var aiSkip2: texture_2d<f32>;
+@group(0) @binding(18) var aiSkip3: texture_2d<f32>;
+// L6 output (4 depth-to-space components per source pixel), read by fs_easu_ai.
+@group(0) @binding(19) var aiOut: texture_2d<f32>;
+
+const AI_L0_B: u32 = 36u;      // L0: weights [og][tap] vec4 at 0, bias at 36
+const AI_HID0: u32 = 40u;      // L1..L5: 580 vec4 each = mat weights [og][ig][tap] (576) + bias (4)
+const AI_L6_W: u32 = 2940u;    // L6: mat weights [ig][tap] (144) + bias (1)
+const AI_L6_B: u32 = 3084u;
+
+struct AiOut4 {
+  @location(0) a: vec4<f32>,
+  @location(1) b: vec4<f32>,
+  @location(2) c: vec4<f32>,
+  @location(3) d: vec4<f32>,
+};
+
+fn ai_mat(o: u32) -> mat4x4<f32> {
+  return mat4x4<f32>(aiw[o], aiw[o + 1u], aiw[o + 2u], aiw[o + 3u]);
+}
+
+@fragment
+fn fs_ai_l0(@builtin(position) pos: vec4<f32>) -> AiOut4 {
+  let mx = vec2<i32>(src_dims()) - vec2<i32>(1);
+  let fp = vec2<i32>(pos.xy);
+  var a0 = aiw[AI_L0_B];
+  var a1 = aiw[AI_L0_B + 1u];
+  var a2 = aiw[AI_L0_B + 2u];
+  var a3 = aiw[AI_L0_B + 3u];
+  {
+    let y = luma709(src_load(fp, vec2<i32>(-1, -1), mx));
+    a0 = a0 + aiw[0u] * y;
+    a1 = a1 + aiw[9u] * y;
+    a2 = a2 + aiw[18u] * y;
+    a3 = a3 + aiw[27u] * y;
+  }
+  {
+    let y = luma709(src_load(fp, vec2<i32>(0, -1), mx));
+    a0 = a0 + aiw[1u] * y;
+    a1 = a1 + aiw[10u] * y;
+    a2 = a2 + aiw[19u] * y;
+    a3 = a3 + aiw[28u] * y;
+  }
+  {
+    let y = luma709(src_load(fp, vec2<i32>(1, -1), mx));
+    a0 = a0 + aiw[2u] * y;
+    a1 = a1 + aiw[11u] * y;
+    a2 = a2 + aiw[20u] * y;
+    a3 = a3 + aiw[29u] * y;
+  }
+  {
+    let y = luma709(src_load(fp, vec2<i32>(-1, 0), mx));
+    a0 = a0 + aiw[3u] * y;
+    a1 = a1 + aiw[12u] * y;
+    a2 = a2 + aiw[21u] * y;
+    a3 = a3 + aiw[30u] * y;
+  }
+  {
+    let y = luma709(src_load(fp, vec2<i32>(0, 0), mx));
+    a0 = a0 + aiw[4u] * y;
+    a1 = a1 + aiw[13u] * y;
+    a2 = a2 + aiw[22u] * y;
+    a3 = a3 + aiw[31u] * y;
+  }
+  {
+    let y = luma709(src_load(fp, vec2<i32>(1, 0), mx));
+    a0 = a0 + aiw[5u] * y;
+    a1 = a1 + aiw[14u] * y;
+    a2 = a2 + aiw[23u] * y;
+    a3 = a3 + aiw[32u] * y;
+  }
+  {
+    let y = luma709(src_load(fp, vec2<i32>(-1, 1), mx));
+    a0 = a0 + aiw[6u] * y;
+    a1 = a1 + aiw[15u] * y;
+    a2 = a2 + aiw[24u] * y;
+    a3 = a3 + aiw[33u] * y;
+  }
+  {
+    let y = luma709(src_load(fp, vec2<i32>(0, 1), mx));
+    a0 = a0 + aiw[7u] * y;
+    a1 = a1 + aiw[16u] * y;
+    a2 = a2 + aiw[25u] * y;
+    a3 = a3 + aiw[34u] * y;
+  }
+  {
+    let y = luma709(src_load(fp, vec2<i32>(1, 1), mx));
+    a0 = a0 + aiw[8u] * y;
+    a1 = a1 + aiw[17u] * y;
+    a2 = a2 + aiw[26u] * y;
+    a3 = a3 + aiw[35u] * y;
+  }
+  return AiOut4(a0, a1, a2, a3);
+}
+
+// One 16->16 3x3 conv layer whose weights start at `base` (vec4 index). Straight-line code with constant indices (generated
+// shape, see scripts/gen-ai-wgsl.py): loops over local arrays compile to slow indexed temporaries with FXC.
+fn ai_hidden(pos: vec4<f32>, base: u32, relu: bool) -> AiOut4 {
+  let fp = vec2<i32>(pos.xy);
+  let mx = vec2<i32>(textureDimensions(aiIn0)) - vec2<i32>(1);
+  var a0 = aiw[base + 576u];
+  var a1 = aiw[base + 577u];
+  var a2 = aiw[base + 578u];
+  var a3 = aiw[base + 579u];
+  {
+    let p = clamp(fp + vec2<i32>(-1, -1), vec2<i32>(0), mx);
+    let i0 = textureLoad(aiIn0, p, 0);
+    let i1 = textureLoad(aiIn1, p, 0);
+    let i2 = textureLoad(aiIn2, p, 0);
+    let i3 = textureLoad(aiIn3, p, 0);
+    a0 = a0 + ai_mat(base + 0u) * i0;
+    a0 = a0 + ai_mat(base + 36u) * i1;
+    a0 = a0 + ai_mat(base + 72u) * i2;
+    a0 = a0 + ai_mat(base + 108u) * i3;
+    a1 = a1 + ai_mat(base + 144u) * i0;
+    a1 = a1 + ai_mat(base + 180u) * i1;
+    a1 = a1 + ai_mat(base + 216u) * i2;
+    a1 = a1 + ai_mat(base + 252u) * i3;
+    a2 = a2 + ai_mat(base + 288u) * i0;
+    a2 = a2 + ai_mat(base + 324u) * i1;
+    a2 = a2 + ai_mat(base + 360u) * i2;
+    a2 = a2 + ai_mat(base + 396u) * i3;
+    a3 = a3 + ai_mat(base + 432u) * i0;
+    a3 = a3 + ai_mat(base + 468u) * i1;
+    a3 = a3 + ai_mat(base + 504u) * i2;
+    a3 = a3 + ai_mat(base + 540u) * i3;
+  }
+  {
+    let p = clamp(fp + vec2<i32>(0, -1), vec2<i32>(0), mx);
+    let i0 = textureLoad(aiIn0, p, 0);
+    let i1 = textureLoad(aiIn1, p, 0);
+    let i2 = textureLoad(aiIn2, p, 0);
+    let i3 = textureLoad(aiIn3, p, 0);
+    a0 = a0 + ai_mat(base + 4u) * i0;
+    a0 = a0 + ai_mat(base + 40u) * i1;
+    a0 = a0 + ai_mat(base + 76u) * i2;
+    a0 = a0 + ai_mat(base + 112u) * i3;
+    a1 = a1 + ai_mat(base + 148u) * i0;
+    a1 = a1 + ai_mat(base + 184u) * i1;
+    a1 = a1 + ai_mat(base + 220u) * i2;
+    a1 = a1 + ai_mat(base + 256u) * i3;
+    a2 = a2 + ai_mat(base + 292u) * i0;
+    a2 = a2 + ai_mat(base + 328u) * i1;
+    a2 = a2 + ai_mat(base + 364u) * i2;
+    a2 = a2 + ai_mat(base + 400u) * i3;
+    a3 = a3 + ai_mat(base + 436u) * i0;
+    a3 = a3 + ai_mat(base + 472u) * i1;
+    a3 = a3 + ai_mat(base + 508u) * i2;
+    a3 = a3 + ai_mat(base + 544u) * i3;
+  }
+  {
+    let p = clamp(fp + vec2<i32>(1, -1), vec2<i32>(0), mx);
+    let i0 = textureLoad(aiIn0, p, 0);
+    let i1 = textureLoad(aiIn1, p, 0);
+    let i2 = textureLoad(aiIn2, p, 0);
+    let i3 = textureLoad(aiIn3, p, 0);
+    a0 = a0 + ai_mat(base + 8u) * i0;
+    a0 = a0 + ai_mat(base + 44u) * i1;
+    a0 = a0 + ai_mat(base + 80u) * i2;
+    a0 = a0 + ai_mat(base + 116u) * i3;
+    a1 = a1 + ai_mat(base + 152u) * i0;
+    a1 = a1 + ai_mat(base + 188u) * i1;
+    a1 = a1 + ai_mat(base + 224u) * i2;
+    a1 = a1 + ai_mat(base + 260u) * i3;
+    a2 = a2 + ai_mat(base + 296u) * i0;
+    a2 = a2 + ai_mat(base + 332u) * i1;
+    a2 = a2 + ai_mat(base + 368u) * i2;
+    a2 = a2 + ai_mat(base + 404u) * i3;
+    a3 = a3 + ai_mat(base + 440u) * i0;
+    a3 = a3 + ai_mat(base + 476u) * i1;
+    a3 = a3 + ai_mat(base + 512u) * i2;
+    a3 = a3 + ai_mat(base + 548u) * i3;
+  }
+  {
+    let p = clamp(fp + vec2<i32>(-1, 0), vec2<i32>(0), mx);
+    let i0 = textureLoad(aiIn0, p, 0);
+    let i1 = textureLoad(aiIn1, p, 0);
+    let i2 = textureLoad(aiIn2, p, 0);
+    let i3 = textureLoad(aiIn3, p, 0);
+    a0 = a0 + ai_mat(base + 12u) * i0;
+    a0 = a0 + ai_mat(base + 48u) * i1;
+    a0 = a0 + ai_mat(base + 84u) * i2;
+    a0 = a0 + ai_mat(base + 120u) * i3;
+    a1 = a1 + ai_mat(base + 156u) * i0;
+    a1 = a1 + ai_mat(base + 192u) * i1;
+    a1 = a1 + ai_mat(base + 228u) * i2;
+    a1 = a1 + ai_mat(base + 264u) * i3;
+    a2 = a2 + ai_mat(base + 300u) * i0;
+    a2 = a2 + ai_mat(base + 336u) * i1;
+    a2 = a2 + ai_mat(base + 372u) * i2;
+    a2 = a2 + ai_mat(base + 408u) * i3;
+    a3 = a3 + ai_mat(base + 444u) * i0;
+    a3 = a3 + ai_mat(base + 480u) * i1;
+    a3 = a3 + ai_mat(base + 516u) * i2;
+    a3 = a3 + ai_mat(base + 552u) * i3;
+  }
+  {
+    let p = clamp(fp + vec2<i32>(0, 0), vec2<i32>(0), mx);
+    let i0 = textureLoad(aiIn0, p, 0);
+    let i1 = textureLoad(aiIn1, p, 0);
+    let i2 = textureLoad(aiIn2, p, 0);
+    let i3 = textureLoad(aiIn3, p, 0);
+    a0 = a0 + ai_mat(base + 16u) * i0;
+    a0 = a0 + ai_mat(base + 52u) * i1;
+    a0 = a0 + ai_mat(base + 88u) * i2;
+    a0 = a0 + ai_mat(base + 124u) * i3;
+    a1 = a1 + ai_mat(base + 160u) * i0;
+    a1 = a1 + ai_mat(base + 196u) * i1;
+    a1 = a1 + ai_mat(base + 232u) * i2;
+    a1 = a1 + ai_mat(base + 268u) * i3;
+    a2 = a2 + ai_mat(base + 304u) * i0;
+    a2 = a2 + ai_mat(base + 340u) * i1;
+    a2 = a2 + ai_mat(base + 376u) * i2;
+    a2 = a2 + ai_mat(base + 412u) * i3;
+    a3 = a3 + ai_mat(base + 448u) * i0;
+    a3 = a3 + ai_mat(base + 484u) * i1;
+    a3 = a3 + ai_mat(base + 520u) * i2;
+    a3 = a3 + ai_mat(base + 556u) * i3;
+  }
+  {
+    let p = clamp(fp + vec2<i32>(1, 0), vec2<i32>(0), mx);
+    let i0 = textureLoad(aiIn0, p, 0);
+    let i1 = textureLoad(aiIn1, p, 0);
+    let i2 = textureLoad(aiIn2, p, 0);
+    let i3 = textureLoad(aiIn3, p, 0);
+    a0 = a0 + ai_mat(base + 20u) * i0;
+    a0 = a0 + ai_mat(base + 56u) * i1;
+    a0 = a0 + ai_mat(base + 92u) * i2;
+    a0 = a0 + ai_mat(base + 128u) * i3;
+    a1 = a1 + ai_mat(base + 164u) * i0;
+    a1 = a1 + ai_mat(base + 200u) * i1;
+    a1 = a1 + ai_mat(base + 236u) * i2;
+    a1 = a1 + ai_mat(base + 272u) * i3;
+    a2 = a2 + ai_mat(base + 308u) * i0;
+    a2 = a2 + ai_mat(base + 344u) * i1;
+    a2 = a2 + ai_mat(base + 380u) * i2;
+    a2 = a2 + ai_mat(base + 416u) * i3;
+    a3 = a3 + ai_mat(base + 452u) * i0;
+    a3 = a3 + ai_mat(base + 488u) * i1;
+    a3 = a3 + ai_mat(base + 524u) * i2;
+    a3 = a3 + ai_mat(base + 560u) * i3;
+  }
+  {
+    let p = clamp(fp + vec2<i32>(-1, 1), vec2<i32>(0), mx);
+    let i0 = textureLoad(aiIn0, p, 0);
+    let i1 = textureLoad(aiIn1, p, 0);
+    let i2 = textureLoad(aiIn2, p, 0);
+    let i3 = textureLoad(aiIn3, p, 0);
+    a0 = a0 + ai_mat(base + 24u) * i0;
+    a0 = a0 + ai_mat(base + 60u) * i1;
+    a0 = a0 + ai_mat(base + 96u) * i2;
+    a0 = a0 + ai_mat(base + 132u) * i3;
+    a1 = a1 + ai_mat(base + 168u) * i0;
+    a1 = a1 + ai_mat(base + 204u) * i1;
+    a1 = a1 + ai_mat(base + 240u) * i2;
+    a1 = a1 + ai_mat(base + 276u) * i3;
+    a2 = a2 + ai_mat(base + 312u) * i0;
+    a2 = a2 + ai_mat(base + 348u) * i1;
+    a2 = a2 + ai_mat(base + 384u) * i2;
+    a2 = a2 + ai_mat(base + 420u) * i3;
+    a3 = a3 + ai_mat(base + 456u) * i0;
+    a3 = a3 + ai_mat(base + 492u) * i1;
+    a3 = a3 + ai_mat(base + 528u) * i2;
+    a3 = a3 + ai_mat(base + 564u) * i3;
+  }
+  {
+    let p = clamp(fp + vec2<i32>(0, 1), vec2<i32>(0), mx);
+    let i0 = textureLoad(aiIn0, p, 0);
+    let i1 = textureLoad(aiIn1, p, 0);
+    let i2 = textureLoad(aiIn2, p, 0);
+    let i3 = textureLoad(aiIn3, p, 0);
+    a0 = a0 + ai_mat(base + 28u) * i0;
+    a0 = a0 + ai_mat(base + 64u) * i1;
+    a0 = a0 + ai_mat(base + 100u) * i2;
+    a0 = a0 + ai_mat(base + 136u) * i3;
+    a1 = a1 + ai_mat(base + 172u) * i0;
+    a1 = a1 + ai_mat(base + 208u) * i1;
+    a1 = a1 + ai_mat(base + 244u) * i2;
+    a1 = a1 + ai_mat(base + 280u) * i3;
+    a2 = a2 + ai_mat(base + 316u) * i0;
+    a2 = a2 + ai_mat(base + 352u) * i1;
+    a2 = a2 + ai_mat(base + 388u) * i2;
+    a2 = a2 + ai_mat(base + 424u) * i3;
+    a3 = a3 + ai_mat(base + 460u) * i0;
+    a3 = a3 + ai_mat(base + 496u) * i1;
+    a3 = a3 + ai_mat(base + 532u) * i2;
+    a3 = a3 + ai_mat(base + 568u) * i3;
+  }
+  {
+    let p = clamp(fp + vec2<i32>(1, 1), vec2<i32>(0), mx);
+    let i0 = textureLoad(aiIn0, p, 0);
+    let i1 = textureLoad(aiIn1, p, 0);
+    let i2 = textureLoad(aiIn2, p, 0);
+    let i3 = textureLoad(aiIn3, p, 0);
+    a0 = a0 + ai_mat(base + 32u) * i0;
+    a0 = a0 + ai_mat(base + 68u) * i1;
+    a0 = a0 + ai_mat(base + 104u) * i2;
+    a0 = a0 + ai_mat(base + 140u) * i3;
+    a1 = a1 + ai_mat(base + 176u) * i0;
+    a1 = a1 + ai_mat(base + 212u) * i1;
+    a1 = a1 + ai_mat(base + 248u) * i2;
+    a1 = a1 + ai_mat(base + 284u) * i3;
+    a2 = a2 + ai_mat(base + 320u) * i0;
+    a2 = a2 + ai_mat(base + 356u) * i1;
+    a2 = a2 + ai_mat(base + 392u) * i2;
+    a2 = a2 + ai_mat(base + 428u) * i3;
+    a3 = a3 + ai_mat(base + 464u) * i0;
+    a3 = a3 + ai_mat(base + 500u) * i1;
+    a3 = a3 + ai_mat(base + 536u) * i2;
+    a3 = a3 + ai_mat(base + 572u) * i3;
+  }
+  if (relu) {
+    a0 = max(a0, vec4<f32>(0.0));
+    a1 = max(a1, vec4<f32>(0.0));
+    a2 = max(a2, vec4<f32>(0.0));
+    a3 = max(a3, vec4<f32>(0.0));
+  }
+  return AiOut4(a0, a1, a2, a3);
+}
+
+@fragment
+fn fs_ai_l1(@builtin(position) pos: vec4<f32>) -> AiOut4 { return ai_hidden(pos, AI_HID0, true); }
+@fragment
+fn fs_ai_l2(@builtin(position) pos: vec4<f32>) -> AiOut4 { return ai_hidden(pos, AI_HID0 + 580u, true); }
+@fragment
+fn fs_ai_l3(@builtin(position) pos: vec4<f32>) -> AiOut4 { return ai_hidden(pos, AI_HID0 + 1160u, true); }
+@fragment
+fn fs_ai_l4(@builtin(position) pos: vec4<f32>) -> AiOut4 { return ai_hidden(pos, AI_HID0 + 1740u, true); }
+@fragment
+fn fs_ai_l5(@builtin(position) pos: vec4<f32>) -> AiOut4 { return ai_hidden(pos, AI_HID0 + 2320u, false); }
+
+// L6: input is L5 + L0 (long skip); the 4 outputs are the 2x2 depth-to-space samples of the doubled luma.
+@fragment
+fn fs_ai_l6(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
+  let fp = vec2<i32>(pos.xy);
+  let mx = vec2<i32>(textureDimensions(aiIn0)) - vec2<i32>(1);
+  var a = aiw[AI_L6_B];
+  {
+    let p = clamp(fp + vec2<i32>(-1, -1), vec2<i32>(0), mx);
+    a = a + ai_mat(2940u) * (textureLoad(aiIn0, p, 0) + textureLoad(aiSkip0, p, 0));
+    a = a + ai_mat(2976u) * (textureLoad(aiIn1, p, 0) + textureLoad(aiSkip1, p, 0));
+    a = a + ai_mat(3012u) * (textureLoad(aiIn2, p, 0) + textureLoad(aiSkip2, p, 0));
+    a = a + ai_mat(3048u) * (textureLoad(aiIn3, p, 0) + textureLoad(aiSkip3, p, 0));
+  }
+  {
+    let p = clamp(fp + vec2<i32>(0, -1), vec2<i32>(0), mx);
+    a = a + ai_mat(2944u) * (textureLoad(aiIn0, p, 0) + textureLoad(aiSkip0, p, 0));
+    a = a + ai_mat(2980u) * (textureLoad(aiIn1, p, 0) + textureLoad(aiSkip1, p, 0));
+    a = a + ai_mat(3016u) * (textureLoad(aiIn2, p, 0) + textureLoad(aiSkip2, p, 0));
+    a = a + ai_mat(3052u) * (textureLoad(aiIn3, p, 0) + textureLoad(aiSkip3, p, 0));
+  }
+  {
+    let p = clamp(fp + vec2<i32>(1, -1), vec2<i32>(0), mx);
+    a = a + ai_mat(2948u) * (textureLoad(aiIn0, p, 0) + textureLoad(aiSkip0, p, 0));
+    a = a + ai_mat(2984u) * (textureLoad(aiIn1, p, 0) + textureLoad(aiSkip1, p, 0));
+    a = a + ai_mat(3020u) * (textureLoad(aiIn2, p, 0) + textureLoad(aiSkip2, p, 0));
+    a = a + ai_mat(3056u) * (textureLoad(aiIn3, p, 0) + textureLoad(aiSkip3, p, 0));
+  }
+  {
+    let p = clamp(fp + vec2<i32>(-1, 0), vec2<i32>(0), mx);
+    a = a + ai_mat(2952u) * (textureLoad(aiIn0, p, 0) + textureLoad(aiSkip0, p, 0));
+    a = a + ai_mat(2988u) * (textureLoad(aiIn1, p, 0) + textureLoad(aiSkip1, p, 0));
+    a = a + ai_mat(3024u) * (textureLoad(aiIn2, p, 0) + textureLoad(aiSkip2, p, 0));
+    a = a + ai_mat(3060u) * (textureLoad(aiIn3, p, 0) + textureLoad(aiSkip3, p, 0));
+  }
+  {
+    let p = clamp(fp + vec2<i32>(0, 0), vec2<i32>(0), mx);
+    a = a + ai_mat(2956u) * (textureLoad(aiIn0, p, 0) + textureLoad(aiSkip0, p, 0));
+    a = a + ai_mat(2992u) * (textureLoad(aiIn1, p, 0) + textureLoad(aiSkip1, p, 0));
+    a = a + ai_mat(3028u) * (textureLoad(aiIn2, p, 0) + textureLoad(aiSkip2, p, 0));
+    a = a + ai_mat(3064u) * (textureLoad(aiIn3, p, 0) + textureLoad(aiSkip3, p, 0));
+  }
+  {
+    let p = clamp(fp + vec2<i32>(1, 0), vec2<i32>(0), mx);
+    a = a + ai_mat(2960u) * (textureLoad(aiIn0, p, 0) + textureLoad(aiSkip0, p, 0));
+    a = a + ai_mat(2996u) * (textureLoad(aiIn1, p, 0) + textureLoad(aiSkip1, p, 0));
+    a = a + ai_mat(3032u) * (textureLoad(aiIn2, p, 0) + textureLoad(aiSkip2, p, 0));
+    a = a + ai_mat(3068u) * (textureLoad(aiIn3, p, 0) + textureLoad(aiSkip3, p, 0));
+  }
+  {
+    let p = clamp(fp + vec2<i32>(-1, 1), vec2<i32>(0), mx);
+    a = a + ai_mat(2964u) * (textureLoad(aiIn0, p, 0) + textureLoad(aiSkip0, p, 0));
+    a = a + ai_mat(3000u) * (textureLoad(aiIn1, p, 0) + textureLoad(aiSkip1, p, 0));
+    a = a + ai_mat(3036u) * (textureLoad(aiIn2, p, 0) + textureLoad(aiSkip2, p, 0));
+    a = a + ai_mat(3072u) * (textureLoad(aiIn3, p, 0) + textureLoad(aiSkip3, p, 0));
+  }
+  {
+    let p = clamp(fp + vec2<i32>(0, 1), vec2<i32>(0), mx);
+    a = a + ai_mat(2968u) * (textureLoad(aiIn0, p, 0) + textureLoad(aiSkip0, p, 0));
+    a = a + ai_mat(3004u) * (textureLoad(aiIn1, p, 0) + textureLoad(aiSkip1, p, 0));
+    a = a + ai_mat(3040u) * (textureLoad(aiIn2, p, 0) + textureLoad(aiSkip2, p, 0));
+    a = a + ai_mat(3076u) * (textureLoad(aiIn3, p, 0) + textureLoad(aiSkip3, p, 0));
+  }
+  {
+    let p = clamp(fp + vec2<i32>(1, 1), vec2<i32>(0), mx);
+    a = a + ai_mat(2972u) * (textureLoad(aiIn0, p, 0) + textureLoad(aiSkip0, p, 0));
+    a = a + ai_mat(3008u) * (textureLoad(aiIn1, p, 0) + textureLoad(aiSkip1, p, 0));
+    a = a + ai_mat(3044u) * (textureLoad(aiIn2, p, 0) + textureLoad(aiSkip2, p, 0));
+    a = a + ai_mat(3080u) * (textureLoad(aiIn3, p, 0) + textureLoad(aiSkip3, p, 0));
+  }
+  return a;
+}
+
+// Doubled luma at integer 2x coordinates (depth-to-space of aiOut), clamped to the image.
+fn ai_y2(p: vec2<i32>, mx2: vec2<i32>) -> f32 {
+  let q = clamp(p, vec2<i32>(0), mx2);
+  let t = textureLoad(aiOut, q >> vec2<u32>(1u), 0);
+  return clamp(t[(q.y & 1) * 2 + (q.x & 1)], 0.0, 1.0);
+}
+
+// fs_easu followed by the AI luma swap: result = base + (Y_ai - luma(base)), i.e. the AI luma with the base's chroma.
+@fragment
+fn fs_easu_ai(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
+  let base = easu_core(pos).rgb;
+  let sdim = src_dims();
+  let rectSize = P.srcRect.zw - P.srcRect.xy;
+  let uv = P.srcRect.xy + (pos.xy / P.dstRect.zw) * rectSize;
+  let s2 = uv * sdim * 2.0 - vec2<f32>(0.5);
+  let b2 = floor(s2);
+  let fr = s2 - b2;
+  let ib = vec2<i32>(b2);
+  let mx2 = vec2<i32>(sdim) * 2 - vec2<i32>(1);
+  let y2 = mix(
+    mix(ai_y2(ib, mx2), ai_y2(ib + vec2<i32>(1, 0), mx2), fr.x),
+    mix(ai_y2(ib + vec2<i32>(0, 1), mx2), ai_y2(ib + vec2<i32>(1, 1), mx2), fr.x),
+    fr.y);
+  let outc = clamp(base + vec3<f32>(y2 - luma709(base)), vec3<f32>(0.0), vec3<f32>(1.0));
+  return vec4<f32>(outc, 1.0);
 }
 
 // ---------------------------------------------------------------------------

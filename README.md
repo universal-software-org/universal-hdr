@@ -29,13 +29,12 @@ The WGSL is embedded into `dist/content.js` by `scripts/build-ext.mjs`; shader c
 console as `WGSL compile error: ...` and in the popup status as a WebGPU error. If you change the uniform layout,
 update `src/content/uniforms.ts` (named indices in `U`, golden vectors in `tests/uniforms.test.ts`).
 
-## AI upscaler (experimental)
+## AI upscaler
 
 Choosing "AI" as the Upscaler (popup) runs ArtCNN C4F16, a small neural net, on the luma channel before the normal upscale
 (`src/content/ai.ts`, passes `fs_ai_*` / `fs_easu_ai` in `shared/shaders.wgsl`). It only runs when the picture is scaled up by more
 than 1.3x and falls back to EASU while its pipelines build. The weights (`shared/ai/artcnn_c4f16.bin`, MIT, see
 `shared/ai/LICENSE-ArtCNN`) are embedded by `scripts/build-ext.mjs`; regenerate them with `scripts/convert-artcnn.py`.
-
 
 - `python3 scripts/artcnn_ref.py --golden` prints the golden values used by the tests (numpy reference).
 - `node tools/ai-browser-check/run.mjs` runs the extension code in a real Chrome (WSL + Windows Chrome) and checks it against

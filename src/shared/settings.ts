@@ -70,6 +70,18 @@ export function displayLabel(d: DisplayRef): string {
   return d.detail ? `${name} (${d.detail})` : name;
 }
 
+/** Saved profiles as [id, profile] pairs, ordered by id. */
+export function listProfiles(s: Settings): [string, Profile][] {
+  return Object.entries(s.profiles)
+    .filter((e): e is [string, Profile] => !!e[1] && typeof e[1] === 'object')
+    .sort((a, b) => a[0].localeCompare(b[0], undefined, { numeric: true }));
+}
+
+/** Removes a saved profile entirely (its values are gone, unlike turning it off). */
+export function deleteProfile(s: Settings, id: string): void {
+  delete s.profiles[id];
+}
+
 export function currentProfile(s: Settings, display: DisplayRef | null): Profile | null {
   if (!display) return null;
   const p = s.profiles[String(display.id)];

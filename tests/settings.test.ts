@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  DEFAULTS, PROFILE_KEYS, SETTINGS_KEY, currentProfile, displayLabel, getValue, isProfileActive,
+  DEFAULTS, PROFILE_KEYS, SETTINGS_KEY, currentProfile, deleteProfile, displayLabel, getValue, listProfiles, isProfileActive,
   mergeSettings, resetToDefaults, resolveSettings, setProfileEnabled, setSiteDisabled, setValue,
 } from '../src/shared/settings';
 import type { Settings } from '../src/shared/types';
@@ -317,5 +317,15 @@ describe('displayLabel', () => {
     expect(displayLabel({ id: 3, name: 'Generic PnP Monitor', detail: 'primary' })).toBe('Generic PnP Monitor (primary)');
     expect(displayLabel({ id: 3, name: 'Dell' })).toBe('Dell');
     expect(displayLabel({ id: 3, name: '', detail: 'primary' })).toBe('Display 3 (primary)');
+  });
+});
+
+describe('listProfiles / deleteProfile', () => {
+  it('lists profiles ordered by numeric id and deletes one', () => {
+    const s = withProfile('10', { name: 'b', enabled: true, values: {} });
+    s.profiles['2'] = { name: 'a', enabled: false, values: {} };
+    expect(listProfiles(s).map((e) => e[0])).toEqual(['2', '10']);
+    deleteProfile(s, '2');
+    expect(listProfiles(s).map((e) => e[0])).toEqual(['10']);
   });
 });

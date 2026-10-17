@@ -35,7 +35,8 @@ struct Params {
 @group(0) @binding(1) var samp: sampler;
 // binding(2) srcTex and the src_raw_dims / ext_load / ext_sample helpers come from the host prelude.
 @group(0) @binding(3) var midTex: texture_2d<f32>;
-// Scene stats written by cs_stats: [0] = (avg, p50, p95, p99.5) of gamma-space luma, [1].x = valid flag.
+// Scene stats written by cs_stats: [0] = (avg, p50, p95, p99.5) of gamma-space luma, [1].x = valid flag,
+// [1].y = fraction of pixels with gamma luma >= 0.9 (large bright areas: subtitles, logos, white backgrounds).
 @group(0) @binding(4) var<storage, read> stats: array<vec4<f32>, 2>;
 // Source-resolution cleaned frame (read by fs_easu) and the previous cleaned frame (read by fs_clean).
 @group(0) @binding(5) var cleanTex: texture_2d<f32>;
@@ -926,7 +927,9 @@ fn grade_and_tonemap(lin: vec3<f32>, hdrActive: bool, spec: f32) -> vec3<f32> {
       let p995 = stats[0].w;
       let bright = smoothstep(0.35, 0.75, avg);
       let peaky = smoothstep(0.7, 0.95, p995) * (1.0 - smoothstep(0.5, 0.85, p95));
-      let gain = clamp(1.0 - 0.45 * bright + 0.4 * peaky * (1.0 - bright), 0.4, 1.4);
+      // Large near-white areas (UI, snow, subtitles) should not all jump to peak brightness: scale the gain down with their share.
+      let area = smoothstep(0.03, 0.25, stats[1].y);
+      let gain = clamp((1.0 - 0.45 * bright + 0.4 * peaky * (1.0 - bright)) * (1.0 - 0.4 * area), 0.3, 1.4);
       let p1s = mix(1.0, maxHeadroom, clamp(strength * gain, 0.0, 1.0));
       p1 = mix(p1, p1s, ad);
       // Local specular boost: up to +15% headroom on pixels that stand out from their neighbours.
@@ -1101,9 +1104,13 @@ fn cs_stats() {
   var p95 = -1.0;
   var p995 = -1.0;
   var cum = 0.0;
+  var hiCount = 0.0;
   for (var i = 0u; i < 64u; i = i + 1u) {
     let n = counts[i];
     let nxt = cum + n;
+    if (i >= 58u) {
+      hiCount = hiCount + n;
+    }
     avg = avg + n * ((f32(i) + 0.5) / 64.0);
     if (n > 0.0) {
       if (p50 < 0.0 && nxt >= t50) {
@@ -1123,10 +1130,13 @@ fn cs_stats() {
   let prev = statsRW[0];
   let valid = statsRW[1].x;
   var outv = mix(prev, cur, 0.08);
+  let hiFrac = hiCount / total;
+  var hiOut = mix(statsRW[1].y, hiFrac, 0.08);
   // Snap on the first run, after a reset, and on scene cuts.
   if (valid < 0.5 || P.adapt.w > 0.5 || abs(avg - prev.x) > 0.25) {
     outv = cur;
+    hiOut = hiFrac;
   }
   statsRW[0] = outv;
-  statsRW[1] = vec4<f32>(1.0, 0.0, 0.0, 0.0);
+  statsRW[1] = vec4<f32>(1.0, hiOut, 0.0, 0.0);
 }

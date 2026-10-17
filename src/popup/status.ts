@@ -92,6 +92,7 @@ export function renderStatus(frames: StatusFrame[], root: HTMLElement): void {
       line(item, 'FPS', String(o.fps));
       line(item, 'State', o.state);
       if (o.upscaler) line(item, 'Upscaler', o.upscaler);
+      if (o.upscalerNote) line(item, 'Upscaler note', o.upscalerNote, o.upscalerNote.startsWith('AI unavailable') ? 'bad' : 'warn');
       if (o.sourceHdr) line(item, 'Source', `native HDR (${(o.sourceTransfer || 'hdr').toUpperCase()}) - overlay bypassed, played natively`, 'ok');
       if (o.colorSpace) line(item, 'Canvas', `${o.colorSpace}, ${o.encoding} output`);
       root.appendChild(item);

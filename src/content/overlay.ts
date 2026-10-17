@@ -48,6 +48,7 @@ export class Overlay {
   aiTex = new AiTextures(); // AI upscaler feature maps (empty unless the AI upscaler is running)
   aiRanLast = false;
   aiFailed = false; // building the AI pipelines failed: stay on EASU until the settings change
+  aiError: string | null = null; // the reason, shown in the popup status
 
   destroyed = false;
   starting = true;
@@ -509,6 +510,7 @@ export class Overlay {
     this.aiTex = new AiTextures(); // the old device's textures are gone with it
     this.aiRanLast = false;
     this.aiFailed = false;
+    this.aiError = null;
     this.midW = 0;
     this.midH = 0;
     this.resetPrev = true;
@@ -658,6 +660,7 @@ export class Overlay {
   applySettings(): void {
     if (this.destroyed || this.starting) return;
     this.aiFailed = false; // a settings change is the retry point after a failed AI pipeline build
+    this.aiError = null;
     this.writeUniforms();
     this.renderOnce();
   }
@@ -880,7 +883,8 @@ export class Overlay {
       else if (!g.aiPending && !this.aiFailed) {
         ensureAi(g).then(() => this.renderOnce(), (err: unknown) => {
           this.aiFailed = true;
-          console.warn('[Universal HDR] AI upscaler unavailable:', errMessage(err));
+          this.aiError = errMessage(err);
+          console.warn('[Universal HDR] AI upscaler unavailable:', this.aiError);
         });
       }
     } else if (this.aiTex.ready) {
@@ -972,6 +976,14 @@ export class Overlay {
     }
   }
 
+  /** Why the AI upscaler is selected but not running; null when it runs or is not selected. */
+  private upscalerNote(): string | null {
+    if (state.settings.upscaler !== 'ai' || this.aiRanLast) return null;
+    if (this.aiError) return `AI unavailable, using EASU: ${this.aiError}`;
+    if (!state.settings.vsr) return 'AI needs upscaling turned on';
+    return 'AI only runs when the video is upscaled by more than 1.3x (using EASU now)';
+  }
+
   status(): OverlayStatus {
     let st = 'running';
     if (this.suspended) st = 'suspended (video fullscreen)';
@@ -991,6 +1003,7 @@ export class Overlay {
       sourceTransfer: this.sourceTransfer || null,
       colorSpace: this.encodeSrgb ? 'srgb (fallback)' : 'srgb-linear',
       encoding: this.useSrgbEncoding() ? 'sRGB curve' : 'linear',
+      upscalerNote: this.upscalerNote(),
       upscaler: this.aiRanLast ? 'AI (ArtCNN)' : state.settings.upscaler === 'lanczos' ? 'Lanczos3' : 'EASU',
       adaptive: this.uniforms[U.ADAPTIVE] as number,
       cleanup: this.uniforms[U.CLEANUP] as number,

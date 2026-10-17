@@ -80,6 +80,8 @@ export interface OverlayStatus {
   colorSpace: string;
   encoding: string;
   upscaler: string;
+  /** Why the selected upscaler is not the one running (AI pipeline build failed / video not upscaled enough), else null. */
+  upscalerNote: string | null;
   adaptive: number;
   cleanup: number;
 }

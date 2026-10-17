@@ -228,13 +228,13 @@ describe('renderStatus', () => {
     });
     it('native HDR source line (class ok), transfer uppercased', () => {
       renderStatus([frame({ overlays: [overlay({ sourceHdr: true, sourceTransfer: 'pq' })] })], root);
-      expect(find('Source')).toEqual({ key: 'Source', value: 'native HDR (PQ) - tone mapping disabled', cls: 'ok' });
+      expect(find('Source')).toEqual({ key: 'Source', value: 'native HDR (PQ) - overlay bypassed, played natively', cls: 'ok' });
     });
     it('native HDR with HLG and with missing transfer', () => {
       renderStatus([frame({ overlays: [overlay({ sourceHdr: true, sourceTransfer: 'hlg' })] })], root);
-      expect(find('Source')?.value).toBe('native HDR (HLG) - tone mapping disabled');
+      expect(find('Source')?.value).toBe('native HDR (HLG) - overlay bypassed, played natively');
       renderStatus([frame({ overlays: [overlay({ sourceHdr: true, sourceTransfer: null })] })], root);
-      expect(find('Source')?.value).toBe('native HDR (HDR) - tone mapping disabled');
+      expect(find('Source')?.value).toBe('native HDR (HDR) - overlay bypassed, played natively');
     });
     it('no Source line for SDR sources', () => {
       renderStatus([frame()], root);

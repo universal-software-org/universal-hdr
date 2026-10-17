@@ -40,3 +40,11 @@ than 1.3x and falls back to EASU while its pipelines build. The weights (`shared
 - `python3 scripts/artcnn_ref.py --golden` prints the golden values used by the tests (numpy reference).
 - `node tools/ai-browser-check/run.mjs` runs the extension code in a real Chrome (WSL + Windows Chrome) and checks it against
   those values; it also prints ms/frame.
+
+## Publishing
+
+    npm run package     # build + universal-hdr-<version>.zip (manifest at the zip root), ready for the Chrome Web Store dashboard
+
+Bump `version` in both `static/manifest.json` and `package.json` before each upload (the package script refuses a mismatch).
+Listing text, permission justifications and privacy answers are in `store/listing.md`; the privacy policy is `PRIVACY.md`.
+Icons are resized from `store/icon-source.jpg` by `node scripts/make-icons.mjs` (needs ffmpeg) into `static/icons/`.

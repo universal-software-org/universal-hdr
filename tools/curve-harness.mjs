@@ -7,7 +7,7 @@ import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 
 const W = 64, H = 36, FPS = 10;
-const S = { paperWhite: 203, peakNits: 1000, strength: 0.75, shadowGamma: 1.08, blackFloor: 0 };
+const S = { paperWhite: 203, peakNits: 1000, strength: 0.75, shadowGamma: 1, blackFloor: 0 };
 const sstep = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
 const mix = (a, b, t) => a + (b - a) * t;

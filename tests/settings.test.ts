@@ -15,7 +15,7 @@ const OLD_DEFAULTS = {
   hdrStrength: 0.75,
   saturation: 1.0,
   blackFloor: 0,
-  shadowGamma: 1.08,
+  shadowGamma: 1,
   sharpness: 0.6,
   adaptive: 0.6,
   cleanup: 0.4,

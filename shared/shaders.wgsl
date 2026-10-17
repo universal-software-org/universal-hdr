@@ -556,7 +556,10 @@ fn fs_final(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
   if (P.misc.x > 0.5) {
     return vec4<f32>(linear_to_srgb(outc), 1.0);
   }
-  return vec4<f32>(outc, 1.0);
+  // misc.z: linear output scale for hosts whose float surface is absolute (scRGB: 1.0 = 80 nits, so paper
+  // white = paperWhite / 80). 0 (web: the browser maps 1.0 to the SDR white level) means no scaling.
+  let outScale = select(1.0, P.misc.z, P.misc.z > 0.0);
+  return vec4<f32>(outc * outScale, 1.0);
 }
 
 // ---------------------------------------------------------------------------

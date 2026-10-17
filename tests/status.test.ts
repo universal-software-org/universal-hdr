@@ -14,7 +14,7 @@ function overlay(over: Partial<OverlayStatus> = {}): OverlayStatus {
 
 function frame(over: Partial<StatusFrame> = {}): StatusFrame {
   return {
-    frame: 'https://example.com/', supported: true, secureContext: true, enabled: true,
+    frame: 'https://example.com/', supported: true, secureContext: true, platform: 'Windows', enabled: true,
     display: null, profileActive: false, siteDisabled: false,
     gpu: { vendor: 'nvidia', architecture: 'ada', device: '', description: 'RTX' },
     gpuError: null, hdrAvailable: true, displayHdr: true,
@@ -151,7 +151,7 @@ describe('renderStatus', () => {
     });
     it('display HDR off', () => {
       renderStatus([frame({ displayHdr: false })], root);
-      expect(find('Display HDR')).toEqual({ key: 'Display HDR', value: 'off - Windows HDR is disabled, SDR output only', cls: 'warn' });
+      expect(find('Display HDR')).toEqual({ key: 'Display HDR', value: 'off - HDR is disabled for this display in the OS, SDR output only', cls: 'warn' });
     });
     it('display HDR is on if any frame reports it', () => {
       renderStatus([frame({ displayHdr: false }), frame({ displayHdr: true })], root);

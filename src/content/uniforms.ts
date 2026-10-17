@@ -6,6 +6,15 @@ import type { Settings } from '../shared/types';
 
 export const UNIFORM_FLOATS = 28;
 
+/** Headroom cap (peak / SDR white) used by headroomMode 'auto' on macOS: a heuristic, since pages cannot read the live EDR headroom. */
+export const AUTO_HEADROOM_MAC = 2;
+
+/** Peak nits to use: in 'auto' mode on macOS the peak slider is replaced by AUTO_HEADROOM_MAC x SDR white. */
+export function effectivePeak(st: Pick<Settings, 'peakNits' | 'paperWhite' | 'headroomMode'>, platform: string | undefined): number {
+  if (st.headroomMode === 'auto' && platform === 'mac') return st.paperWhite * AUTO_HEADROOM_MAC;
+  return st.peakNits;
+}
+
 /** Float offsets into the uniform buffer (vec4 group bases plus individual fields). */
 export const U = {
   SRC_RECT: 0, DST_RECT: 4, TONE: 8, FLAGS: 12, MISC: 16, GRADE: 20, ADAPT: 24,
@@ -19,7 +28,7 @@ export const U = {
 export interface Layout { x: number; y: number; w: number; h: number; u0: number; v0: number; u1: number; v1: number }
 
 export type UniformSettings = Pick<Settings,
-  'paperWhite' | 'peakNits' | 'hdrStrength' | 'saturation' | 'vsr' | 'hdr' | 'sharpness' |
+  'paperWhite' | 'peakNits' | 'headroomMode' | 'hdrStrength' | 'saturation' | 'vsr' | 'hdr' | 'sharpness' |
   'encoding' | 'upscaler' | 'blackFloor' | 'shadowGamma' | 'adaptive' | 'cleanup'>;
 
 export interface UniformInputs {
@@ -31,6 +40,8 @@ export interface UniformInputs {
   canvasSrgbFallback: boolean;
   resetPrev: boolean;
   resetStats: boolean;
+  /** Detected platform (see shared/platform.ts); only affects headroomMode 'auto'. */
+  platform?: string;
 }
 
 /** 'srgb' / 'linear' force the output transfer; anything else ('auto') follows the canvas color-space fallback. */
@@ -63,7 +74,7 @@ export function packUniforms(inputs: UniformInputs, out: Float32Array = new Floa
   u[U.SRC_RECT] = L.u0; u[U.SRC_RECT + 1] = L.v0; u[U.SRC_RECT + 2] = L.u1; u[U.SRC_RECT + 3] = L.v1;
   u[U.DST_RECT] = L.x; u[U.DST_RECT + 1] = L.y; u[U.DST_RECT + 2] = L.w; u[U.DST_RECT + 3] = L.h;
   u[U.PAPER_WHITE] = st.paperWhite;
-  u[U.PEAK_NITS] = st.peakNits;
+  u[U.PEAK_NITS] = effectivePeak(st, inputs.platform);
   u[U.HDR_STRENGTH] = st.hdrStrength;
   u[U.SATURATION] = st.saturation;
   u[U.VSR] = st.vsr ? 1 : 0;

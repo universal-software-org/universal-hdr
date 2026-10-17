@@ -57,18 +57,21 @@ describe('SLIDERS formatters', () => {
     expect(SLIDERS.paperWhite(203.5)).toBe('204 nits');
     expect(SLIDERS.peakNits('1000')).toBe('1000 nits');
   });
-  it('2-decimal sliders', () => {
-    expect(SLIDERS.hdrStrength(0.75)).toBe('0.75');
-    expect(SLIDERS.saturation(1.1)).toBe('1.10');
-    expect(SLIDERS.shadowGamma(1)).toBe('1.00');
-    expect(SLIDERS.sharpness(0.6)).toBe('0.60');
-    expect(SLIDERS.adaptive(0.6)).toBe('0.60');
-    expect(SLIDERS.cleanup(0)).toBe('0.00');
+  it('fraction sliders show as percentages', () => {
+    expect(SLIDERS.hdrStrength(0.75)).toBe('75%');
+    expect(SLIDERS.saturation(1)).toBe('100%');
+    expect(SLIDERS.sharpness('0.6')).toBe('60%');
+    expect(SLIDERS.adaptive(0.6)).toBe('60%');
+    expect(SLIDERS.cleanup(0)).toBe('0%');
   });
-  it('blackFloor uses 3 decimals', () => {
-    expect(SLIDERS.blackFloor(0.006)).toBe('0.006');
-    expect(SLIDERS.blackFloor(0)).toBe('0.000');
-    expect(SLIDERS.blackFloor('0.02')).toBe('0.020');
+  it('blackFloor shows the removed 8-bit code', () => {
+    expect(SLIDERS.blackFloor(0.006)).toBe('2/255');
+    expect(SLIDERS.blackFloor(0)).toBe('0/255');
+    expect(SLIDERS.blackFloor('0.02')).toBe('5/255');
+  });
+  it('shadowGamma shows the display gamma at mid-gray', () => {
+    expect(SLIDERS.shadowGamma(1)).toBe('gamma 2.20');
+    expect(SLIDERS.shadowGamma(1.08)).toBe('gamma 2.38');
   });
 });
 

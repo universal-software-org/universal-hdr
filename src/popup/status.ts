@@ -3,16 +3,22 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 import type { StatusFrame } from '../shared/types';
 
+function percent(v: number | string): string {
+  return `${Math.round(Number(v) * 100)}%`;
+}
+
 export const SLIDERS = {
   paperWhite: (v: number | string) => `${Math.round(Number(v))} nits`,
   peakNits: (v: number | string) => `${Math.round(Number(v))} nits`,
-  hdrStrength: (v: number | string) => Number(v).toFixed(2),
-  saturation: (v: number | string) => Number(v).toFixed(2),
-  blackFloor: (v: number | string) => Number(v).toFixed(3),
-  shadowGamma: (v: number | string) => Number(v).toFixed(2),
-  sharpness: (v: number | string) => Number(v).toFixed(2),
-  adaptive: (v: number | string) => Number(v).toFixed(2),
-  cleanup: (v: number | string) => Number(v).toFixed(2),
+  hdrStrength: percent,
+  saturation: percent,
+  // Shown as the 8-bit code the floor removes (0.006 ~ 1.5/255).
+  blackFloor: (v: number | string) => `${Math.round(Number(v) * 255)}/255`,
+  // The stored value is an exponent on linear luma; shown as the display gamma it gives at mid-gray (sRGB ~ 2.2).
+  shadowGamma: (v: number | string) => `gamma ${(Number(v) * 2.2).toFixed(2)}`,
+  sharpness: percent,
+  adaptive: percent,
+  cleanup: percent,
 } as const;
 
 export type SliderKey = keyof typeof SLIDERS;

@@ -30,10 +30,11 @@ function frameStats(buf) {
     counts[Math.min(Math.floor(y * 64), 63)]++;
     total++;
   }
-  let avg = 0, cum = 0, p50 = -1, p95 = -1, p995 = -1;
+  let avg = 0, cum = 0, p50 = -1, p95 = -1, p995 = -1, hi = 0;
   counts.forEach((n, i) => {
     const nxt = cum + n;
     avg += n * ((i + 0.5) / 64);
+    if (i >= 58) hi += n;
     if (n > 0) {
       if (p50 < 0 && nxt >= 0.5 * total) p50 = (i + (0.5 * total - cum) / n) / 64;
       if (p95 < 0 && nxt >= 0.95 * total) p95 = (i + (0.95 * total - cum) / n) / 64;
@@ -41,19 +42,20 @@ function frameStats(buf) {
     }
     cum = nxt;
   });
-  return { cur: [avg / total, Math.max(p50, 0), Math.max(p95, 0), Math.max(p995, 0)], lumas };
+  return { cur: [avg / total, Math.max(p50, 0), Math.max(p95, 0), Math.max(p995, 0), hi / total], lumas };
 }
 
 // Curve parameters exactly as grade_and_tonemap computes them (spec boost excluded: needs full-res pixels).
 function params(st, ad) {
-  const [avg, p50, p95, p995] = st;
+  const [avg, p50, p95, p995, hiFrac] = st;
   const maxHead = Math.max(S.peakNits / Math.max(S.paperWhite, 80), 1);
   let knee = ad > 0 ? mix(0.55, clamp(p50 + 0.15, 0.45, 0.7), ad) : 0.55;
   let p1 = mix(1, maxHead, S.strength);
   if (ad > 0) {
     const bright = sstep(0.35, 0.75, avg);
     const peaky = sstep(0.7, 0.95, p995) * (1 - sstep(0.5, 0.85, p95));
-    const gain = clamp(1 - 0.45 * bright + 0.4 * peaky * (1 - bright), 0.4, 1.4);
+    const area = sstep(0.03, 0.25, hiFrac);
+    const gain = clamp((1 - 0.45 * bright + 0.4 * peaky * (1 - bright)) * (1 - 0.4 * area), 0.3, 1.4);
     p1 = mix(p1, mix(1, maxHead, clamp(S.strength * gain, 0, 1)), ad);
   }
   return { knee, p1 };

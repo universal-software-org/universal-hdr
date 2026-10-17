@@ -62,7 +62,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const { version } = JSON.parse(fs.readFileSync(path.join(dist, 'manifest.json'), 'utf8'));
   const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
   if (pkg.version !== version) throw new Error(`version mismatch: package.json ${pkg.version} vs manifest ${version}`);
-  const out = path.join(root, `universal-hdr-${version}.zip`);
+  const out = path.join(root, `universal-hdr-${version}${process.env.UHDR_SIDELOAD ? '-sideload' : ''}.zip`);
   fs.writeFileSync(out, zipDir(dist));
   console.log(`packaged ${path.relative(root, out)}`);
 }

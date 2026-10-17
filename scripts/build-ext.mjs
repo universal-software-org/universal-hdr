@@ -6,6 +6,8 @@
 //   src/popup/index.ts      -> dist/popup.js       (iife)
 //   src/background/index.ts -> dist/background.js  (iife; classic service worker)
 //   static files (manifest.json, popup.html, icons/)  -> dist/
+// UHDR_SIDELOAD=1 adds static/sideload-key.pub as the manifest "key" so unpacked installs get a stable extension ID (a
+// sideloaded copy then replaces the previous one and keeps its saved settings). Never ship that build to the Web Store.
 // The WGSL is shared/prelude_web.wgsl followed by shared/shaders.wgsl (web prelude first).
 import fs from 'node:fs';
 import path from 'node:path';
@@ -64,6 +66,11 @@ export async function buildExtension() {
     });
   }
   for (const f of STATIC_FILES) fs.copyFileSync(path.join(STATIC_DIR, f), path.join(dist, f));
+  if (process.env.UHDR_SIDELOAD) {
+    const mp = path.join(dist, 'manifest.json');
+    const key = fs.readFileSync(path.join(STATIC_DIR, 'sideload-key.pub'), 'utf8').trim();
+    fs.writeFileSync(mp, JSON.stringify({ ...JSON.parse(fs.readFileSync(mp, 'utf8')), key }, null, 2) + '\n');
+  }
   fs.cpSync(path.join(STATIC_DIR, 'icons'), path.join(dist, 'icons'), { recursive: true });
   console.log(`built: ${[...Object.keys(entries), ...STATIC_FILES].join(', ')} -> dist/`);
 }

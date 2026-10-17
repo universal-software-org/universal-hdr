@@ -358,10 +358,11 @@ fn mid_load(ip: vec2<i32>, o: vec2<i32>, mx: vec2<i32>) -> vec3<f32> {
   return textureLoad(midTex, clamp(ip + o, vec2<i32>(0), mx), 0).rgb;
 }
 
+// Content is decoded with a pure 2.2 power, not the piecewise sRGB curve: Windows' piecewise SDR curve is flatter in the
+// shadows (washed-out blacks), while a 2.2 display (what SDR content is mastered and viewed on) is not.
+// shadowGamma then scales the exponent (display gamma = 2.2 * shadowGamma).
 fn srgb_to_linear(c: vec3<f32>) -> vec3<f32> {
-  let lo = c / 12.92;
-  let hi = pow((c + vec3<f32>(0.055)) / 1.055, vec3<f32>(2.4));
-  return select(hi, lo, c <= vec3<f32>(0.04045));
+  return pow(max(c, vec3<f32>(0.0)), vec3<f32>(2.2));
 }
 
 // Extended sRGB OETF: the power segment continues past 1.0 so HDR values survive encoding.

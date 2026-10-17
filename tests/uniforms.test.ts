@@ -78,7 +78,7 @@ describe('golden vectors', () => {
       203, 1000, 0.75, 1,
       1, 1, 1, 0.6,
       0, 0, 0, 0,
-      0, 1.08, 0, 0,
+      0, 1, 0, 0,
       0.6, 0.4, 1, 1,
     ]);
   });
@@ -94,7 +94,7 @@ describe('golden vectors', () => {
       203, 1000, 0.75, 1,
       0, 0, 0, 0.6,
       1, 0, 0, 0,
-      0, 1.08, 0, 0,
+      0, 1, 0, 0,
       0.6, 0.4, 0, 0,
     ]);
   });
@@ -109,7 +109,7 @@ describe('golden vectors', () => {
       203, 1000, 0.75, 1,
       1, 0, 1, 0.6,
       1, 0, 0, 0,
-      0, 1.08, 0, 0,
+      0, 1, 0, 0,
       0.6, 0.4, 0, 1,
     ]);
   });
@@ -169,7 +169,7 @@ describe('golden vectors', () => {
       203, 1000, 0.75, 1,
       1, 1, 1, 0.6,
       0, 0, 0, 0,
-      0, 1.08, 0, 0,
+      0, 1, 0, 0,
       0.6, 0.4, 1, 1,
     ]);
   });
@@ -179,7 +179,7 @@ describe('golden vectors', () => {
       const u = packUniforms(inputs({ settings: settings({ cleanup: cl }) }));
       expectVector(u, [
         0, 0, 1, 1, 0, 0, 1920, 1080, 203, 1000, 0.75, 1, 1, 1, 1, 0.6,
-        0, 0, 0, 0, 0, 1.08, 0, 0, 0.6, 0, 1, 1,
+        0, 0, 0, 0, 0, 1, 0, 0, 0.6, 0, 1, 1,
       ]);
     }
   });
@@ -188,7 +188,7 @@ describe('golden vectors', () => {
     const u = packUniforms(inputs({ settings: settings({ cleanup: 0.002 }) }));
     expectVector(u, [
       0, 0, 1, 1, 0, 0, 1920, 1080, 203, 1000, 0.75, 1, 1, 1, 1, 0.6,
-      0, 0, 0, 0, 0, 1.08, 0, 0, 0.6, 0.002, 1, 1,
+      0, 0, 0, 0, 0, 1, 0, 0, 0.6, 0.002, 1, 1,
     ]);
   });
 });
@@ -197,7 +197,7 @@ describe('input coercion', () => {
   it.each([[Infinity], [-Infinity], [undefined], ['abc']])('non-finite grade input %s -> defaults', (v) => {
     const u = packUniforms(inputs({ settings: settings({ blackFloor: v, shadowGamma: v, adaptive: v, cleanup: v }) }));
     expect(u[U.BLACK_FLOOR]).toBeCloseTo(0, 6);
-    expect(u[U.SHADOW_GAMMA]).toBeCloseTo(1.08, 6);
+    expect(u[U.SHADOW_GAMMA]).toBeCloseTo(1, 6);
     expect(u[U.ADAPTIVE]).toBeCloseTo(0.6, 6);
     expect(u[U.CLEANUP]).toBeCloseTo(0.4, 6);
   });

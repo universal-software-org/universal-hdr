@@ -11,7 +11,6 @@ function settings(over: Partial<Record<keyof UniformSettings, unknown>> = {}): U
     saturation: DEFAULTS.saturation, vsr: DEFAULTS.vsr, hdr: DEFAULTS.hdr, sharpness: DEFAULTS.sharpness,
     encoding: DEFAULTS.encoding, upscaler: DEFAULTS.upscaler, blackFloor: DEFAULTS.blackFloor,
     shadowGamma: DEFAULTS.shadowGamma, adaptive: DEFAULTS.adaptive, cleanup: DEFAULTS.cleanup,
-    headroomMode: DEFAULTS.headroomMode,
   };
   return { ...base, ...over } as UniformSettings;
 }

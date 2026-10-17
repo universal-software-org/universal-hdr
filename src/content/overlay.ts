@@ -10,7 +10,6 @@ import {
   CONTROLS_STRIP_PX, MAX_DIM, PLACE_CHECK_MS, failedVideos, hdrQuery, logFailure,
   overlayByVideo, overlays, state,
 } from './state';
-import { detectPlatform } from '../shared/platform';
 import { UNIFORM_FLOATS, U, packUniforms, resolveSrgbEncoding } from './uniforms';
 import type { Layout } from './uniforms';
 
@@ -632,7 +631,6 @@ export class Overlay {
       canvasSrgbFallback: this.encodeSrgb,
       resetPrev: this.resetPrev,
       resetStats: this.resetStats,
-      platform: detectPlatform(),
     }, this.uniforms);
     this.gpu.device.queue.writeBuffer(this.uniformBuffer, 0, this.uniforms);
   }

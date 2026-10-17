@@ -21,14 +21,13 @@ const OLD_DEFAULTS = {
   cleanup: 0.4,
   encoding: 'auto',
   upscaler: 'easu',
-  headroomMode: 'manual',
   disabledSites: [],
   profiles: {},
 };
 
 const OLD_PROFILE_KEYS = [
   'paperWhite', 'peakNits', 'hdrStrength', 'saturation', 'blackFloor',
-  'shadowGamma', 'sharpness', 'adaptive', 'cleanup', 'hdr', 'vsr', 'encoding', 'upscaler', 'headroomMode',
+  'shadowGamma', 'sharpness', 'adaptive', 'cleanup', 'hdr', 'vsr', 'encoding', 'upscaler',
 ];
 
 describe('constants', () => {

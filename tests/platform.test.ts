@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import { parsePlatform, platformNote } from '../src/shared/platform';
-import { AUTO_HEADROOM_MAC, effectivePeak } from '../src/content/uniforms';
 
 describe('parsePlatform', () => {
   it('classifies common navigator platform strings', () => {
@@ -13,20 +12,9 @@ describe('parsePlatform', () => {
     expect(parsePlatform('')).toBe('other');
     expect(parsePlatform(undefined)).toBe('other');
   });
-  it('only Windows has no caveat', () => {
+  it('Windows and macOS have no caveat', () => {
     expect(platformNote('windows')).toBeNull();
-    expect(platformNote('mac')).toContain('untested');
-  });
-});
-
-describe('effectivePeak', () => {
-  const st = { peakNits: 1000, paperWhite: 203 };
-  it('manual mode always uses the peak slider', () => {
-    expect(effectivePeak({ ...st, headroomMode: 'manual' }, 'mac')).toBe(1000);
-  });
-  it('auto mode caps headroom on macOS only', () => {
-    expect(effectivePeak({ ...st, headroomMode: 'auto' }, 'mac')).toBe(203 * AUTO_HEADROOM_MAC);
-    expect(effectivePeak({ ...st, headroomMode: 'auto' }, 'windows')).toBe(1000);
-    expect(effectivePeak({ ...st, headroomMode: 'auto' }, undefined)).toBe(1000);
+    expect(platformNote('mac')).toBeNull();
+    expect(platformNote('linux')).toContain('untested');
   });
 });

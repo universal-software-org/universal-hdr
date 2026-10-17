@@ -1,7 +1,7 @@
 # Universal HDR + VSR
 
 Chrome MV3 extension: WebGPU SDR-to-HDR inverse tone mapping and FSR1-style super resolution for any HTML5 video
-(needs an HDR-enabled display; Windows is the tested platform, macOS/Linux/ChromeOS are unverified). Written in TypeScript.
+(needs an HDR-enabled display; tested on Windows and macOS; Linux/ChromeOS are unverified). Written in TypeScript.
 
 ## Develop
 

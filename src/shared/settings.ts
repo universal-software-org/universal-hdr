@@ -20,14 +20,13 @@ export const DEFAULTS: Readonly<Settings> = Object.freeze({
   cleanup: 0.4,
   encoding: 'auto',
   upscaler: 'easu',
-  headroomMode: 'manual',
   disabledSites: [],
   profiles: {},
 });
 
 export const PROFILE_KEYS: readonly ProfileKey[] = [
   'paperWhite', 'peakNits', 'hdrStrength', 'saturation', 'blackFloor',
-  'shadowGamma', 'sharpness', 'adaptive', 'cleanup', 'hdr', 'vsr', 'encoding', 'upscaler', 'headroomMode',
+  'shadowGamma', 'sharpness', 'adaptive', 'cleanup', 'hdr', 'vsr', 'encoding', 'upscaler',
 ];
 
 type Id = string | number | null | undefined;

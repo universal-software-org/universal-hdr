@@ -6,6 +6,7 @@ import {
   resetToDefaults, setProfileEnabled, setSiteDisabled, setValue as setV,
 } from '../shared/settings';
 import { detectPlatform } from '../shared/platform';
+import { PEAK_PRESETS, headroom, matchingPreset, paperWhiteHint } from '../shared/presets';
 import type { DisplayRef, ProfileKey, RuntimeMessage, Settings, StatusFrame } from '../shared/types';
 import { SLIDERS, line, renderStatus } from './status';
 import type { SliderKey } from './status';
@@ -13,7 +14,6 @@ import type { SliderKey } from './status';
 const CHECKS = ['enabled', 'hdr', 'vsr'] as const;
 const ENCODINGS = ['auto', 'srgb', 'linear'];
 const UPSCALERS = ['easu', 'lanczos'];
-const HEADROOMS = ['manual', 'auto'];
 const SLIDER_IDS = Object.keys(SLIDERS) as SliderKey[];
 
 function $(id: string): HTMLElement {
@@ -64,6 +64,11 @@ function flushSave(): void {
 
 // --- UI binding -----------------------------------------------------------------
 
+function paperWhiteText(): string {
+  const pw = getValue('paperWhite');
+  return `${paperWhiteHint(pw, getValue('peakNits'), getValue('shadowGamma'))}; headroom ${headroom(pw, getValue('peakNits')).toFixed(1)}x`;
+}
+
 function refreshUi(): void {
   for (const id of CHECKS) input(id).checked = !!getValue(id);
   for (const id of SLIDER_IDS) {
@@ -74,9 +79,9 @@ function refreshUi(): void {
   select('encoding').value = ENCODINGS.includes(enc) ? enc : 'auto';
   const up = getValue('upscaler');
   select('upscaler').value = UPSCALERS.includes(up) ? up : 'easu';
-  const hm = getValue('headroomMode');
-  select('headroomMode').value = HEADROOMS.includes(hm) ? hm : 'manual';
-  $('peakRow').classList.toggle('disabled', select('headroomMode').value === 'auto' && detectPlatform() === 'mac');
+  $('paperWhiteHint').textContent = paperWhiteText();
+  const pi = matchingPreset(getValue('peakNits'), getValue('paperWhite'));
+  select('peakPreset').value = pi >= 0 ? String(PEAK_PRESETS[pi]![0]) : 'custom';
   $('monitorName').textContent = display ? (display.name || `Display ${display.id}`) : 'unknown';
   input('profileOn').disabled = !display;
   input('profileOn').checked = profileActive();
@@ -102,6 +107,9 @@ function bind(): void {
       const v = Number(el.value);
       setValue(id, v);
       $(`${id}Val`).textContent = SLIDERS[id](v);
+      $('paperWhiteHint').textContent = paperWhiteText();
+      const mp = matchingPreset(getValue('peakNits'), getValue('paperWhite'));
+      select('peakPreset').value = mp >= 0 ? String(PEAK_PRESETS[mp]![0]) : 'custom';
       scheduleSave();
     });
     el.addEventListener('change', flushSave);
@@ -112,8 +120,11 @@ function bind(): void {
     flushSave();
   });
 
-  select('headroomMode').addEventListener('change', () => {
-    setValue('headroomMode', select('headroomMode').value);
+  select('peakPreset').addEventListener('change', () => {
+    const row = PEAK_PRESETS.find((r) => String(r[0]) === select('peakPreset').value);
+    if (!row) return;
+    setValue('peakNits', row[0]);
+    setValue('paperWhite', row[1]);
     refreshUi();
     flushSave();
   });
@@ -198,7 +209,16 @@ async function updateDisplay(): Promise<void> {
 
 // --- init -----------------------------------------------------------------------
 
+/** Shows only the help text for the current platform (elements marked data-os). */
+function showPlatformHelp(): void {
+  const platform = detectPlatform();
+  document.querySelectorAll<HTMLElement>('[data-os]').forEach((el) => {
+    el.hidden = el.dataset.os !== platform;
+  });
+}
+
 async function init(): Promise<void> {
+  showPlatformHelp();
   const stored = await chrome.storage.local.get(SETTINGS_KEY);
   settings = mergeSettings(stored[SETTINGS_KEY]);
 

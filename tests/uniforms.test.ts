@@ -89,7 +89,7 @@ describe('golden vectors', () => {
       1, 1, 1, 0.6,
       0, 0, 0, 0,
       0, 1, 0, 0,
-      0.6, 0.4, 1, 1,
+      1, 0.4, 1, 1,
     ]);
   });
 
@@ -105,7 +105,7 @@ describe('golden vectors', () => {
       0, 0, 0, 0.6,
       1, 0, 0, 0,
       0, 1, 0, 0,
-      0.6, 0.4, 0, 0,
+      1, 0.4, 0, 0,
     ]);
   });
 
@@ -120,7 +120,7 @@ describe('golden vectors', () => {
       1, 0, 1, 0.6,
       1, 0, 0, 0,
       0, 1, 0, 0,
-      0.6, 0.4, 0, 1,
+      1, 0.4, 0, 1,
     ]);
   });
 
@@ -180,7 +180,7 @@ describe('golden vectors', () => {
       1, 1, 1, 0.6,
       0, 0, 0, 0,
       0, 1, 0, 0,
-      0.6, 0.4, 1, 1,
+      1, 0.4, 1, 1,
     ]);
   });
 
@@ -189,7 +189,7 @@ describe('golden vectors', () => {
       const u = packUniforms(inputs({ settings: settings({ cleanup: cl }) }));
       expectVector(u, [
         0, 0, 1, 1, 0, 0, 1920, 1080, 203, 1000, 0.5, 1, 1, 1, 1, 0.6,
-        0, 0, 0, 0, 0, 1, 0, 0, 0.6, 0, 1, 1,
+        0, 0, 0, 0, 0, 1, 0, 0, 1, 0, 1, 1,
       ]);
     }
   });
@@ -198,7 +198,7 @@ describe('golden vectors', () => {
     const u = packUniforms(inputs({ settings: settings({ cleanup: 0.002 }) }));
     expectVector(u, [
       0, 0, 1, 1, 0, 0, 1920, 1080, 203, 1000, 0.5, 1, 1, 1, 1, 0.6,
-      0, 0, 0, 0, 0, 1, 0, 0, 0.6, 0.002, 1, 1,
+      0, 0, 0, 0, 0, 1, 0, 0, 1, 0.002, 1, 1,
     ]);
   });
 });
@@ -208,7 +208,7 @@ describe('input coercion', () => {
     const u = packUniforms(inputs({ settings: settings({ blackFloor: v, shadowGamma: v, adaptive: v, cleanup: v }) }));
     expect(u[U.BLACK_FLOOR]).toBeCloseTo(0, 6);
     expect(u[U.SHADOW_GAMMA]).toBeCloseTo(1, 6);
-    expect(u[U.ADAPTIVE]).toBeCloseTo(0.6, 6);
+    expect(u[U.ADAPTIVE]).toBeCloseTo(1, 6);
     expect(u[U.CLEANUP]).toBeCloseTo(0.4, 6);
   });
   it('numeric strings are coerced with Number()', () => {

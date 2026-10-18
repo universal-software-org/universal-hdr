@@ -17,7 +17,7 @@ const OLD_DEFAULTS = {
   blackFloor: 0,
   shadowGamma: 1,
   sharpness: 0.6,
-  adaptive: 0.6,
+  adaptive: 1.0,
   cleanup: 0.4,
   encoding: 'auto',
   upscaler: 'easu',

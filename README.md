@@ -22,6 +22,18 @@ Layout:
 - `shared/` WGSL shader sources (see `shared/README.md`)
 - `tests/` vitest suites; the WebGPU/DOM `Overlay` class cannot be unit-tested and is verified only by running the extension
 
+## Comparison
+
+Same frames as the tiny-video-sr comparison. A PNG cannot carry HDR brightness, so the right tile shows what the grade does instead: the per-pixel luma gain
+(output / input) as a heat map over a dimmed copy of the frame, using the extension defaults (peak 1000 nits, paper white 203, HDR strength 1.0, Adaptive HDR on). Dark and mid tones stay as they are
+(dim); highlights rise towards the display peak. The grade is the offline port in `sdr-hdr-pairs/hdrgrade.py`, not the shader itself. Regenerate with `tools/make_hdr_figures.py`.
+
+![Sintel](docs/images/hdr-sintel.png)
+![Big Buck Bunny](docs/images/hdr-bbb.png)
+![Tears of Steel](docs/images/hdr-tears-of-steel.png)
+
+Frames: *Sintel*, *Big Buck Bunny* and *Tears of Steel* are (c) Blender Foundation, [CC-BY 3.0](https://creativecommons.org/licenses/by/3.0/); the figures are derived from them.
+
 ## Shader editing workflow
 
 Edit `shared/shaders.wgsl` (or `shared/prelude_web.wgsl`), then `npm run build` and reload the extension.

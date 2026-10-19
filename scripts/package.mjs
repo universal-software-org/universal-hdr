@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { buildExtension } from './build-ext.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const dist = path.join(root, 'dist');
+const dist = path.join(root, process.env.UHDR_FIREFOX ? 'dist-firefox' : 'dist');
 
 const crcTable = Array.from({ length: 256 }, (_, n) => {
   let c = n;
@@ -62,7 +62,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const { version } = JSON.parse(fs.readFileSync(path.join(dist, 'manifest.json'), 'utf8'));
   const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
   if (pkg.version !== version) throw new Error(`version mismatch: package.json ${pkg.version} vs manifest ${version}`);
-  const out = path.join(root, `universal-hdr-${version}${process.env.UHDR_SIDELOAD ? '-sideload' : ''}.zip`);
+  const out = path.join(root, `universal-hdr-${version}${process.env.UHDR_FIREFOX ? '-firefox' : ''}${process.env.UHDR_SIDELOAD ? '-sideload' : ''}.zip`);
   fs.writeFileSync(out, zipDir(dist));
   console.log(`packaged ${path.relative(root, out)}`);
 }

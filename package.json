@@ -12,6 +12,8 @@
     "package": "node scripts/package.mjs",
     "package:sideload": "UHDR_SIDELOAD=1 node scripts/package.mjs",
     "build:sideload": "UHDR_SIDELOAD=1 node scripts/build-ext.mjs",
+    "build:firefox": "UHDR_FIREFOX=1 node scripts/build-ext.mjs",
+    "package:firefox": "UHDR_FIREFOX=1 node scripts/package.mjs",
     "check": "npm run typecheck && npm run test && npm run build"
   },
   "devDependencies": {

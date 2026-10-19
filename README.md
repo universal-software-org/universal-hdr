@@ -49,6 +49,12 @@ and an HDR10 clip, [`docs/hdr/hdr-comparison.mp4`](docs/hdr/hdr-comparison.mp4),
 
 Frames: *Sintel*, *Big Buck Bunny* and *Tears of Steel* are (c) Blender Foundation, [CC-BY 3.0](https://creativecommons.org/licenses/by/3.0/); the figures are derived from them.
 
+## Firefox (upscaler only)
+
+**HDR is not supported on Firefox**: it has no float canvas or extended tone mapping ([bug 1834395](https://bugzilla.mozilla.org/show_bug.cgi?id=1834395)), so the overlay falls back to 8-bit sRGB output. Only the upscaler (FSR/AI) and the SDR tone and cleanup adjustments apply. Use Chrome or Edge for HDR.
+
+To try it: `npm run build:firefox` writes `dist-firefox/`. In Firefox 141+ open `about:debugging#/runtime/this-firefox`, choose **Load Temporary Add-on**, pick `dist-firefox/manifest.json`, and grant the extension access to all sites (about:addons, Permissions). WebGPU is required (Windows/macOS; on Linux set `dom.webgpu.enabled`). Temporary add-ons are removed on restart; `npm run package:firefox` zips it for AMO unlisted signing.
+
 ## Shader editing workflow
 
 Edit `shared/shaders.wgsl` (or `shared/prelude_web.wgsl`), then `npm run build` and reload the extension.

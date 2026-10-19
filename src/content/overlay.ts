@@ -165,24 +165,30 @@ export class Overlay {
     // 'srgb-linear' (scRGB) is preferred, but some Chromium builds (e.g. Brave) don't ship it
     // as a canvas PredefinedColorSpace yet. Fall back to 'srgb' and sRGB-encode in the shader;
     // the extended transfer curve still carries values above 1.0 into HDR headroom.
-    const baseConfig = {
-      device,
-      format: 'rgba16float',
-      toneMapping: { mode: 'extended' },
-      alphaMode: 'opaque',
-    } as const;
-    try {
-      // 'srgb-linear' is not in the DOM typings' PredefinedColorSpace yet (that is why the fallback exists).
-      ctx.configure({ ...baseConfig, colorSpace: 'srgb-linear' as PredefinedColorSpace });
-      this.encodeSrgb = false;
-    } catch (err) {
-      if (!(err instanceof TypeError)) throw err;
-      ctx.configure({ ...baseConfig, colorSpace: 'srgb' });
+    if (g.canvasFormat !== 'rgba16float') {
+      // No float canvas (Firefox): plain 8-bit sRGB output, no HDR headroom.
+      ctx.configure({ device, format: g.canvasFormat, alphaMode: 'opaque', colorSpace: 'srgb' });
       this.encodeSrgb = true;
+    } else {
+      const baseConfig = {
+        device,
+        format: 'rgba16float',
+        toneMapping: { mode: 'extended' },
+        alphaMode: 'opaque',
+      } as const;
+      try {
+        // 'srgb-linear' is not in the DOM typings' PredefinedColorSpace yet (that is why the fallback exists).
+        ctx.configure({ ...baseConfig, colorSpace: 'srgb-linear' as PredefinedColorSpace });
+        this.encodeSrgb = false;
+      } catch (err) {
+        if (!(err instanceof TypeError)) throw err;
+        ctx.configure({ ...baseConfig, colorSpace: 'srgb' });
+        this.encodeSrgb = true;
+      }
     }
 
-    let toneOk = true;
-    if (typeof ctx.getConfiguration === 'function') {
+    let toneOk = g.canvasFormat === 'rgba16float';
+    if (toneOk && typeof ctx.getConfiguration === 'function') {
       const conf = ctx.getConfiguration();
       toneOk = !!(conf && conf.toneMapping && conf.toneMapping.mode === 'extended');
     }

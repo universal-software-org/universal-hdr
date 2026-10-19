@@ -72,3 +72,14 @@ describe('dist/', () => {
     expect(read('popup.html')).toContain('<script src="popup.js"></script>');
   });
 });
+
+describe('firefox manifest', () => {
+  it('uses background.scripts, a gecko id, and drops Chrome-only keys', async () => {
+    const { firefoxManifest } = await import(path.join(root, 'scripts/build-ext.mjs'));
+    const m = firefoxManifest(JSON.parse(read('manifest.json')));
+    expect(m.background).toEqual({ scripts: ['background.js'] });
+    expect(m.browser_specific_settings.gecko.id).toBeTruthy();
+    expect(m.minimum_chrome_version).toBeUndefined();
+    expect(m.optional_permissions).toBeUndefined();
+  });
+});

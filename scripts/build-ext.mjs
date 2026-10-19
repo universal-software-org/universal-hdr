@@ -8,6 +8,8 @@
 //   static files (manifest.json, popup.html, icons/)  -> dist/
 // UHDR_SIDELOAD=1 adds static/sideload-key.pub as the manifest "key" so unpacked installs get a stable extension ID (a
 // sideloaded copy then replaces the previous one and keeps its saved settings). Never ship that build to the Web Store.
+// UHDR_FIREFOX=1 rewrites the manifest for Firefox (background.scripts instead of a service worker, gecko id, no system.display) and builds into
+// dist-firefox/ so the Chrome dist/ is untouched. Load it from about:debugging (Firefox 141+, WebGPU required).
 // The WGSL is shared/prelude_web.wgsl followed by shared/shaders.wgsl (web prelude first).
 import fs from 'node:fs';
 import path from 'node:path';
@@ -15,7 +17,8 @@ import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const dist = path.join(root, 'dist');
+const firefox = !!process.env.UHDR_FIREFOX;
+const dist = path.join(root, firefox ? 'dist-firefox' : 'dist');
 const STATIC_FILES = ['manifest.json', 'popup.html'];
 const STATIC_DIR = path.join(root, 'static'); // where STATIC_FILES live
 
@@ -43,6 +46,16 @@ const wgslPlugin = {
     }));
   },
 };
+
+/** Chrome MV3 manifest -> Firefox MV3 manifest. */
+export function firefoxManifest(m) {
+  const { minimum_chrome_version, optional_permissions, background, ...rest } = m;
+  return {
+    ...rest,
+    background: { scripts: [background.service_worker] },
+    browser_specific_settings: { gecko: { id: 'universal-hdr@local', strict_min_version: '141.0' } },
+  };
+}
 
 export async function buildExtension() {
   fs.rmSync(dist, { recursive: true, force: true });
@@ -73,8 +86,12 @@ export async function buildExtension() {
     const key = fs.readFileSync(path.join(STATIC_DIR, 'sideload-key.pub'), 'utf8').trim();
     fs.writeFileSync(mp, JSON.stringify({ ...JSON.parse(fs.readFileSync(mp, 'utf8')), key }, null, 2) + '\n');
   }
+  if (firefox) {
+    const mp = path.join(dist, 'manifest.json');
+    fs.writeFileSync(mp, JSON.stringify(firefoxManifest(JSON.parse(fs.readFileSync(mp, 'utf8'))), null, 2) + '\n');
+  }
   fs.cpSync(path.join(STATIC_DIR, 'icons'), path.join(dist, 'icons'), { recursive: true });
-  console.log(`built: ${[...Object.keys(entries), ...STATIC_FILES].join(', ')} -> dist/`);
+  console.log(`built: ${[...Object.keys(entries), ...STATIC_FILES].join(', ')} -> ${path.basename(dist)}/`);
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

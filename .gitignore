@@ -2,3 +2,5 @@ node_modules
 dist
 .vitest
 universal-hdr-*.zip
+__pycache__/
+*.pyc

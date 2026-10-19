@@ -103,3 +103,31 @@ chrome.permissions.onAdded.addListener((p) => {
     void pushAllWindows();
   }
 });
+
+// An installed or updated extension is not injected into pages that are already open (the old copy there is orphaned and dead): inject the
+// content script now so the user does not have to reload every tab. The new copy takes over from the old one (see src/content/index.ts).
+// Copies from before the takeover existed cannot be taken over (they keep scanning and would add a second overlay), so those pages are skipped
+// and still need one reload. They are recognised by `window.__uhdrLoaded` (no current copy sets it) or, if that world is not shared with this one,
+// by a leftover overlay canvas on a page whose <html> has no owner id.
+chrome.runtime.onInstalled.addListener((details) => {
+  if (details.reason !== 'install' && details.reason !== 'update') return;
+  const file = chrome.runtime.getManifest().content_scripts?.[0]?.js?.[0];
+  if (!file) return;
+  void chrome.tabs.query({}).then((tabs) => {
+    for (const tab of tabs) {
+      if (tab.id === undefined || !tab.url || !/^(https?|file):/.test(tab.url)) continue;
+      const target = { tabId: tab.id, allFrames: true };
+      // Restricted pages (Web Store, chrome://, file URLs without access) reject: expected.
+      chrome.scripting.executeScript({ target, func: () => !!(window as unknown as { __uhdrLoaded?: boolean }).__uhdrLoaded
+          || (!document.documentElement.hasAttribute('data-uhdr-owner') && !!document.querySelector('canvas[data-uhdr]')) })
+        .then((results) => {
+          const legacyFrames = new Set(results.filter((r) => r.result).map((r) => r.frameId));
+          if (legacyFrames.size === 0) return chrome.scripting.executeScript({ target, files: [file] });
+          // Inject only into the frames that have no legacy copy.
+          const frameIds = results.filter((r) => !r.result).map((r) => r.frameId);
+          return frameIds.length ? chrome.scripting.executeScript({ target: { tabId: tab.id!, frameIds }, files: [file] }) : undefined;
+        })
+        .catch(() => {});
+    }
+  }).catch(() => {});
+});

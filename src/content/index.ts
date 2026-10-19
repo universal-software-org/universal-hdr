@@ -3,19 +3,47 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 import type { RuntimeMessage, StatusFrame } from '../shared/types';
 import { gpuStatus } from './gpu';
-import { applyAllSettings, onMutations, scan } from './scanner';
+import { applyAllSettings, destroyAll, onMutations, scan } from './scanner';
 import {
-  SCAN_INTERVAL_MS, SETTINGS_KEY, setDisplay, setStoredSettings, state,
+  SCAN_INTERVAL_MS, SETTINGS_KEY, setDisplay, setStoredSettings, state, watchPower,
 } from './state';
 import { buildStatus } from './status';
 
 declare global {
-  interface Window {
-    __uhdrLoaded?: boolean;
-  }
   // Read by the popup through chrome.scripting.executeScript.
   // eslint-disable-next-line no-var
   var __uhdrStatus: (() => StatusFrame) | undefined;
+}
+
+// --- Lifecycle ------------------------------------------------------------------------------------------------------------------
+// After the extension is updated or reloaded, the copy already running in a page is orphaned (its chrome.* calls throw) and Chrome does not inject
+// the new one into open pages; the background worker does that (onInstalled). A newer copy takes over by writing its id on <html> and firing an event
+// (the DOM is shared between copies even if their JS worlds are not); every older copy then removes its overlays and stops. A copy also stops by itself
+// once it notices that its extension is gone, so a page never keeps a dead overlay.
+const OWNER_ATTR = 'data-uhdr-owner';
+const TAKEOVER_EVENT = 'uhdr-takeover';
+const instanceId = Math.random().toString(36).slice(2);
+let stopped = false;
+let scanTimer: ReturnType<typeof setInterval> | undefined;
+let observer: MutationObserver | undefined;
+
+function shutdown(reason: string): void {
+  if (stopped) return;
+  stopped = true;
+  clearInterval(scanTimer);
+  observer?.disconnect();
+  try {
+    destroyAll(reason); // restores the videos and removes the canvases; must not stop the rest if one overlay throws
+  } catch (_) { /* orphaned context */ }
+  if (globalThis.__uhdrStatus === buildStatus) globalThis.__uhdrStatus = undefined;
+}
+
+function extensionAlive(): boolean {
+  try {
+    return !!chrome.runtime.id;
+  } catch (_) {
+    return false;
+  }
 }
 
 function loadSettings(): Promise<unknown> {
@@ -36,11 +64,12 @@ function idOf(d: { id?: string | number | null } | null | undefined): string | n
 
 async function boot(): Promise<void> {
   setStoredSettings(await loadSettings());
+  watchPower();
 
   try {
     chrome.storage.onChanged.addListener((changes, area) => {
       const change = changes[SETTINGS_KEY];
-      if (area !== 'local' || !change) return;
+      if (stopped || area !== 'local' || !change) return;
       setStoredSettings(change.newValue);
       applyAllSettings();
     });
@@ -50,7 +79,7 @@ async function boot(): Promise<void> {
   // Everything falls back to the global profile if it is missing or unreachable.
   try {
     chrome.runtime.onMessage.addListener((msg: RuntimeMessage | null | undefined) => {
-      if (!msg || msg.type !== 'uhdr-display') return;
+      if (stopped || !msg || msg.type !== 'uhdr-display') return;
       if (idOf(msg.display) === state.displayId) return;
       setDisplay(msg.display);
       applyAllSettings();
@@ -59,7 +88,7 @@ async function boot(): Promise<void> {
   try {
     chrome.runtime.sendMessage({ type: 'uhdr-get-display' } satisfies RuntimeMessage, (res: { display?: { id?: string | number | null; name?: string } | null } | undefined) => {
       void chrome.runtime.lastError; // no background / no receiver
-      if (!res || !res.display) return;
+      if (stopped || !res || !res.display) return;
       if (idOf(res.display) === state.displayId) return;
       setDisplay(res.display);
       applyAllSettings();
@@ -71,13 +100,20 @@ async function boot(): Promise<void> {
     return;
   }
 
-  new MutationObserver(onMutations).observe(document.documentElement, { childList: true, subtree: true });
-  setInterval(scan, SCAN_INTERVAL_MS);
+  observer = new MutationObserver(onMutations);
+  observer.observe(document.documentElement, { childList: true, subtree: true });
+  scanTimer = setInterval(() => {
+    if (!extensionAlive()) shutdown('extension updated or removed');
+    else scan();
+  }, SCAN_INTERVAL_MS);
   scan();
 }
 
-if (!window.__uhdrLoaded) {
-  window.__uhdrLoaded = true;
-  globalThis.__uhdrStatus = buildStatus;
-  void boot();
-}
+// Take over from any older copy in this page, then start.
+document.documentElement.setAttribute(OWNER_ATTR, instanceId);
+window.addEventListener(TAKEOVER_EVENT, () => {
+  if (document.documentElement.getAttribute(OWNER_ATTR) !== instanceId) shutdown('replaced by a newer copy');
+});
+window.dispatchEvent(new Event(TAKEOVER_EVENT));
+globalThis.__uhdrStatus = buildStatus;
+void boot();

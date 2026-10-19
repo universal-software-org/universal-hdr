@@ -4,7 +4,8 @@
 import { errMessage } from '../shared/errors';
 import type { OverlayStatus } from '../shared/types';
 import { AiTextures } from './ai';
-import { aiWanted } from './aimath';
+import { aiModel, aiShape, aiWanted, resolvePreset } from './aimath';
+import type { Resolved, Tier } from './aimath';
 import { ensureAi, getGPU } from './gpu';
 import type { GpuState } from './gpu';
 import { parseObjectPosition, positionOffset } from './position';
@@ -47,6 +48,9 @@ export class Overlay {
   statsStamp = 0;
   aiTex = new AiTextures(); // AI upscaler feature maps (empty unless the AI upscaler is running)
   aiRanLast = false;
+  lastTier: Tier = 'low'; // what Auto picked last (hysteresis); forgotten when the source size changes
+  lastSrcKey = '';
+  resolved: Resolved | null = null; // what the preset means right now, for the status
   aiFailed = false; // building the AI pipelines failed: stay on EASU until the settings change
   aiError: string | null = null; // the reason, shown in the popup status
 
@@ -875,13 +879,26 @@ export class Overlay {
       pass0.end();
     }
 
-    // AI upscaler: only while upscaling by more than 1.3x. The pipelines are built lazily; until they exist (or if that failed) the
+    // AI upscaler (preset -> model, see resolvePreset): only while upscaling by more than 1.3x. The pipelines are built lazily; until they exist (or if that failed) the
     // normal EASU pass below runs.
     let aiActive = false;
-    if (aiWanted(state.settings.upscaler, state.settings.vsr, L.w, L.h, video.videoWidth, video.videoHeight, L.u1 - L.u0, L.v1 - L.v0)) {
-      if (g.ai) aiActive = true;
-      else if (!g.aiPending && !this.aiFailed) {
-        ensureAi(g).then(() => this.renderOnce(), (err: unknown) => {
+    const srcKey = `${video.videoWidth}x${video.videoHeight}`;
+    if (srcKey !== this.lastSrcKey) { // a different video: Auto starts fresh instead of keeping the previous video's tier
+      this.lastSrcKey = srcKey;
+      this.lastTier = 'low';
+    }
+    const resolved = resolvePreset(state.settings.preset, {
+      vsr: state.settings.vsr, dstW: L.w, dstH: L.h, srcW: video.videoWidth, srcH: video.videoHeight,
+      cropU: L.u1 - L.u0, cropV: L.v1 - L.v0, fps: video.paused ? 30 : this.fps, power: state.power, prev: this.lastTier,
+    });
+    this.resolved = resolved;
+    this.lastTier = resolved.tier;
+    const model = aiModel(resolved.model);
+    const ai = g.ai.get(aiShape(model));
+    if (aiWanted(resolved.upscaler, state.settings.vsr, L.w, L.h, video.videoWidth, video.videoHeight, L.u1 - L.u0, L.v1 - L.v0)) {
+      if (ai) aiActive = true;
+      else if (!g.aiPending.has(aiShape(model)) && !this.aiFailed) {
+        ensureAi(g, model).then(() => this.renderOnce(), (err: unknown) => {
           this.aiFailed = true;
           this.aiError = errMessage(err);
           console.warn('[Universal HDR] AI upscaler unavailable:', this.aiError);
@@ -891,9 +908,9 @@ export class Overlay {
       this.aiTex.release();
     }
 
-    if (aiActive && g.ai) {
-      this.aiTex.encode(encoder, g, g.ai, this.uniformBuffer, external, easuClean, video.videoWidth, video.videoHeight);
-      this.aiTex.resample(encoder, g, g.ai, midView, this.uniformBuffer, external, easuClean);
+    if (aiActive && ai) {
+      this.aiTex.encode(encoder, g, ai, model, this.uniformBuffer, external, easuClean, video.videoWidth, video.videoHeight);
+      this.aiTex.resample(encoder, g, ai, midView, this.uniformBuffer, external, easuClean);
     } else {
       const passA = encoder.beginRenderPass({
         colorAttachments: [{ view: midView, loadOp: 'clear', storeOp: 'store', clearValue: CLEAR_BLACK }],
@@ -976,12 +993,22 @@ export class Overlay {
     }
   }
 
-  /** Why the AI upscaler is selected but not running; null when it runs or is not selected. */
+  /** Why a fixed AI preset is selected but not running (or Auto's AI failed); null when it runs or is not selected. */
   private upscalerNote(): string | null {
-    if (state.settings.upscaler !== 'ai' || this.aiRanLast) return null;
+    const r = this.resolved;
+    const auto = state.settings.preset === 'auto';
+    if (this.aiRanLast || !r || (r.upscaler !== 'ai' && (auto || state.settings.preset === 'low'))) return null;
     if (this.aiError) return `AI unavailable, using EASU: ${this.aiError}`;
+    if (auto) return null;
     if (!state.settings.vsr) return 'AI needs upscaling turned on';
     return 'AI only runs when the video is upscaled by more than 1.3x (using EASU now)';
+  }
+
+  /** The status line for the upscaler: the preset that runs (Low / High / Max, or EASU), and for Auto why. */
+  private upscalerLabel(): string {
+    const r = this.resolved;
+    const what = this.aiRanLast && r ? r.tier[0]!.toUpperCase() + r.tier.slice(1) : 'EASU'; // the preset, not the model behind it
+    return state.settings.preset === 'auto' && r?.reason ? `${what} - Auto: ${r.reason}` : what;
   }
 
   status(): OverlayStatus {
@@ -1004,7 +1031,7 @@ export class Overlay {
       colorSpace: this.encodeSrgb ? 'srgb (fallback)' : 'srgb-linear',
       encoding: this.useSrgbEncoding() ? 'sRGB curve' : 'linear',
       upscalerNote: this.upscalerNote(),
-      upscaler: this.aiRanLast ? 'AI (ArtCNN)' : state.settings.upscaler === 'lanczos' ? 'Lanczos3' : 'EASU',
+      upscaler: this.upscalerLabel(),
       adaptive: this.uniforms[U.ADAPTIVE] as number,
       cleanup: this.uniforms[U.CLEANUP] as number,
     };

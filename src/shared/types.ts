@@ -4,7 +4,8 @@
 // Types shared by the content script (producer), popup (consumer) and background worker.
 
 export type Encoding = 'auto' | 'srgb' | 'linear';
-export type Upscaler = 'easu' | 'lanczos' | 'ai';
+/** Upscaling quality: 'auto' picks from the upscale factor, the video's pixel rate and the power state; 'low' is plain EASU, 'medium' / 'high' / 'max' run a neural net. */
+export type Preset = 'auto' | 'low' | 'medium' | 'high' | 'max';
 
 export interface Settings {
   enabled: boolean;
@@ -20,14 +21,14 @@ export interface Settings {
   adaptive: number;
   cleanup: number;
   encoding: Encoding;
-  upscaler: Upscaler;
+  preset: Preset;
   disabledSites: string[];
   profiles: Record<string, Profile>;
 }
 
 export type ProfileKey =
   | 'paperWhite' | 'peakNits' | 'hdrStrength' | 'saturation' | 'blackFloor'
-  | 'shadowGamma' | 'sharpness' | 'adaptive' | 'cleanup' | 'hdr' | 'vsr' | 'encoding' | 'upscaler';
+  | 'shadowGamma' | 'sharpness' | 'adaptive' | 'cleanup' | 'hdr' | 'vsr' | 'encoding' | 'preset';
 
 export type ProfileValues = Partial<Pick<Settings, ProfileKey>>;
 

@@ -6,15 +6,17 @@ import { errMessage } from '../shared/errors';
 import type { GpuInfo } from '../shared/types';
 import { createAiGpu } from './ai';
 import type { AiGpu } from './ai';
+import { aiShape } from './aimath';
+import type { AiModel } from './aimath';
 import { MAX_GPU_ERROR_LOGS, overlays } from './state';
 
 export interface GpuState {
   adapter: GPUAdapter;
   device: GPUDevice;
   module: GPUShaderModule;
-  /** AI upscaler pipelines; null until `ensureAi` finishes (created lazily, they are only needed when the AI upscaler is selected). */
-  ai: AiGpu | null;
-  aiPending: boolean;
+  /** AI upscaler pipelines per network shape (`aiShape`); a shape is added by `ensureAi` (lazily, only when a model of it is wanted). */
+  ai: Map<string, AiGpu>;
+  aiPending: Set<string>;
   layoutEasu: GPUBindGroupLayout;
   layoutFinal: GPUBindGroupLayout;
   layoutClean: GPUBindGroupLayout;
@@ -153,7 +155,7 @@ async function createGPU(): Promise<GpuState> {
   ]);
 
   const g: GpuState = {
-    adapter, device, module, ai: null, aiPending: false, layoutEasu, layoutFinal, layoutClean, layoutCompute, sampler,
+    adapter, device, module, ai: new Map(), aiPending: new Set(), layoutEasu, layoutFinal, layoutClean, layoutCompute, sampler,
     easuPipeline, finalPipeline, cleanPipeline, histPipeline, statsPipeline,
   };
 
@@ -188,17 +190,18 @@ export function getGPU(): Promise<GpuState> {
   return gpuPromise;
 }
 
-/** Starts building the AI pipelines (once per device). Resolves when `g.ai` is set; rejects (and allows a retry) on failure. */
-export function ensureAi(g: GpuState): Promise<void> {
-  if (g.ai || g.aiPending) return Promise.resolve();
-  g.aiPending = true;
-  return createAiGpu(g.device, g.module).then(
+/** Starts building the AI pipelines for the shape of `model` (once per device and shape). Resolves when `g.ai` has them; rejects (and allows a retry) on failure. */
+export function ensureAi(g: GpuState, model: AiModel): Promise<void> {
+  const shape = aiShape(model);
+  if (g.ai.has(shape) || g.aiPending.has(shape)) return Promise.resolve();
+  g.aiPending.add(shape);
+  return createAiGpu(g.device, g.module, model).then(
     (ai) => {
-      g.ai = ai;
-      g.aiPending = false;
+      g.ai.set(shape, ai);
+      g.aiPending.delete(shape);
     },
     (err: unknown) => {
-      g.aiPending = false;
+      g.aiPending.delete(shape);
       throw err;
     },
   );

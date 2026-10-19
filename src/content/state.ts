@@ -3,6 +3,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 import { SETTINGS_KEY, mergeSettings, resolveSettings } from '../shared/settings';
 import type { Settings } from '../shared/types';
+import type { PowerState } from './aimath';
 import type { Overlay } from './overlay';
 
 export { SETTINGS_KEY };
@@ -22,6 +23,8 @@ export const state = {
   displayId: null as string | null,
   displayName: '',
   profileActive: false,
+  /** Whether the machine runs on battery (navigator.getBattery); 'unknown' when the API is missing or has not answered yet. */
+  power: 'unknown' as PowerState,
 };
 
 export const overlays = new Set<Overlay>();
@@ -82,3 +85,21 @@ export function isActive(): boolean {
   return !!state.settings.enabled && !siteDisabled();
 }
 
+
+/** Starts following the battery state; every overlay re-renders on a change so Auto can switch model. No-op where the API is missing. */
+export function watchPower(): void {
+  const nav = navigator as Navigator & {
+    getBattery?: () => Promise<{ charging: boolean; addEventListener(type: 'chargingchange', cb: () => void): void }>;
+  };
+  if (typeof nav.getBattery !== 'function') return;
+  nav.getBattery().then((b) => {
+    const update = () => {
+      const next: PowerState = b.charging ? 'plugged' : 'battery';
+      if (next === state.power) return;
+      state.power = next;
+      for (const ov of Array.from(overlays)) ov.applySettings();
+    };
+    b.addEventListener('chargingchange', update);
+    update();
+  }, () => { /* stays 'unknown' */ });
+}

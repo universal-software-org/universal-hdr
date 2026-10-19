@@ -1,32 +1,43 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { AI_MIN_SCALE, AI_WEIGHT_VEC4S, aiWanted, decodeWeights } from '../src/content/aimath';
+import {
+  AI_MAX_VEC4S, AI_MIN_SCALE, AI_MODELS, DEFAULT_AI_MODEL, PRESET_MODELS, aiModel, aiPasses, aiShape, aiVec4s, aiWanted, decodeWeights, resolvePreset,
+} from '../src/content/aimath';
 
-const blob = readFileSync(new URL('../shared/ai/artcnn_c4f16.bin', import.meta.url));
+const blobOf = (file: string) => readFileSync(new URL(`../shared/ai/${file}`, import.meta.url));
 
-describe('AI upscaler weights', () => {
-  it('decodes the committed blob exactly', () => {
-    const w = decodeWeights(blob.toString('base64'));
-    expect(w.length).toBe(AI_WEIGHT_VEC4S * 4);
-    const ref = new Float32Array(blob.buffer.slice(blob.byteOffset, blob.byteOffset + blob.byteLength));
-    expect(Array.from(w.slice(0, 64))).toEqual(Array.from(ref.slice(0, 64)));
-    expect(w[w.length - 1]).toBe(ref[ref.length - 1]);
+describe('AI models', () => {
+  it('have unique ids, the default exists and unknown ids fall back to it', () => {
+    expect(new Set(AI_MODELS.map((m) => m.id)).size).toBe(AI_MODELS.length);
+    expect(aiModel(DEFAULT_AI_MODEL).id).toBe(DEFAULT_AI_MODEL);
+    expect(aiModel('nope').id).toBe(DEFAULT_AI_MODEL);
+    expect(aiModel('artcnn-ds').name).toBe('ArtCNN DS');
+  });
+
+  it('every blob has the size its shape implies and decodes exactly (padded to the shader array)', () => {
+    for (const m of AI_MODELS) {
+      const blob = blobOf(m.file);
+      expect(blob.length, m.id).toBe(aiVec4s(m) * 16);
+      const w = decodeWeights(blob.toString('base64'), m);
+      expect(w.length).toBe(AI_MAX_VEC4S * 4);
+      const ref = new Float32Array(blob.buffer.slice(blob.byteOffset, blob.byteOffset + blob.byteLength));
+      expect(Array.from(w.slice(0, 64)), m.id).toEqual(Array.from(ref.slice(0, 64)));
+      expect(w[ref.length - 1], m.id).toBe(ref[ref.length - 1]);
+      expect(Array.from(w.slice(ref.length)).every((v) => v === 0), m.id).toBe(true);
+    }
   });
 
   it('rejects a blob of the wrong size', () => {
-    expect(() => decodeWeights(Buffer.from(new Uint8Array(100)).toString('base64'))).toThrow(/expected/);
+    expect(() => decodeWeights(Buffer.from(new Uint8Array(100)).toString('base64'), aiModel('c1f8'))).toThrow(/expected/);
   });
 
-  it('blob size, shader constants and the Rust constant agree', () => {
+  it('shader array size, shader entry points agree with the models', () => {
     const wgsl = readFileSync(new URL('../shared/shaders.wgsl', import.meta.url), 'utf8');
-    expect(blob.length).toBe(AI_WEIGHT_VEC4S * 16);
-    expect(wgsl).toContain(`var<uniform> aiw: array<vec4<f32>, ${AI_WEIGHT_VEC4S}>`);
-    // Layout offsets in the shader: L0 = 40, five hidden layers of 580, then L6 = 145 vec4s.
-    expect(40 + 5 * 580 + 145).toBe(AI_WEIGHT_VEC4S);
-    expect(wgsl).toMatch(/AI_HID0: u32 = 40u/);
-    expect(wgsl).toMatch(/AI_L6_W: u32 = 2940u/);
-    expect(wgsl).toMatch(/AI_L6_B: u32 = 3084u/);
-    expect(40 + 5 * 580).toBe(2940);
+    expect(Math.max(...AI_MODELS.map(aiVec4s))).toBe(AI_MAX_VEC4S);
+    expect(wgsl).toContain(`var<uniform> aiw: array<vec4<f32>, ${AI_MAX_VEC4S}>`);
+    for (const m of AI_MODELS) {
+      for (let k = 0; k < aiPasses(m); k++) expect(wgsl, `${m.id} l${k}`).toContain(`fn fs_ai_${aiShape(m)}_l${k}(`);
+    }
   });
 });
 
@@ -60,5 +71,77 @@ describe('aiWanted', () => {
   it('is false for degenerate sizes', () => {
     expect(want('ai', true, 100, 100, 0, 0)).toBe(false);
     expect(want('ai', true, 0, 0)).toBe(false);
+  });
+});
+
+describe('presets', () => {
+  it('every AI preset names a model in models.json, in cost order; Low is plain EASU', () => {
+    expect(Object.keys(PRESET_MODELS).sort()).toEqual(['high', 'max', 'medium']);
+    for (const id of Object.values(PRESET_MODELS)) expect(AI_MODELS.some((m) => m.id === id), id).toBe(true);
+    const cost = (id: string) => aiVec4s(aiModel(id)) * aiPasses(aiModel(id));
+    expect(cost(PRESET_MODELS.medium)).toBeLessThan(cost(PRESET_MODELS.high));
+    expect(cost(PRESET_MODELS.high)).toBeLessThan(cost(PRESET_MODELS.max));
+    expect(PRESET_MODELS.medium).toBe(DEFAULT_AI_MODEL);
+    expect(PRESET_MODELS.max).toBe('artcnn-ds');
+  });
+
+  // 1080p -> 4K is 2x; fps decides the pixel rate (1920 x 1080 x 30 = 62 MP/s, x 60 = 124 MP/s)
+  const inp = (over: Record<string, unknown> = {}) => ({
+    vsr: true, dstW: 3840, dstH: 2160, srcW: 1920, srcH: 1080, fps: 30, power: 'plugged' as const, ...over,
+  });
+  const tier = (over: Record<string, unknown> = {}, prev?: 'low' | 'medium' | 'high' | 'max') =>
+    resolvePreset('auto', { ...inp(over), prev } as never).tier;
+
+  it('fixed presets ignore power and rate; low is EASU', () => {
+    expect(resolvePreset('max', inp({ power: 'battery' }))).toMatchObject({ upscaler: 'ai', tier: 'max', model: PRESET_MODELS.max });
+    expect(resolvePreset('medium', inp())).toMatchObject({ upscaler: 'ai', model: PRESET_MODELS.medium });
+    expect(resolvePreset('high', inp())).toMatchObject({ upscaler: 'ai', model: PRESET_MODELS.high });
+    expect(resolvePreset('low', inp())).toMatchObject({ upscaler: 'easu', tier: 'low' });
+    expect(resolvePreset('off', inp())).toMatchObject({ upscaler: 'easu', tier: 'low' }); // a value saved by an older version
+    expect(resolvePreset('nonsense', inp())).toMatchObject({ upscaler: 'easu' });
+  });
+
+  it('auto is Low (EASU) when upscaling is off, there is no size, or the picture is barely scaled', () => {
+    expect(resolvePreset('auto', inp({ vsr: false })).reason).toMatch(/off/);
+    expect(tier({ srcW: 0, srcH: 0 })).toBe('low');
+    expect(tier({ dstW: 1920, dstH: 1080 })).toBe('low'); // 1:1
+    expect(tier({ dstW: 2496, dstH: 1404 })).toBe('low'); // exactly 1.3x
+    expect(resolvePreset('auto', inp({ dstW: 1920, dstH: 1080 })).reason).toMatch(/not upscaled/);
+  });
+
+  it('auto on battery: Medium below 2x, Low (EASU) from 2x up (the AI adds little there); unknown power state: Medium at any scale', () => {
+    const bat = (o: Record<string, unknown>) => resolvePreset('auto', inp({ power: 'battery', ...o }));
+    expect(bat({ dstW: 2721, dstH: 1530 })).toMatchObject({ tier: 'medium', upscaler: 'ai', reason: 'on battery' }); // 1.42x
+    expect(bat({ dstW: 3839, dstH: 2159 })).toMatchObject({ tier: 'medium' }); // just under 2x
+    expect(bat({})).toMatchObject({ tier: 'low', upscaler: 'easu' }); // exactly 2x
+    expect(bat({ srcW: 640, srcH: 360 })).toMatchObject({ tier: 'low' }); // 6x
+    expect(bat({}).reason).toMatch(/on battery, 2\.0x/);
+    expect(resolvePreset('auto', inp({ power: 'unknown' }))).toMatchObject({ tier: 'medium', reason: 'power state unknown' });
+    expect(tier({ power: 'unknown', srcW: 640, srcH: 360 })).toBe('medium');
+  });
+
+  it('auto plugged in: High up to 1080p60, Medium above that, never Max', () => {
+    expect(tier({ srcW: 1280, srcH: 720, fps: 60 })).toBe('high'); // 55 MP/s
+    expect(tier()).toBe('high'); // 1080p30, 62 MP/s
+    expect(tier({ fps: 60 })).toBe('high'); // 1080p60, 124 MP/s
+    expect(tier({ srcW: 3840, srcH: 2160, dstW: 7680, dstH: 4320 })).toBe('medium'); // 4K30, 249 MP/s
+    expect(tier({ srcW: 320, srcH: 180, dstW: 3840, dstH: 2160, fps: 24 })).toBe('high'); // tiny video: still not Max
+    expect(resolvePreset('auto', inp()).reason).toBe('plugged in, 2.0x, 62 MP/s');
+  });
+
+  it('auto picks by pixel rate from just above 1.3x (the gains are largest at small upscales); a paused video (fps 0) counts as 30 fps', () => {
+    expect(tier({ dstW: 2560, dstH: 1440 })).toBe('high'); // 1.33x
+    expect(tier({ dstW: 2496, dstH: 1404 })).toBe('low'); // exactly 1.3x: not upscaled enough
+    expect(tier({ dstW: 2721, dstH: 1530 })).toBe('high'); // 1.42x, the status from the field
+    expect(tier({ fps: 0 })).toBe('high');
+  });
+
+  it('auto keeps High a little past its rate limit (hysteresis) but not far past, and has none on the scale', () => {
+    expect(tier({ fps: 66 })).toBe('medium'); // 136 MP/s, over the 130 limit
+    expect(tier({ fps: 66 }, 'high')).toBe('high'); // a running High is kept (limit 149.5)
+    expect(tier({ fps: 80 }, 'high')).toBe('medium'); // 166 MP/s: past the margin
+    // the scale has no hysteresis: leaving fullscreen (2x -> 1.4x) gives what 1.4x gives, whatever ran before
+    expect(tier({ dstW: 2721, dstH: 1530 }, 'high')).toBe(tier({ dstW: 2721, dstH: 1530 }));
+    expect(tier({ dstW: 2721, dstH: 1530, fps: 66 }, 'high')).toBe('high');
   });
 });

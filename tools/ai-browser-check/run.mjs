@@ -2,8 +2,8 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 // Runs the extension's AI upscaler (src/content/ai.ts + the real shared WGSL) in a real Chrome and checks it:
-//   - the WGSL compiles in the browser (Tint) and the nine AI pipelines build,
-//   - six output pixels match the golden values from `python3 scripts/artcnn_ref.py --golden` (tolerance 0.01),
+//   - the WGSL compiles in the browser (Tint) and the AI pipelines build,
+//   - six output pixels per model match the golden values from `python3 scripts/ai_ref.py --write-golden` (shared/ai/golden.json) (tolerance 0.01),
 //   - prints ms/frame for 1080p -> 4K.
 // Usage (WSL with Windows Chrome; WebGPU needs a real GPU):  node tools/ai-browser-check/run.mjs
 // Env: CHROME = path to chrome.exe (default: /mnt/c/Program Files/Google/Chrome/Application/chrome.exe).

@@ -1,0 +1,36 @@
+{
+  "default": "c1f8",
+  "presets": {
+    "medium": "c1f8",
+    "high": "c2f12",
+    "max": "artcnn-ds"
+  },
+  "models": [
+    {
+      "id": "c1f8",
+      "name": "R-C1F8",
+      "file": "c1f8.bin",
+      "ch": 8,
+      "mid": 1,
+      "residual": true,
+      "allRelu": true
+    },
+    {
+      "id": "c2f12",
+      "name": "R-C2F12",
+      "file": "c2f12.bin",
+      "ch": 12,
+      "mid": 2,
+      "residual": true,
+      "allRelu": true
+    },
+    {
+      "id": "artcnn-ds",
+      "name": "ArtCNN DS",
+      "file": "artcnn-ds.bin",
+      "ch": 16,
+      "mid": 4,
+      "residual": false
+    }
+  ]
+}

@@ -13,7 +13,14 @@ import type { SliderKey } from './status';
 
 const CHECKS = ['enabled', 'hdr', 'vsr'] as const;
 const ENCODINGS = ['auto', 'srgb', 'linear'];
-const UPSCALERS = ['easu', 'lanczos', 'ai'];
+const PRESETS = ['auto', 'low', 'medium', 'high', 'max'];
+const PRESET_NOTES: Record<string, string> = {
+  auto: 'Chooses for you: Low (plain EASU) when the picture is barely scaled up. On battery (or when the power state cannot be read) Medium, except Low from 2x up where AI adds little. Plugged in: High or Medium depending on the video size and frame rate. Never Max.',
+  low: 'Plain EASU upscaling: fastest, and best left on for clean, sharp footage you do not need to enhance.',
+  medium: 'A very small neural network. Light on the GPU and the battery; helps most on text, screen content and news at modest upscales.',
+  high: 'About three times the work of Medium: a clear step up on text, screen content and clean footage.',
+  max: 'The largest network (ArtCNN, the sharpening version). Best quality on text, screen content and modest upscales, but the heaviest: it may stutter on weaker GPUs.',
+};
 const SLIDER_IDS = Object.keys(SLIDERS) as SliderKey[];
 
 function $(id: string): HTMLElement {
@@ -78,8 +85,9 @@ function refreshUi(): void {
   }
   const enc = getValue('encoding');
   select('encoding').value = ENCODINGS.includes(enc) ? enc : 'auto';
-  const up = getValue('upscaler');
-  select('upscaler').value = UPSCALERS.includes(up) ? up : 'easu';
+  const preset = getValue('preset');
+  select('preset').value = PRESETS.includes(preset) ? preset : 'auto';
+  $('presetNote').textContent = PRESET_NOTES[select('preset').value] ?? '';
   $('paperWhiteHint').textContent = paperWhiteText();
   const pi = matchingPreset(getValue('peakNits'), getValue('paperWhite'));
   select('peakPreset').value = pi >= 0 ? String(PEAK_PRESETS[pi]![0]) : 'custom';
@@ -166,8 +174,9 @@ function bind(): void {
     flushSave();
   });
 
-  select('upscaler').addEventListener('change', () => {
-    setValue('upscaler', select('upscaler').value);
+  select('preset').addEventListener('change', () => {
+    setValue('preset', select('preset').value);
+    refreshUi();
     flushSave();
   });
 

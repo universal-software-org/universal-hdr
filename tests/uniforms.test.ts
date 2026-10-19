@@ -9,7 +9,7 @@ function settings(over: Partial<Record<keyof UniformSettings, unknown>> = {}): U
   const base: UniformSettings = {
     paperWhite: DEFAULTS.paperWhite, peakNits: DEFAULTS.peakNits, hdrStrength: DEFAULTS.hdrStrength,
     saturation: DEFAULTS.saturation, vsr: DEFAULTS.vsr, hdr: DEFAULTS.hdr, sharpness: DEFAULTS.sharpness,
-    encoding: DEFAULTS.encoding, upscaler: DEFAULTS.upscaler, blackFloor: DEFAULTS.blackFloor,
+    encoding: DEFAULTS.encoding, blackFloor: DEFAULTS.blackFloor,
     shadowGamma: DEFAULTS.shadowGamma, adaptive: DEFAULTS.adaptive, cleanup: DEFAULTS.cleanup,
   };
   return { ...base, ...over } as UniformSettings;
@@ -124,10 +124,10 @@ describe('golden vectors', () => {
     ]);
   });
 
-  it('4. lanczos upscaler, forced linear encoding despite fallback, custom tone/grade', () => {
+  it('4. forced linear encoding despite fallback, custom tone/grade', () => {
     expectVector(packUniforms(inputs({
       settings: settings({
-        upscaler: 'lanczos', encoding: 'linear', paperWhite: 300, peakNits: 1500, hdrStrength: 0.5,
+        encoding: 'linear', paperWhite: 300, peakNits: 1500, hdrStrength: 0.5,
         saturation: 1.2, sharpness: 0.8, blackFloor: 0.01, shadowGamma: 1.2, adaptive: 0, cleanup: 0.5,
       }),
       canvasSrgbFallback: true, resetStats: false,
@@ -136,7 +136,7 @@ describe('golden vectors', () => {
       0, 0, 1920, 1080,
       300, 1500, 0.5, 1.2,
       1, 1, 1, 0.8,
-      0, 1, 0, 0,
+      0, 0, 0, 0,
       0.01, 1.2, 0, 0,
       0, 0.5, 1, 0,
     ]);
@@ -230,7 +230,7 @@ describe('input coercion', () => {
     expect(u[U.SHARPNESS]).toBe(-3);
   });
   it('flags are strictly 0/1', () => {
-    const u = packUniforms(inputs({ settings: settings({ vsr: 1, hdr: 'yes', upscaler: 'EASU' }) }));
+    const u = packUniforms(inputs({ settings: settings({ vsr: 1, hdr: 'yes' }) }));
     expect(u[U.VSR]).toBe(1);
     expect(u[U.HDR]).toBe(1);
     expect(u[U.LANCZOS]).toBe(0);

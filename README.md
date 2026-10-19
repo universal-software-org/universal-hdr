@@ -3,6 +3,16 @@
 Chrome MV3 extension: WebGPU SDR-to-HDR inverse tone mapping and FSR1-style super resolution for any HTML5 video
 (needs an HDR-enabled display; tested on Windows and macOS; Linux/ChromeOS are unverified). Written in TypeScript.
 
+## Getting started
+
+1. **Turn on HDR in your OS.** Windows: Settings -> System -> Display -> Use HDR. macOS: built-in XDR displays are always HDR-capable; on external displays enable "High Dynamic Range" in System Settings -> Displays.
+2. **Install the extension.** Until it is in the Chrome Web Store, build it (see Develop below) and load `dist/` with `chrome://extensions` -> Developer mode -> Load unpacked.
+3. **Pin it.** Click the puzzle-piece icon in Chrome's toolbar and pin Universal HDR + VSR so its popup is one click away.
+4. **Play any video** (YouTube, a streaming site, a local file in a tab). The picture is processed automatically; no reload needed.
+5. **Open the popup and check Status.** It shows whether HDR and the upscaler are active and why, if not. Chrome must be using the GPU (WebGPU) and the window must be on an HDR display.
+6. **Match your display.** Pick the Display peak preset closest to your monitor, then set SDR white equal to your OS's SDR white level (Windows: 80 + the "SDR content brightness" slider x 4 nits; the popup's HDR help explains macOS). Raise or lower HDR strength to taste.
+7. **Washed out or too dark?** Under Advanced, adjust Black floor, Saturation or Output encoding. Use "Disable on this site" for pages where you don't want it, and "Reset to defaults" to start over.
+
 ## Develop
 
     npm install
@@ -24,13 +34,18 @@ Layout:
 
 ## Comparison
 
-Same frames as the tiny-video-sr comparison. A PNG cannot carry HDR brightness, so the right tile shows what the grade does instead: the per-pixel luma gain
+Same frames as the [tiny-video-sr comparison](https://github.com/ke-d/tiny-video-sr#comparison). A PNG cannot carry HDR brightness, so the right tile shows what the grade does instead: the per-pixel luma gain
 (output / input) as a heat map over a dimmed copy of the frame, using the extension defaults (peak 1000 nits, paper white 203, HDR strength 1.0, Adaptive HDR on). Dark and mid tones stay as they are
 (dim); highlights rise towards the display peak. The grade is the offline port in `sdr-hdr-pairs/hdrgrade.py`, not the shader itself. Regenerate with `tools/make_hdr_figures.py`.
 
 ![Sintel](docs/images/hdr-sintel.png)
 ![Big Buck Bunny](docs/images/hdr-bbb.png)
 ![Tears of Steel](docs/images/hdr-tears-of-steel.png)
+
+### HDR stills and clip
+
+The same frames as real HDR, for an HDR display in Chrome (a screen without HDR shows them as ordinary pictures): 10-bit PQ / BT.2020 AVIF stills in `docs/hdr/` (`*-sdr.avif` is the frame with the extension off, SDR white at 203 nits; `*-hdr.avif` is the graded frame, peak 1000 nits)
+and an HDR10 clip, [`docs/hdr/hdr-comparison.mp4`](docs/hdr/hdr-comparison.mp4), that alternates SDR and HDR for each frame. Regenerate with `tools/make_hdr_media.py`. How GitHub's own page displays them (HDR or tone-mapped) is not verified.
 
 Frames: *Sintel*, *Big Buck Bunny* and *Tears of Steel* are (c) Blender Foundation, [CC-BY 3.0](https://creativecommons.org/licenses/by/3.0/); the figures are derived from them.
 
@@ -49,6 +64,8 @@ and fires an event; older copies remove their overlays and stop), and an orphane
 from before this existed cannot be taken over, so already-open pages that still run one of those need one reload after the first update to this version.
 
 ## AI upscaler
+
+Side-by-side crops of the upscalers (bicubic, EASU and the three networks) on the same Blender frames are in the [tiny-video-sr comparison](https://github.com/ke-d/tiny-video-sr#comparison).
 
 The popup's "Upscaler" dropdown is a preset: **Auto** (default), **Low**, **Medium**, **High**, **Max**. Low is plain EASU (no AI). Medium, High and Max run a small neural net on the luma
 channel before the normal upscale (`src/content/ai.ts`, passes `fs_ai_*` / `fs_easu_ai` in `shared/shaders.wgsl`); they only run when the picture is scaled up by more than 1.3x

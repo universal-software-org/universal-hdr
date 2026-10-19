@@ -20,14 +20,14 @@ const OLD_DEFAULTS = {
   adaptive: 1.0,
   cleanup: 0.4,
   encoding: 'auto',
-  upscaler: 'easu',
+  preset: 'auto',
   disabledSites: [],
   profiles: {},
 };
 
 const OLD_PROFILE_KEYS = [
   'paperWhite', 'peakNits', 'hdrStrength', 'saturation', 'blackFloor',
-  'shadowGamma', 'sharpness', 'adaptive', 'cleanup', 'hdr', 'vsr', 'encoding', 'upscaler',
+  'shadowGamma', 'sharpness', 'adaptive', 'cleanup', 'hdr', 'vsr', 'encoding', 'preset',
 ];
 
 describe('constants', () => {

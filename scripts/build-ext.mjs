@@ -25,12 +25,14 @@ export function readWgsl() {
   return rd('shared/prelude_web.wgsl') + rd('shared/shaders.wgsl');
 }
 
+/** { model id: base64 of its weight blob } for every network in shared/ai/models.json. */
 export function readAiWeightsBase64() {
-  return fs.readFileSync(path.join(root, 'shared/ai/artcnn_c4f16.bin')).toString('base64');
+  const models = JSON.parse(fs.readFileSync(path.join(root, 'shared/ai/models.json'), 'utf8')).models;
+  return Object.fromEntries(models.map((m) => [m.id, fs.readFileSync(path.join(root, 'shared/ai', m.file)).toString('base64')]));
 }
 
 // Resolves `import WGSL from 'virtual:wgsl'` to the shader source as a string constant, and
-// `import W from 'virtual:ai-weights'` to the AI upscaler weight blob (shared/ai/artcnn_c4f16.bin) as a base64 string.
+// `import W from 'virtual:ai-weights'` to { model id: weight blob as a base64 string } (shared/ai/models.json).
 const wgslPlugin = {
   name: 'virtual-wgsl',
   setup(b) {

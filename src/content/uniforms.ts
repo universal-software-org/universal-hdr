@@ -20,7 +20,7 @@ export interface Layout { x: number; y: number; w: number; h: number; u0: number
 
 export type UniformSettings = Pick<Settings,
   'paperWhite' | 'peakNits' | 'hdrStrength' | 'saturation' | 'vsr' | 'hdr' | 'sharpness' |
-  'encoding' | 'upscaler' | 'blackFloor' | 'shadowGamma' | 'adaptive' | 'cleanup'>;
+  'encoding' | 'blackFloor' | 'shadowGamma' | 'adaptive' | 'cleanup'>;
 
 export interface UniformInputs {
   layout: Layout;
@@ -74,7 +74,7 @@ export function packUniforms(inputs: UniformInputs, out: Float32Array = new Floa
   u[U.HDR_AVAILABLE] = inputs.hdrAvailable ? 1 : 0;
   u[U.SHARPNESS] = st.sharpness;
   u[U.ENCODE_SRGB] = resolveSrgbEncoding(st.encoding, inputs.canvasSrgbFallback) ? 1 : 0;
-  u[U.LANCZOS] = st.upscaler === 'lanczos' ? 1 : 0;
+  u[U.LANCZOS] = 0; // the extension offers no Lanczos3 any more (the shader flag stays)
   // Clamped: the shader divides by (1 - blackFloor) and needs shadowGamma > 0 for pow().
   u[U.BLACK_FLOOR] = clampOrDefault(st.blackFloor, 0, 0.2, DEFAULTS.blackFloor);
   u[U.SHADOW_GAMMA] = clampOrDefault(st.shadowGamma, 0.5, 2, DEFAULTS.shadowGamma);

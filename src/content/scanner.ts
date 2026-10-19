@@ -61,7 +61,7 @@ export function scan(): void {
   for (const v of found) consider(v);
 }
 
-function destroyAll(reason: string): void {
+export function destroyAll(reason: string): void {
   for (const ov of Array.from(overlays)) ov.destroy(reason, false);
 }
 

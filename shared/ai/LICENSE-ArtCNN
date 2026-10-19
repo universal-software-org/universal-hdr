@@ -1,4 +1,5 @@
-The file artcnn_c4f16.bin is derived from ArtCNN_C4F16.glsl (https://github.com/Artoriuz/ArtCNN), whose headers read:
+The file artcnn-ds.bin is derived from ArtCNN_C4F16_DS.onnx (https://github.com/Artoriuz/ArtCNN, MIT licence, Copyright (c) 2024 Joao Chrisostomo); the shader sources of that
+repository carry this header:
 
 MIT License
 

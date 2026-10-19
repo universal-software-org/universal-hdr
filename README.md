@@ -29,14 +29,44 @@ The WGSL is embedded into `dist/content.js` by `scripts/build-ext.mjs`; shader c
 console as `WGSL compile error: ...` and in the popup status as a WebGPU error. If you change the uniform layout,
 update `src/content/uniforms.ts` (named indices in `U`, golden vectors in `tests/uniforms.test.ts`).
 
+## Updating the extension
+
+When the extension is installed, updated or reloaded, the background worker injects the content script into the tabs that are already open (`onInstalled`
+in `src/background/index.ts`), so pages do not need a reload. The new copy takes over from the old one (`src/content/index.ts`: it writes its id on `<html>`
+and fires an event; older copies remove their overlays and stop), and an orphaned copy also stops by itself when it notices its extension is gone. Copies
+from before this existed cannot be taken over, so already-open pages that still run one of those need one reload after the first update to this version.
+
 ## AI upscaler
 
-Choosing "AI" as the Upscaler (popup) runs ArtCNN C4F16, a small neural net, on the luma channel before the normal upscale
-(`src/content/ai.ts`, passes `fs_ai_*` / `fs_easu_ai` in `shared/shaders.wgsl`). It only runs when the picture is scaled up by more
-than 1.3x and falls back to EASU while its pipelines build. The weights (`shared/ai/artcnn_c4f16.bin`, MIT, see
-`shared/ai/LICENSE-ArtCNN`) are embedded by `scripts/build-ext.mjs`; regenerate them with `scripts/convert-artcnn.py`.
+The popup's "Upscaler" dropdown is a preset: **Auto** (default), **Low**, **Medium**, **High**, **Max**. Low is plain EASU (no AI). Medium, High and Max run a small neural net on the luma
+channel before the normal upscale (`src/content/ai.ts`, passes `fs_ai_*` / `fs_easu_ai` in `shared/shaders.wgsl`); they only run when the picture is scaled up by more than 1.3x
+and fall back to EASU while their pipelines build. Preset -> model is `presets` in `shared/ai/models.json`:
 
-- `python3 scripts/artcnn_ref.py --golden` prints the golden values used by the tests (numpy reference).
+| Preset | Model | Cost vs Max | Passes | Expected gain over Low at 1.4x | at 2x | at 3x |
+|---|---|---|---|---|---|---|
+| Low | none (EASU) | about 0 | 1 | 0 | 0 | 0 |
+| Medium | R-C1F8 | 12% | 4 | +0.48 / +1.02 | +0.13 / +0.39 | +0.20 / +0.51 |
+| High | R-C2F12 | 36% | 5 | +0.69 / +1.47 | +0.28 / +0.74 | +0.39 / +0.97 |
+| Max | ArtCNN DS | 100% | 7 | +0.82 / +1.67 | +0.27 / +0.52 | +0.54 / +1.34 |
+
+Gain is luma PSNR in dB against the original after a real x264 encode, mean over nine content types, shown as *compressed video (CRF 28; text pages CRF 23) / clean video (CRF 14)*,
+from an offline upscale-factor test (one clip per source, so differences under about 0.2 dB per content type are noise). It is much larger on text, screen recordings and
+news-like footage (Medium / High / Max at 1.4x, compressed: +1.35 / +1.83 / +2.16 dB) and about zero on compressed live action, sports and nature. PSNR flatters sharpening: it does not say how
+the picture looks with RCAS on top. At 2x on clean footage Max trails the older neutral ArtCNN (+0.52 vs +1.01).
+
+**Auto** (`resolvePreset` in `src/content/aimath.ts`) decides per video and never picks Max: Low (EASU) when barely scaled (1.3x or less); on battery Medium below 2x and Low from 2x up
+(the scale test found the light net adds about nothing there); Medium when the power state cannot be read (`navigator.getBattery`); when plugged in, by source pixel rate alone: High
+under 130 MP/s (up to 1080p60), Medium above that (a little hysteresis on the pixel rate only, none on the scale; the gains are largest at small upscales, so there is no minimum above 1.3x).
+The Overlay's Upscaler line in the popup status shows what Auto chose and why. The thresholds are constants at the top of `aimath.ts` (judgement calls, power not measured). There is no automatic
+downgrade for a GPU that cannot keep up yet.
+Models are named by architecture, `C<ReLU layers>F<channels>` (an `R-` prefix means the net predicts a correction added to a bicubic upscale of the luma); the layer layout is in `shared/ai/README.md`. ArtCNN is MIT, see `shared/ai/LICENSE-ArtCNN`. The weights
+are embedded by `scripts/build-ext.mjs`. Models of one shape (channels, ReLU layers, residual) share their shader passes and pipelines;
+switching between them only rewrites the weights buffer. The shader section is generated from `models.json`: edit
+`scripts/gen-ai-wgsl.py` and run it, `--check` verifies it is current. The EASU and RCAS passes are ports of AMD FidelityFX FSR 1 (MIT, `shared/LICENSE-FSR1`). To add a model, put its blob in `shared/ai/`, add it to
+`models.json`, run `python3 scripts/gen-ai-wgsl.py` and
+`python3 scripts/ai_ref.py --write-golden`.
+
+- `python3 scripts/ai_ref.py --write-golden` regenerates `shared/ai/golden.json`, the golden values used by the tests (numpy reference, per model).
 - `node tools/ai-browser-check/run.mjs` runs the extension code in a real Chrome (WSL + Windows Chrome) and checks it against
   those values; it also prints ms/frame.
 

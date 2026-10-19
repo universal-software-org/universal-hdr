@@ -55,8 +55,11 @@
   #profileList .row { margin: 4px 0; }
   #profileList .pname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #profileList button { padding: 2px 8px; font-size: 11px; }
+  #profileList button.del { width: auto; background: none; border-color: transparent; color: var(--bad); font-size: 15px; line-height: 1; padding: 0 6px; }
+  #profileList button.del:hover { border-color: var(--bad); }
   details.help summary { cursor: pointer; color: var(--muted); font-size: 11px; user-select: none; }
   details.help summary:hover { color: var(--text); }
+  details#advancedPanel summary { color: var(--text); font-size: 13px; font-weight: 600; }
   .status-line { margin: 3px 0; word-break: break-word; }
   .status-line .k { color: var(--muted); }
   .ok { color: var(--good); }
@@ -100,7 +103,7 @@
   <section id="hdrSection">
     <h2>HDR</h2>
     <div class="row">
-      <label class="name" for="hdr">HDR highlight expansion</label>
+      <label class="name" for="hdr">SDR to HDR</label>
       <input type="checkbox" id="hdr">
     </div>
     <div class="row">
@@ -120,30 +123,35 @@
       <input type="range" id="paperWhite" min="80" max="400" step="1">
     </div>
     <p class="hint" id="paperWhiteHint"></p>
+    <p class="hint" id="paperWhiteWin" data-os="windows"></p>
     <div class="slider-row">
       <label for="peakNits">Peak brightness</label><span class="val" id="peakNitsVal"></span>
       <input type="range" id="peakNits" min="400" max="4000" step="50">
     </div>
     <div class="slider-row">
-      <label for="hdrStrength">HDR strength</label><span class="val" id="hdrStrengthVal"></span>
-      <input type="range" id="hdrStrength" min="0" max="1" step="0.01">
-    </div>
-    <div class="slider-row">
-      <label for="saturation">Saturation</label><span class="val" id="saturationVal"></span>
-      <input type="range" id="saturation" min="0.8" max="1.5" step="0.05">
-    </div>
-    <div class="slider-row">
-      <label for="blackFloor">Black floor</label><span class="val" id="blackFloorVal"></span>
-      <input type="range" id="blackFloor" min="0" max="0.05" step="0.004">
-    </div>
-    <div class="slider-row">
-      <label for="shadowGamma">Shadow gamma</label><span class="val" id="shadowGammaVal"></span>
-      <input type="range" id="shadowGamma" min="0.9" max="1.3" step="0.01">
-    </div>
-    <div class="slider-row">
-      <label for="adaptive">Adaptive HDR (scene analysis)</label><span class="val" id="adaptiveVal"></span>
+      <label for="adaptive">Adaptive HDR (ease white pages)</label><span class="val" id="adaptiveVal"></span>
       <input type="range" id="adaptive" min="0" max="1" step="0.05">
     </div>
+    <p class="hint">Eases the highlight boost when much of the picture is flat white UI such as a white page, slide or subtitle box, so it does not blaze at full peak. Natural bright scenes (sky, snow, a white car) are left alone. 0 turns it off and skips the scene analysis.</p>
+    <details class="help" id="advancedPanel">
+      <summary>Advanced</summary>
+      <div class="slider-row">
+        <label for="hdrStrength">HDR strength</label><span class="val" id="hdrStrengthVal"></span>
+        <input type="range" id="hdrStrength" min="0" max="1" step="0.01">
+      </div>
+      <div class="slider-row">
+        <label for="saturation">Saturation</label><span class="val" id="saturationVal"></span>
+        <input type="range" id="saturation" min="0.8" max="1.5" step="0.05">
+      </div>
+      <div class="slider-row">
+        <label for="blackFloor">Black floor</label><span class="val" id="blackFloorVal"></span>
+        <input type="range" id="blackFloor" min="0" max="0.05" step="0.004">
+      </div>
+      <div class="slider-row">
+        <label for="shadowGamma">Shadow gamma</label><span class="val" id="shadowGammaVal"></span>
+        <input type="range" id="shadowGamma" min="0.9" max="1.3" step="0.01">
+      </div>
+    </details>
     <div class="row">
       <label class="name" for="encoding">Output encoding</label>
       <select id="encoding">
@@ -154,7 +162,7 @@
     </div>
     <details class="help">
       <summary>HDR help</summary>
-      <p class="hint">Washed out? Raise Black floor or Saturation, or try Linear. Dark and crushed? Lower Black floor or try sRGB curve.</p>
+      <p class="hint">Washed out? Under Advanced, raise Black floor or Saturation, or try Linear encoding. Dark and crushed? Lower Black floor or try the sRGB curve.</p>
       <p class="hint">Set SDR white equal to your OS&rsquo;s SDR white level. It does not change brightness &mdash; use the OS brightness control for that. It only sets the highlight headroom (Peak &divide; SDR white); a higher value means less highlight expansion.</p>
       <p class="hint" data-os="windows">Windows: SDR white = 80 + &ldquo;SDR content brightness&rdquo; slider &times; 4 nits (0 = 80, 31 &asymp; 203, 100 = 480). Turn HDR on in Settings &rarr; System &rarr; Display &rarr; Use HDR.</p>
       <p class="hint" data-os="mac">macOS: SDR white follows your display brightness, and the HDR headroom above it shrinks as brightness goes up, so lower brightness leaves more room for highlights. Built-in XDR displays are always HDR-capable; on external displays turn on &ldquo;High Dynamic Range&rdquo; in System Settings &rarr; Displays.</p>

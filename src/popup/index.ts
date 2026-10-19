@@ -6,7 +6,7 @@ import {
   resetToDefaults, setProfileEnabled, setSiteDisabled, setValue as setV,
 } from '../shared/settings';
 import { detectPlatform } from '../shared/platform';
-import { PEAK_PRESETS, matchingPreset, paperWhiteHint } from '../shared/presets';
+import { PEAK_PRESETS, matchingPreset, paperWhiteHint, windowsSdrHint } from '../shared/presets';
 import type { DisplayRef, ProfileKey, RuntimeMessage, Settings, StatusFrame } from '../shared/types';
 import { SLIDERS, line, renderStatus } from './status';
 import type { SliderKey } from './status';
@@ -89,6 +89,7 @@ function refreshUi(): void {
   select('preset').value = PRESETS.includes(preset) ? preset : 'auto';
   $('presetNote').textContent = PRESET_NOTES[select('preset').value] ?? '';
   $('paperWhiteHint').textContent = paperWhiteText();
+  $('paperWhiteWin').textContent = windowsSdrHint(getValue('paperWhite'));
   const pi = matchingPreset(getValue('peakNits'), getValue('paperWhite'));
   select('peakPreset').value = pi >= 0 ? String(PEAK_PRESETS[pi]![0]) : 'custom';
   $('monitorName').textContent = display ? displayLabel(display) : (hasDisplayAccess ? 'unknown' : 'needs display access');
@@ -126,7 +127,10 @@ function renderProfiles(): void {
     label.title = label.textContent;
     const del = document.createElement('button');
     del.type = 'button';
-    del.textContent = 'Delete';
+    del.className = 'del';
+    del.textContent = '\u2715';
+    del.title = 'Delete this profile';
+    del.setAttribute('aria-label', 'Delete this profile');
     del.addEventListener('click', () => {
       deleteProfile(settings, id);
       refreshUi();
@@ -153,6 +157,8 @@ function bind(): void {
       setValue(id, v);
       $(`${id}Val`).textContent = SLIDERS[id](v);
       $('paperWhiteHint').textContent = paperWhiteText();
+      $('paperWhiteWin').textContent = windowsSdrHint(getValue('paperWhite'));
+  $('paperWhiteWin').textContent = windowsSdrHint(getValue('paperWhite'));
       const mp = matchingPreset(getValue('peakNits'), getValue('paperWhite'));
       select('peakPreset').value = mp >= 0 ? String(PEAK_PRESETS[mp]![0]) : 'custom';
       scheduleSave();

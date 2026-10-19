@@ -12,7 +12,7 @@ const OLD_DEFAULTS = {
   vsr: true,
   paperWhite: 203,
   peakNits: 1000,
-  hdrStrength: 0.5,
+  hdrStrength: 1.0,
   saturation: 1.0,
   blackFloor: 0,
   shadowGamma: 1,

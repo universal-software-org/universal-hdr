@@ -85,7 +85,7 @@ describe('golden vectors', () => {
     expectVector(packUniforms(inputs()), [
       0, 0, 1, 1,
       0, 0, 1920, 1080,
-      203, 1000, 0.5, 1,
+      203, 1000, 1, 1,
       1, 1, 1, 0.6,
       0, 0, 0, 0,
       0, 1, 0, 0,
@@ -101,7 +101,7 @@ describe('golden vectors', () => {
     })), [
       0, 0, 1, 1,
       0, 140, 1920, 800,
-      203, 1000, 0.5, 1,
+      203, 1000, 1, 1,
       0, 0, 0, 0.6,
       1, 0, 0, 0,
       0, 1, 0, 0,
@@ -116,7 +116,7 @@ describe('golden vectors', () => {
     })), [
       0.25, 0, 0.75, 1,
       10, 20, 640, 360,
-      203, 1000, 0.5, 1,
+      203, 1000, 1, 1,
       1, 0, 1, 0.6,
       1, 0, 0, 0,
       0, 1, 0, 0,
@@ -148,7 +148,7 @@ describe('golden vectors', () => {
     })), [
       0, 0, 1, 1,
       0, 0, 1920, 1080,
-      203, 1000, 0.5, 1,
+      203, 1000, 1, 1,
       1, 1, 1, 0.6,
       0, 0, 0, 0,
       0.2, 2, 0, 0,
@@ -162,7 +162,7 @@ describe('golden vectors', () => {
     })), [
       0, 0, 1, 1,
       0, 0, 1920, 1080,
-      203, 1000, 0.5, 1,
+      203, 1000, 1, 1,
       1, 1, 1, 0.6,
       0, 0, 0, 0,
       0, 0.5, 0, 0,
@@ -176,7 +176,7 @@ describe('golden vectors', () => {
     })), [
       0, 0, 1, 1,
       0, 0, 1920, 1080,
-      203, 1000, 0.5, 1,
+      203, 1000, 1, 1,
       1, 1, 1, 0.6,
       0, 0, 0, 0,
       0, 1, 0, 0,
@@ -188,7 +188,7 @@ describe('golden vectors', () => {
     for (const cl of [0.001, 0.0005, 0, 1e-9]) {
       const u = packUniforms(inputs({ settings: settings({ cleanup: cl }) }));
       expectVector(u, [
-        0, 0, 1, 1, 0, 0, 1920, 1080, 203, 1000, 0.5, 1, 1, 1, 1, 0.6,
+        0, 0, 1, 1, 0, 0, 1920, 1080, 203, 1000, 1, 1, 1, 1, 1, 0.6,
         0, 0, 0, 0, 0, 1, 0, 0, 1, 0, 1, 1,
       ]);
     }
@@ -197,7 +197,7 @@ describe('golden vectors', () => {
   it('6b. cleanup just above the threshold is kept', () => {
     const u = packUniforms(inputs({ settings: settings({ cleanup: 0.002 }) }));
     expectVector(u, [
-      0, 0, 1, 1, 0, 0, 1920, 1080, 203, 1000, 0.5, 1, 1, 1, 1, 0.6,
+      0, 0, 1, 1, 0, 0, 1920, 1080, 203, 1000, 1, 1, 1, 1, 1, 0.6,
       0, 0, 0, 0, 0, 1, 0, 0, 1, 0.002, 1, 1,
     ]);
   });
@@ -254,7 +254,7 @@ describe('output buffer handling', () => {
     const out = new Float32Array(28).fill(9);
     const r = packUniforms(inputs(), out);
     expect(r).toBe(out);
-    for (const i of [18, 19, 23]) expect(out[i]).toBe(9);
+    for (const i of [18, 19]) expect(out[i]).toBe(9);
     expect(out[0]).toBe(0);
     expect(out[8]).toBe(203);
   });

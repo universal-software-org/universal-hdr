@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { PEAK_PRESETS, matchingPreset, headroom, midGrayNits, paperWhiteHint, referencePaperWhite } from '../src/shared/presets';
+import { PEAK_PRESETS, matchingPreset, headroom, midGrayNits, paperWhiteHint, referencePaperWhite, windowsSdrHint, windowsSdrSlider } from '../src/shared/presets';
 
 describe('presets', () => {
   it('matches the ITU table', () => {
@@ -28,5 +28,19 @@ describe('presets', () => {
   it('hint flags custom paper white', () => {
     expect(paperWhiteHint(203, 1000, 1)).toBe('mid-gray 44 nits, headroom 4.9x (ITU reference for 1000 nits peak)');
     expect(paperWhiteHint(250, 1000, 1)).toContain('custom');
+  });
+});
+
+describe('Windows SDR brightness slider', () => {
+  it('maps each preset paper white to the nearest slider step (SDR white = 80 + 4 * slider)', () => {
+    expect(PEAK_PRESETS.map((r) => windowsSdrSlider(r[1]))).toEqual([5, 15, 23, 31, 49, 66]);
+  });
+  it('clamps to 0..100', () => {
+    expect(windowsSdrSlider(10)).toBe(0);
+    expect(windowsSdrSlider(900)).toBe(100);
+  });
+  it('the hint names the slider position and the nits it gives', () => {
+    expect(windowsSdrHint(172)).toContain('to 23 (SDR white 172 nits)');
+    expect(windowsSdrHint(203)).toContain('to 31 (SDR white 204 nits)');
   });
 });

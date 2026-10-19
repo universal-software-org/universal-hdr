@@ -4,7 +4,7 @@
 // Universal HDR + VSR shaders.
 // Pass 0 (fs_clean, optional): external video texture -> cleanTex at source resolution (temporal denoise, deblock, bilateral denoise).
 // Pass A (fs_easu): external video texture (or cleanTex when clean-up is on) -> rgba16float intermediate (gamma space), FSR1 EASU, Lanczos3 or bilinear.
-// Compute (cs_hist, cs_stats, optional): intermediate -> luma histogram -> smoothed scene stats used by the adaptive tone curve.
+// Compute (cs_hist, cs_stats, optional): intermediate -> share of flat neutral near-white cells -> smoothed scene stats used by Adaptive HDR.
 // Optional AI upscaler (fs_ai_* + fs_easu_ai): a small CNN (see shared/ai/models.json) on luma at source resolution -> 2x luma, which fs_easu_ai
 // resamples to the destination and swaps in for the luma of the EASU/Lanczos result (chroma is kept).
 // Pass B (fs_final): intermediate -> de-band -> RCAS -> dither -> black floor -> linearize -> Oklab grade + inverse tone map -> canvas (scRGB linear).
@@ -36,8 +36,8 @@ struct Params {
 @group(0) @binding(1) var samp: sampler;
 // binding(2) srcTex and the src_raw_dims / ext_load / ext_sample helpers come from the host prelude.
 @group(0) @binding(3) var midTex: texture_2d<f32>;
-// Scene stats written by cs_stats: [0] = (avg, p50, p95, p99.5) of gamma-space luma, [1].x = valid flag,
-// [1].y = fraction of pixels with gamma luma >= 0.9 (large bright areas: subtitles, logos, white backgrounds).
+// Scene stats written by cs_stats: [1].x = valid flag, [1].y = smoothed share of the picture that is flat, neutral, near-white
+// (UI-style white: pages, slides, subtitle boxes); [0] is unused.
 @group(0) @binding(4) var<storage, read> stats: array<vec4<f32>, 2>;
 // Source-resolution cleaned frame (read by fs_easu) and the previous cleaned frame (read by fs_clean).
 @group(0) @binding(5) var cleanTex: texture_2d<f32>;
@@ -1706,49 +1706,28 @@ fn gamut_fit(lab: vec3<f32>) -> vec3<f32> {
 
 // Chroma-preserving grade + inverse tone map in Oklab. Chromium maps canvas 1.0 to the OS
 // SDR white level, so paper white stays at 1.0 and the headroom is peak / paperWhite.
-// Luminance is reshaped (shadow gamma, then a C1 Hermite highlight expansion above the knee),
-// and the resulting ratio scales Oklab L and chroma so hue and saturation survive.
-// spec (0..1) marks a local bright peak (pixel brighter than its neighbours); it only matters when adaptive HDR is on.
-fn grade_and_tonemap(lin: vec3<f32>, hdrActive: bool, spec: f32) -> vec3<f32> {
+// Luminance is reshaped (shadow gamma, then one fixed highlight expansion) and the resulting ratio scales
+// Oklab L and chroma so hue and saturation survive.
+// The expansion was fitted to the luma response of a reference SDR-to-HDR filter at 800 nits (paper white 170 and 216):
+//   gain = 1 + strength * (a1 * y^2.8 + (headroom - 1 - a1) * y^12), a1 = min(2.3, headroom - 1)
+// The first term does not grow with the headroom; the second is a short final rise that reaches the peak at SDR white.
+// Adaptive HDR (0 = off, no scene analysis) eases the whole expansion by up to 50% when a large share of the picture is flat, neutral
+// near-white (white pages, slides, UI), so those do not all jump to peak brightness. Natural bright scenes are not eased. It never
+// expands more than the fixed curve.
+fn grade_and_tonemap(lin: vec3<f32>, hdrActive: bool) -> vec3<f32> {
   let sat = P.tone.w;
   let strength = P.tone.z;
   let y = dot(lin, vec3<f32>(0.2126, 0.7152, 0.0722));
   let ys = pow(max(y, 0.0), P.grade.y);
-  // Scene adaptation weight: 0 when adaptive HDR is off or the stats are not valid yet (exact legacy curve).
-  let ad = P.adapt.x * stats[1].x;
-  var knee = 0.55;
-  if (hdrActive && ad > 0.0) {
-    knee = mix(0.55, clamp(stats[0].y + 0.15, 0.45, 0.7), ad);
-  }
   var yo = ys;
   if (hdrActive) {
     let maxHeadroom = max(P.tone.y / max(P.tone.x, 80.0), 1.0);
-    var p1 = mix(1.0, maxHeadroom, strength);
-    if (ad > 0.0) {
-      // Bright / high-APL scenes expand less; dark scenes with small bright highlights expand more.
-      let avg = stats[0].x;
-      let p95 = stats[0].z;
-      let p995 = stats[0].w;
-      let bright = smoothstep(0.35, 0.75, avg);
-      let peaky = smoothstep(0.7, 0.95, p995) * (1.0 - smoothstep(0.5, 0.85, p95));
-      // Large near-white areas (UI, snow, subtitles) should not all jump to peak brightness: scale the gain down with their share.
-      let area = smoothstep(0.03, 0.25, stats[1].y);
-      let gain = clamp((1.0 - 0.45 * bright + 0.4 * peaky * (1.0 - bright)) * (1.0 - 0.4 * area), 0.3, 1.4);
-      let p1s = mix(1.0, maxHeadroom, clamp(strength * gain, 0.0, 1.0));
-      p1 = mix(p1, p1s, ad);
-      // Local specular boost: up to +15% headroom on pixels that stand out from their neighbours.
-      p1 = min(p1 * (1.0 + 0.15 * spec * ad), maxHeadroom);
-    }
-    let tt = clamp((ys - knee) / (1.0 - knee), 0.0, 1.0);
-    let t2 = tt * tt;
-    let t3 = t2 * tt;
-    let m0 = 1.0 - knee;
-    let m1 = p1 - knee;
-    let hermite = (2.0 * t3 - 3.0 * t2 + 1.0) * knee
-      + (t3 - 2.0 * t2 + tt) * m0
-      + (-2.0 * t3 + 3.0 * t2) * p1
-      + (t3 - t2) * m1;
-    yo = select(ys, hermite, ys > knee);
+    // Scene adaptation weight: 0 when adaptive HDR is off or the stats are not valid yet.
+    let ad = P.adapt.x * stats[1].x;
+    let easing = 1.0 - 0.5 * ad * smoothstep(0.15, 0.5, stats[1].y);
+    let a1 = min(2.3, maxHeadroom - 1.0);
+    let yc = max(ys, 1e-6);
+    yo = ys * (1.0 + strength * easing * (a1 * pow(yc, 2.8000000000235) + (maxHeadroom - 1.0 - a1) * pow(yc, 12.0000000000403)));
   }
   let ratio = yo / max(y, 1e-5);
   let k = pow(max(ratio, 1e-5), 1.0 / 3.0);
@@ -1842,14 +1821,7 @@ fn fs_final(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
 
   let lin = srgb_to_linear(col);
   let hdrActive = P.flags.y > 0.5 && P.flags.z > 0.5;
-  // Local peak measure from the already-loaded neighbours (eL: pixel luma, nl: mean of b/d/f/h; both 0..2 scale).
-  var spec = 0.0;
-  if (hdrActive && P.adapt.x > 0.0) {
-    let nl = 0.25 * (easu_luma(b) + easu_luma(d) + easu_luma(f) + easu_luma(h));
-    // Back off where the wide mosquito-noise filter is active: codec noise there would flicker the boost.
-    spec = clamp((eL - nl - 0.08) * 3.0, 0.0, 1.0) * smoothstep(1.1, 1.7, eL) * (1.0 - 0.6 * hiW);
-  }
-  var outc = grade_and_tonemap(lin, hdrActive, spec);
+  var outc = grade_and_tonemap(lin, hdrActive);
   if (!hdrActive) {
     outc = min(outc, vec3<f32>(1.0));
   }
@@ -1863,93 +1835,65 @@ fn fs_final(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
 }
 
 // ---------------------------------------------------------------------------
-// Scene analysis (compute): luma histogram of a 64x36 grid of the intermediate, then smoothed stats.
+// Scene analysis (compute): share of a 64x36 grid of the intermediate that is flat, neutral, near-white UI-style white
+// (pages, slides, subtitle boxes), then smoothed. Natural bright areas (sky, clouds, a white car) are textured or tinted
+// and mostly fail the tests, so Adaptive HDR leaves them on the plain curve.
 // ---------------------------------------------------------------------------
 
-var<workgroup> lhist: array<atomic<u32>, 64>;
+var<workgroup> lcount: atomic<u32>;
 
 @compute @workgroup_size(64)
 fn cs_hist(@builtin(local_invocation_id) lid: vec3<u32>) {
-  atomicStore(&lhist[lid.x], 0u);
+  if (lid.x == 0u) {
+    atomicStore(&lcount, 0u);
+  }
   workgroupBarrier();
   let idim = textureDimensions(midTex);
   let dims = vec2<f32>(idim);
   let mx = vec2<i32>(idim) - vec2<i32>(1);
+  var found = 0u;
   for (var gy = 0u; gy < 36u; gy = gy + 1u) {
-    // 4 taps per grid cell (quarter-cell offsets): 9216 samples instead of 2304, so p99.5 is not decided by a handful of pixels.
+    // 4 taps per grid cell (quarter-cell offsets). The cell counts when all 4 are bright (luma >= 0.93), within 0.02 of each
+    // other in luma (flat) and the mean colour is neutral (channel spread <= 0.06).
+    var ymin = 1.0;
+    var ymax = 0.0;
+    var mean = vec3<f32>(0.0);
     for (var k = 0u; k < 4u; k = k + 1u) {
       let o = vec2<f32>(select(-0.25, 0.25, (k & 1u) != 0u), select(-0.25, 0.25, (k & 2u) != 0u));
       let uv = (vec2<f32>(f32(lid.x), f32(gy)) + vec2<f32>(0.5) + o) / vec2<f32>(64.0, 36.0);
       let ip = clamp(vec2<i32>(uv * dims), vec2<i32>(0), mx);
       let c = textureLoad(midTex, ip, 0).rgb;
       let yl = clamp(dot(c, vec3<f32>(0.2126, 0.7152, 0.0722)), 0.0, 1.0);
-      let bin = min(u32(yl * 64.0), 63u);
-      atomicAdd(&lhist[bin], 1u);
+      ymin = min(ymin, yl);
+      ymax = max(ymax, yl);
+      mean = mean + 0.25 * c;
+    }
+    let spread = max(mean.r, max(mean.g, mean.b)) - min(mean.r, min(mean.g, mean.b));
+    if (ymin >= 0.93 && ymax - ymin <= 0.02 && spread <= 0.06) {
+      found = found + 1u;
     }
   }
+  atomicAdd(&lcount, found);
   workgroupBarrier();
-  atomicAdd(&hist[lid.x], atomicLoad(&lhist[lid.x]));
+  if (lid.x == 0u) {
+    atomicAdd(&hist[0], atomicLoad(&lcount));
+  }
 }
 
 @compute @workgroup_size(1)
 fn cs_stats() {
-  var counts: array<f32, 64>;
-  var total = 0.0;
-  for (var i = 0u; i < 64u; i = i + 1u) {
-    let n = f32(atomicLoad(&hist[i]));
-    counts[i] = n;
-    total = total + n;
-    atomicStore(&hist[i], 0u);
-  }
-  if (total < 1.0) {
-    return;
-  }
-  let t50 = 0.5 * total;
-  let t95 = 0.95 * total;
-  let t995 = 0.995 * total;
-  var avg = 0.0;
-  var p50 = -1.0;
-  var p95 = -1.0;
-  var p995 = -1.0;
-  var cum = 0.0;
-  var hiCount = 0.0;
-  for (var i = 0u; i < 64u; i = i + 1u) {
-    let n = counts[i];
-    let nxt = cum + n;
-    if (i >= 58u) {
-      hiCount = hiCount + n;
-    }
-    avg = avg + n * ((f32(i) + 0.5) / 64.0);
-    if (n > 0.0) {
-      if (p50 < 0.0 && nxt >= t50) {
-        p50 = (f32(i) + (t50 - cum) / n) / 64.0;
-      }
-      if (p95 < 0.0 && nxt >= t95) {
-        p95 = (f32(i) + (t95 - cum) / n) / 64.0;
-      }
-      if (p995 < 0.0 && nxt >= t995) {
-        p995 = (f32(i) + (t995 - cum) / n) / 64.0;
-      }
-    }
-    cum = nxt;
-  }
-  avg = avg / total;
-  let cur = vec4<f32>(avg, max(p50, 0.0), max(p95, 0.0), max(p995, 0.0));
-  let prev = statsRW[0];
+  let share = f32(atomicExchange(&hist[0], 0u)) / 2304.0;
+  let prev = statsRW[1].y;
   let valid = statsRW[1].x;
   // Time-based smoothing (tau 0.2 s, equals the old 0.08 per frame at 60 fps) so the response does not depend on the frame rate.
   var alpha = 0.08;
   if (P.grade.z > 0.0) {
     alpha = 1.0 - exp(-clamp(P.grade.z, 0.0, 0.25) / 0.2);
   }
-  var outv = mix(prev, cur, alpha);
-  let hiFrac = hiCount / total;
-  var hiOut = mix(statsRW[1].y, hiFrac, alpha);
+  var out = mix(prev, share, alpha);
   // Snap on the first run, after a reset, and on scene cuts.
-  if (valid < 0.5 || P.adapt.w > 0.5 || abs(avg - prev.x) > 0.25 || abs(cur.z - prev.z) > 0.3) {
-    outv = cur;
-    hiOut = hiFrac;
+  if (valid < 0.5 || P.adapt.w > 0.5 || abs(share - prev) > 0.25) {
+    out = share;
   }
-  statsRW[0] = outv;
-  statsRW[1] = vec4<f32>(1.0, hiOut, 0.0, 0.0);
+  statsRW[1] = vec4<f32>(1.0, out, 0.0, 0.0);
 }

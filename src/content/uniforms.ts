@@ -69,7 +69,7 @@ export function packUniforms(inputs: UniformInputs, out: Float32Array = new Floa
   u[U.HDR_STRENGTH] = st.hdrStrength;
   u[U.SATURATION] = st.saturation;
   u[U.VSR] = st.vsr ? 1 : 0;
-  // Native HDR sources (PQ/HLG) are already HDR: skip the inverse tone map (and the adaptive curve that rides on it).
+  // Native HDR sources (PQ/HLG) are already HDR: skip the inverse tone map (and Adaptive HDR that rides on it).
   u[U.HDR] = st.hdr && !inputs.sourceHdr ? 1 : 0;
   u[U.HDR_AVAILABLE] = inputs.hdrAvailable ? 1 : 0;
   u[U.SHARPNESS] = st.sharpness;

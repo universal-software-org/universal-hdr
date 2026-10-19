@@ -27,6 +27,17 @@ export function headroom(paperWhite: number, peak: number): number {
   return Math.max(peak / Math.max(paperWhite, 80), 1);
 }
 
+/** Windows "SDR content brightness" slider position (0..100) whose SDR white (80 + 4 * slider nits) is closest to paperWhite. */
+export function windowsSdrSlider(paperWhite: number): number {
+  return Math.min(100, Math.max(0, Math.round((paperWhite - 80) / 4)));
+}
+
+/** Windows-only line under the paper white hint: which SDR brightness slider position makes the OS SDR white match the setting. */
+export function windowsSdrHint(paperWhite: number): string {
+  const n = windowsSdrSlider(paperWhite);
+  return `Windows: set SDR content brightness to ${n} (SDR white ${80 + 4 * n} nits) so it matches. If they differ, highlights clip or look dim.`;
+}
+
 /** One-line readout under the paper white slider. */
 export function paperWhiteHint(paperWhite: number, peak: number, shadowGamma: number): string {
   const ref = referencePaperWhite(peak);

@@ -8,6 +8,8 @@
 // Usage: node tools/power-auto/run.mjs [--clip file.mp4] [--dst-width 2721] [--seconds 30] [--warmup 8] [--labels off,low,medium,high,max]
 //        labels also: disabled (extension off), passthru (canvas, no HDR), hdr (= off)
 //        [--csv out.csv] [--gpu 0]
+// --gpu: the nvidia-smi GPU index, or `intel` to read the Windows Energy Meter (RAPL) counters of an Intel SoC instead (package power with its
+//        graphics and CPU parts; Windows then has to run Chrome on that GPU: Settings > Display > Graphics > chrome.exe > Power saving).
 // --clip: a 1080p SDR clip (default: a generated ffmpeg test pattern, which is cheap to decode but fine for comparing presets).
 // --ext: a built extension folder to test instead of building the working tree (to compare against an older build).
 // --dst-width: on-screen video width in device pixels (default 2721 = 1080p at 1.4x). Needs a display at least that big for a fair result.
@@ -18,7 +20,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { collect, printTable, sampleOnce, sleep, summarize, writeCsv } from '../power-lib.mjs';
+import { collect, printTable, sampleOnce, sleep, stopSamplers, summarize, writeCsv } from '../power-lib.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const arg = (name, dflt) => {
@@ -88,6 +90,7 @@ function cleanup() {
   closed = true;
   server.close();
   child.kill();
+  stopSamplers();
   try {
     execFileSync('powershell.exe', ['-NoProfile', '-Command',
       "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*uhdr-power-profile*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"], { timeout: 30000 }); // powershell has been seen to hang here

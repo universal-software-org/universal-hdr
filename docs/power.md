@@ -6,6 +6,7 @@ What the extension costs in GPU power, and how to measure it. All numbers are fr
 
 - `tools/power-auto/run.mjs` builds the extension, starts one Chrome with a throwaway profile, loads the extension over the DevTools protocol, plays a looping 1080p30 clip and switches the settings through the extension's storage for each label. It samples `nvidia-smi` once a second (8 s warm-up, 25-30 s sampling per label).
 - `tools/power-test.mjs` does the same by hand: you set each preset and press Enter.
+- `--gpu intel` samples an Intel SoC instead of `nvidia-smi`: the Windows Energy Meter counters (package power with its graphics and CPU parts). Windows must run Chrome on that GPU (Settings, Display, Graphics, chrome.exe, Power saving).
 - Test clip: a generated ffmpeg test pattern (`testsrc2`), shown at 2721 px wide (1080p at 1.4x). It is cheap to decode, so absolute watts differ from real footage; compare rows within one table only.
 - The baseline drifts by 1 to 2 W between sessions, so every figure below is a delta against a baseline from the same run. Standard deviations were under 0.7 W except where noted.
 

@@ -112,3 +112,14 @@ switching between them only rewrites the weights buffer. The shader section is g
 Bump `version` in both `static/manifest.json` and `package.json` before each upload (the package script refuses a mismatch).
 Listing text, permission justifications and privacy answers are in `store/listing.md`; the privacy policy is `PRIVACY.md`.
 Icons are resized from `store/icon-source.jpg` by `node scripts/make-icons.mjs` (needs ffmpeg) into `static/icons/`.
+
+## License
+
+Universal HDR is licensed under the [Mozilla Public License 2.0](LICENSE). That covers the extension source, the shaders in
+`shared/` and the AI upscaler weights `shared/ai/c1f8.bin` and `shared/ai/c2f12.bin`. Third-party components keep their own
+licenses, see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) (ArtCNN, AMD FidelityFX FSR 1).
+
+## Trademarks
+
+"Universal HDR" and the project logo and icons (`store/`, `static/icons/`) are trademarks of the project author. The MPL 2.0 does not
+grant any right to use these names or marks (section 2.3); forks must use a different name and icon.

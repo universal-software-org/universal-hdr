@@ -102,6 +102,19 @@ export interface Resolved {
 const LOW = (reason: string): Resolved => ({ upscaler: 'easu', tier: 'low', model: DEFAULT_AI_MODEL, reason });
 const AI = (tier: 'medium' | 'high' | 'max', reason: string): Resolved => ({ upscaler: 'ai', tier, model: PRESET_MODELS[tier], reason });
 
+/**
+ * The status line for the upscaler: the preset that runs (Low / Medium / High / Max; plain EASU is called Low, like the dropdown), and for Auto why.
+ * AI wanted but not running yet shows "(loading, EASU for now)" for Auto; a failed load or a fixed preset below the scale limit shows plain EASU (the note explains).
+ */
+export function upscalerStatus(r: Resolved | null, preset: Preset | string, aiRan: boolean, aiError: boolean): string {
+  const tier = r ? r.tier[0]!.toUpperCase() + r.tier.slice(1) : '';
+  let what = 'EASU';
+  if (aiRan && r) what = tier;
+  else if (r?.upscaler === 'easu') what = 'Low (EASU)';
+  else if (r && preset === 'auto' && !aiError) what = `${tier} (loading, EASU for now)`;
+  return preset === 'auto' && r?.reason ? `${what} - Auto: ${r.reason}` : what;
+}
+
 /** Source pixels per second in MP/s (fps 0 = unknown, counts as 30). */
 export const pixelRate = (srcW: number, srcH: number, fps: number): number => (srcW * srcH * (fps > 0 ? fps : 30)) / 1e6;
 
@@ -121,7 +134,7 @@ export function resolvePreset(preset: Preset | string, i: PresetInputs): Resolve
   if (!(scale > AI_MIN_SCALE)) return LOW('not upscaled enough');
   if (i.power === 'unknown') return AI('medium', 'power state unknown');
   if (i.power === 'battery') {
-    return scale >= AUTO_BATTERY_LOW_SCALE ? LOW(`on battery, ${scale.toFixed(1)}x: AI adds little`) : AI('medium', 'on battery');
+    return scale >= AUTO_BATTERY_LOW_SCALE ? LOW(`on battery at ${scale.toFixed(1)}x, skipping AI to save power`) : AI('medium', 'on battery');
   }
   const mps = pixelRate(i.srcW, i.srcH, i.fps);
   const detail = `plugged in, ${scale.toFixed(1)}x, ${Math.round(mps)} MP/s`;

@@ -15,7 +15,7 @@ const CHECKS = ['enabled', 'hdr', 'vsr'] as const;
 const ENCODINGS = ['auto', 'srgb', 'linear'];
 const PRESETS = ['auto', 'low', 'medium', 'high', 'max'];
 const PRESET_NOTES: Record<string, string> = {
-  auto: 'Chooses for you: Low (plain EASU) when the picture is barely scaled up. On battery (or when the power state cannot be read) Medium, except Low from 2x up where AI adds little. Plugged in: High or Medium depending on the video size and frame rate. Never Max.',
+  auto: 'Chooses for you: Low (plain EASU) when the picture is barely scaled up. On battery (or when the power state cannot be read) Medium, except Low from 2x up, where the small gain is not worth the battery. Plugged in: High or Medium depending on the video size and frame rate. Never Max.',
   low: 'Plain EASU upscaling: fastest, and best left on for clean, sharp footage you do not need to enhance.',
   medium: 'A very small neural network. Light on the GPU and the battery; helps most on text, screen content and news at modest upscales.',
   high: 'About three times the work of Medium: a clear step up on text, screen content and clean footage.',

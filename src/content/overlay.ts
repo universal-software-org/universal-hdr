@@ -4,7 +4,7 @@
 import { errMessage } from '../shared/errors';
 import type { OverlayStatus } from '../shared/types';
 import { AiTextures } from './ai';
-import { aiModel, aiShape, aiWanted, resolvePreset } from './aimath';
+import { aiModel, aiShape, aiWanted, resolvePreset, upscalerStatus } from './aimath';
 import type { Resolved, Tier } from './aimath';
 import { ensureAi, getGPU } from './gpu';
 import type { GpuState } from './gpu';
@@ -1004,11 +1004,9 @@ export class Overlay {
     return 'AI only runs when the video is upscaled by more than 1.3x (using EASU now)';
   }
 
-  /** The status line for the upscaler: the preset that runs (Low / High / Max, or EASU), and for Auto why. */
+  /** The status line for the upscaler (see upscalerStatus). */
   private upscalerLabel(): string {
-    const r = this.resolved;
-    const what = this.aiRanLast && r ? r.tier[0]!.toUpperCase() + r.tier.slice(1) : 'EASU'; // the preset, not the model behind it
-    return state.settings.preset === 'auto' && r?.reason ? `${what} - Auto: ${r.reason}` : what;
+    return upscalerStatus(this.resolved, state.settings.preset, this.aiRanLast, !!this.aiError);
   }
 
   status(): OverlayStatus {

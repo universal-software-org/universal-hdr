@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
-  AI_MAX_VEC4S, AI_MIN_SCALE, AI_MODELS, DEFAULT_AI_MODEL, PRESET_MODELS, aiModel, aiPasses, aiShape, aiVec4s, aiWanted, decodeWeights, resolvePreset,
+  AI_MAX_VEC4S, AI_MIN_SCALE, AI_MODELS, DEFAULT_AI_MODEL, PRESET_MODELS, aiModel, aiPasses, aiShape, aiVec4s, aiWanted, decodeWeights, resolvePreset, upscalerStatus,
 } from '../src/content/aimath';
 
 const blobOf = (file: string) => readFileSync(new URL(`../shared/ai/${file}`, import.meta.url));
@@ -109,13 +109,13 @@ describe('presets', () => {
     expect(resolvePreset('auto', inp({ dstW: 1920, dstH: 1080 })).reason).toMatch(/not upscaled/);
   });
 
-  it('auto on battery: Medium below 2x, Low (EASU) from 2x up (the AI adds little there); unknown power state: Medium at any scale', () => {
+  it('auto on battery: Medium below 2x, Low (EASU) from 2x up (the gain is small there, so skip AI to save power); unknown power state: Medium at any scale', () => {
     const bat = (o: Record<string, unknown>) => resolvePreset('auto', inp({ power: 'battery', ...o }));
     expect(bat({ dstW: 2721, dstH: 1530 })).toMatchObject({ tier: 'medium', upscaler: 'ai', reason: 'on battery' }); // 1.42x
     expect(bat({ dstW: 3839, dstH: 2159 })).toMatchObject({ tier: 'medium' }); // just under 2x
     expect(bat({})).toMatchObject({ tier: 'low', upscaler: 'easu' }); // exactly 2x
     expect(bat({ srcW: 640, srcH: 360 })).toMatchObject({ tier: 'low' }); // 6x
-    expect(bat({}).reason).toMatch(/on battery, 2\.0x/);
+    expect(bat({}).reason).toMatch(/on battery at 2\.0x, skipping AI to save power/);
     expect(resolvePreset('auto', inp({ power: 'unknown' }))).toMatchObject({ tier: 'medium', reason: 'power state unknown' });
     expect(tier({ power: 'unknown', srcW: 640, srcH: 360 })).toBe('medium');
   });
@@ -144,4 +144,27 @@ describe('presets', () => {
     expect(tier({ dstW: 2721, dstH: 1530 }, 'high')).toBe(tier({ dstW: 2721, dstH: 1530 }));
     expect(tier({ dstW: 2721, dstH: 1530, fps: 66 }, 'high')).toBe('high');
   });
+});
+
+describe('upscaler status line', () => {
+  const inputs = { vsr: true, dstW: 3840, dstH: 2160, srcW: 1920, srcH: 1080, fps: 30 } as const;
+  const auto = (o: Partial<Parameters<typeof resolvePreset>[1]>) => resolvePreset('auto', { ...inputs, power: 'plugged', ...o });
+  it('plain EASU is called Low, like the dropdown', () => {
+    expect(upscalerStatus(resolvePreset('low', { ...inputs, power: 'plugged' }), 'low', false, false)).toBe('Low (EASU)');
+  });
+  it('auto on battery at 2x: Low (EASU) with the reason', () => {
+    expect(upscalerStatus(auto({ power: 'battery' }), 'auto', false, false)).toBe('Low (EASU) - Auto: on battery at 2.0x, skipping AI to save power');
+  });
+  it('auto picked AI but it is not running yet: says it is loading, not that battery caused EASU', () => {
+    expect(upscalerStatus(auto({ power: 'battery', dstW: 2721, dstH: 1530 }), 'auto', false, false)).toBe('Medium (loading, EASU for now) - Auto: on battery');
+  });
+  it('AI running shows the tier and for auto the reason', () => {
+    expect(upscalerStatus(auto({ dstW: 2721, dstH: 1530 }), 'auto', true, false)).toMatch(/^High - Auto: plugged in, 1\.4x/);
+    expect(upscalerStatus(resolvePreset('max', { ...inputs, power: 'plugged' }), 'max', true, false)).toBe('Max');
+  });
+  it('a failed AI load or a fixed AI preset that is not running shows plain EASU (the note says why)', () => {
+    expect(upscalerStatus(auto({ power: 'battery', dstW: 2721, dstH: 1530 }), 'auto', false, true)).toBe('EASU - Auto: on battery');
+    expect(upscalerStatus(resolvePreset('high', { ...inputs, power: 'plugged' }), 'high', false, false)).toBe('EASU');
+  });
+  it('no decision yet', () => expect(upscalerStatus(null, 'auto', false, false)).toBe('EASU'));
 });

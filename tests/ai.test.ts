@@ -120,29 +120,38 @@ describe('presets', () => {
     expect(tier({ power: 'unknown', srcW: 640, srcH: 360 })).toBe('medium');
   });
 
-  it('auto plugged in: High up to 1080p60, Medium above that, never Max', () => {
-    expect(tier({ srcW: 1280, srcH: 720, fps: 60 })).toBe('high'); // 55 MP/s
-    expect(tier()).toBe('high'); // 1080p30, 62 MP/s
-    expect(tier({ fps: 60 })).toBe('high'); // 1080p60, 124 MP/s
-    expect(tier({ srcW: 3840, srcH: 2160, dstW: 7680, dstH: 4320 })).toBe('medium'); // 4K30, 249 MP/s
+  it('auto plugged in: High only for small sources (up to 720p30), Medium above that, never Max', () => {
+    expect(tier({ srcW: 1280, srcH: 720, fps: 30 })).toBe('high'); // 28 MP/s
+    expect(tier({ srcW: 1280, srcH: 720, fps: 60 })).toBe('medium'); // 55 MP/s
+    expect(tier()).toBe('medium'); // 1080p30, 62 MP/s
+    expect(tier({ fps: 60 })).toBe('medium'); // 1080p60, 124 MP/s
     expect(tier({ srcW: 320, srcH: 180, dstW: 3840, dstH: 2160, fps: 24 })).toBe('high'); // tiny video: still not Max
     expect(resolvePreset('auto', inp()).reason).toBe('plugged in, 2.0x, 62 MP/s');
   });
 
+  it('auto is Low (EASU) from 1440p sources up, even when upscaled; fixed presets still run', () => {
+    expect(resolvePreset('auto', inp({ srcW: 2560, srcH: 1440, dstW: 3840, dstH: 2160 }))).toMatchObject({ tier: 'low', upscaler: 'easu' });
+    expect(resolvePreset('auto', inp({ srcW: 2560, srcH: 1440, dstW: 3840, dstH: 2160 })).reason).toMatch(/1440p/);
+    expect(tier({ srcW: 2560, srcH: 1439, dstW: 3840, dstH: 2160 })).toBe('medium'); // just under 1440p: still AI (110 MP/s at 30 fps)
+    expect(resolvePreset('max', inp({ srcW: 2560, srcH: 1440, dstW: 3840, dstH: 2160 }))).toMatchObject({ upscaler: 'ai', tier: 'max' });
+  });
+
   it('auto picks by pixel rate from just above 1.3x (the gains are largest at small upscales); a paused video (fps 0) counts as 30 fps', () => {
-    expect(tier({ dstW: 2560, dstH: 1440 })).toBe('high'); // 1.33x
+    const small = { srcW: 1280, srcH: 720 };
+    expect(tier({ ...small, dstW: 1792, dstH: 1008 })).toBe('high'); // 1.4x
+    expect(tier({ dstW: 2560, dstH: 1440 })).toBe('medium'); // 1.33x
     expect(tier({ dstW: 2496, dstH: 1404 })).toBe('low'); // exactly 1.3x: not upscaled enough
-    expect(tier({ dstW: 2721, dstH: 1530 })).toBe('high'); // 1.42x, the status from the field
-    expect(tier({ fps: 0 })).toBe('high');
+    expect(tier({ dstW: 2721, dstH: 1530 })).toBe('medium'); // 1.42x, the status from the field
+    expect(tier({ ...small, fps: 0 })).toBe('high');
   });
 
   it('auto keeps High a little past its rate limit (hysteresis) but not far past, and has none on the scale', () => {
-    expect(tier({ fps: 66 })).toBe('medium'); // 136 MP/s, over the 130 limit
-    expect(tier({ fps: 66 }, 'high')).toBe('high'); // a running High is kept (limit 149.5)
-    expect(tier({ fps: 80 }, 'high')).toBe('medium'); // 166 MP/s: past the margin
+    const small = { srcW: 1280, srcH: 720 };
+    expect(tier({ ...small, fps: 33 })).toBe('medium'); // 30.4 MP/s, over the 30 limit
+    expect(tier({ ...small, fps: 33 }, 'high')).toBe('high'); // a running High is kept (limit 34.5)
+    expect(tier({ ...small, fps: 40 }, 'high')).toBe('medium'); // 36.9 MP/s: past the margin
     // the scale has no hysteresis: leaving fullscreen (2x -> 1.4x) gives what 1.4x gives, whatever ran before
-    expect(tier({ dstW: 2721, dstH: 1530 }, 'high')).toBe(tier({ dstW: 2721, dstH: 1530 }));
-    expect(tier({ dstW: 2721, dstH: 1530, fps: 66 }, 'high')).toBe('high');
+    expect(tier({ ...small, dstW: 1792, dstH: 1008 }, 'high')).toBe(tier({ ...small, dstW: 1792, dstH: 1008 }));
   });
 });
 
@@ -159,7 +168,7 @@ describe('upscaler status line', () => {
     expect(upscalerStatus(auto({ power: 'battery', dstW: 2721, dstH: 1530 }), 'auto', false, false)).toBe('Medium (loading, EASU for now) - Auto: on battery');
   });
   it('AI running shows the tier and for auto the reason', () => {
-    expect(upscalerStatus(auto({ dstW: 2721, dstH: 1530 }), 'auto', true, false)).toMatch(/^High - Auto: plugged in, 1\.4x/);
+    expect(upscalerStatus(auto({ dstW: 2721, dstH: 1530 }), 'auto', true, false)).toMatch(/^Medium - Auto: plugged in, 1\.4x/);
     expect(upscalerStatus(resolvePreset('max', { ...inputs, power: 'plugged' }), 'max', true, false)).toBe('Max');
   });
   it('a failed AI load or a fixed AI preset that is not running shows plain EASU (the note says why)', () => {

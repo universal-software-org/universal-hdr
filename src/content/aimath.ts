@@ -30,6 +30,8 @@ export const PRESET_MODELS: Readonly<Record<'medium' | 'high' | 'max', string>> 
 export const AI_MAX_VEC4S = 3085;
 /** The network doubles the luma, so it only runs when the picture is scaled up clearly (same 1.3x as mpv's ArtCNN shaders). */
 export const AI_MIN_SCALE = 1.3;
+/** Auto skips the network from this visible source height up: 1440p and above only needs the plain upscale (the work grows with the source pixels). */
+export const AUTO_MAX_SRC_HEIGHT = 1440;
 
 /** The model with this id, or the default one for an unknown id (e.g. a setting saved by a newer version). */
 export function aiModel(id: string): AiModel {
@@ -63,8 +65,8 @@ export function decodeWeights(b64: string, model: AiModel): Float32Array {
 // --- Auto preset ----------------------------------------------------------------------------------------------------------------
 // Judgement calls from the 1080p -> 4K timings in Chrome; power was not measured. Tune here. Tiers: Low = plain EASU (no AI), Medium = R-C1F8 (12% of
 // ArtCNN's work, 4 passes), High = R-C2F12 (36%, 5 passes), Max = ArtCNN (100%, 7 passes). Auto never picks Max: that is a manual choice.
-/** Plugged in: High up to this source pixel rate in MP/s (= width x height x fps / 1e6; 720p60 = 55, 1080p60 = 124). Above it, Medium. */
-export const AUTO_HIGH_MPS = 130;
+/** Plugged in: High up to this source pixel rate in MP/s (= width x height x fps / 1e6; 720p30 = 28, 1080p30 = 62). Above it, Medium: High costs about twice Medium's power (see docs/power.md). */
+export const AUTO_HIGH_MPS = 30;
 /** On battery, at this upscale factor or more, Auto uses Low (plain EASU): the scale test found the light AI adds about nothing at 2x and above (gains are largest at 1.3-1.5x). */
 export const AUTO_BATTERY_LOW_SCALE = 2;
 /** Hysteresis on the pixel rate only (fps jitters): a running tier is kept until its rate limit is exceeded by this factor. The scale has none: it
@@ -132,6 +134,7 @@ export function resolvePreset(preset: Preset | string, i: PresetInputs): Resolve
   if (!i.vsr) return LOW('upscaling is off');
   const scale = Math.min(i.dstW / vw, i.dstH / vh);
   if (!(scale > AI_MIN_SCALE)) return LOW('not upscaled enough');
+  if (vh >= AUTO_MAX_SRC_HEIGHT) return LOW(`source already ${Math.round(vh)}p, skipping AI to save power`);
   if (i.power === 'unknown') return AI('medium', 'power state unknown');
   if (i.power === 'battery') {
     return scale >= AUTO_BATTERY_LOW_SCALE ? LOW(`on battery at ${scale.toFixed(1)}x, skipping AI to save power`) : AI('medium', 'on battery');

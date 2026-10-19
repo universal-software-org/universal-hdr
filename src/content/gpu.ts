@@ -8,6 +8,7 @@ import { createAiGpu } from './ai';
 import type { AiGpu } from './ai';
 import { aiShape } from './aimath';
 import type { AiModel } from './aimath';
+import { state } from './state';
 import { MAX_GPU_ERROR_LOGS, overlays } from './state';
 
 export interface GpuState {
@@ -46,7 +47,9 @@ export const gpuStatus = {
 type LegacyAdapter = GPUAdapter & { requestAdapterInfo?: () => Promise<GPUAdapterInfo> };
 
 async function createGPU(): Promise<GpuState> {
-  const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
+  // On battery ask for the integrated GPU (a hybrid laptop's discrete GPU would wake up and receive every decoded frame over PCIe). The device
+  // is created once, so this only reflects the state at start; plugged in or unknown keeps the fast GPU.
+  const adapter = await navigator.gpu.requestAdapter({ powerPreference: state.power === 'battery' ? 'low-power' : 'high-performance' });
   if (!adapter) throw new Error('No WebGPU adapter available');
   let info: GPUAdapterInfo | null = null;
   try {

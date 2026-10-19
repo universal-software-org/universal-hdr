@@ -48,6 +48,8 @@ export class Overlay {
   statsStamp = 0;
   aiTex = new AiTextures(); // AI upscaler feature maps (empty unless the AI upscaler is running)
   aiRanLast = false;
+  /** Model, size and media time of the frame whose network output is in `aiTex`. */
+  aiKey = '';
   lastTier: Tier = 'low'; // what Auto picked last (hysteresis); forgotten when the source size changes
   lastSrcKey = '';
   resolved: Resolved | null = null; // what the preset means right now, for the status
@@ -915,7 +917,14 @@ export class Overlay {
     }
 
     if (aiActive && ai) {
-      this.aiTex.encode(encoder, g, ai, model, this.uniformBuffer, external, easuClean, video.videoWidth, video.videoHeight);
+      // The network output only depends on the frame, the model and the clean-up output, not on the tone uniforms: a re-render of the same
+      // frame (paused video: settings, resize, seek to the same time) keeps it and only redoes the resample and the final pass.
+      // Clean-up writes a new texture every draw, so it never skips.
+      const aiKey = `${model.id}|${video.videoWidth}x${video.videoHeight}|${video.currentTime}`;
+      if (cleanActive || !this.aiRanLast || !this.aiTex.ready || aiKey !== this.aiKey) {
+        this.aiTex.encode(encoder, g, ai, model, this.uniformBuffer, external, easuClean, video.videoWidth, video.videoHeight);
+        this.aiKey = aiKey;
+      }
       this.aiTex.resample(encoder, g, ai, midView, this.uniformBuffer, external, easuClean);
     } else {
       const passA = encoder.beginRenderPass({

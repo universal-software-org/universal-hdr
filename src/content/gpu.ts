@@ -14,6 +14,8 @@ export interface GpuState {
   adapter: GPUAdapter;
   device: GPUDevice;
   module: GPUShaderModule;
+  /** Canvas format the final pass renders to: rgba16float where supported (HDR), else the preferred 8-bit format (Firefox: SDR only). */
+  canvasFormat: GPUTextureFormat;
   /** AI upscaler pipelines per network shape (`aiShape`); a shape is added by `ensureAi` (lazily, only when a model of it is wanted). */
   ai: Map<string, AiGpu>;
   aiPending: Set<string>;
@@ -76,6 +78,16 @@ async function createGPU(): Promise<GpuState> {
     throw new Error('WGSL compile error: ' + errors.map((m) => `${m.lineNum}:${m.linePos} ${m.message}`).join('; '));
   }
 
+  let canvasFormat: GPUTextureFormat = 'rgba16float';
+  try {
+    // Firefox throws on rgba16float canvases (bug 1834395): probe on a scratch canvas and fall back to the 8-bit preferred format.
+    const probe = document.createElement('canvas').getContext('webgpu');
+    probe?.configure({ device, format: canvasFormat, alphaMode: 'opaque' });
+    probe?.unconfigure();
+  } catch (_) {
+    canvasFormat = navigator.gpu.getPreferredCanvasFormat();
+  }
+
   const FRAGMENT = GPUShaderStage.FRAGMENT;
   const layoutEasu = device.createBindGroupLayout({
     label: 'uhdr-easu-layout',
@@ -132,7 +144,7 @@ async function createGPU(): Promise<GpuState> {
       label: 'uhdr-final',
       layout: device.createPipelineLayout({ bindGroupLayouts: [layoutFinal] }),
       vertex: { module, entryPoint: 'vs_main' },
-      fragment: { module, entryPoint: 'fs_final', targets: [{ format: 'rgba16float' }] },
+      fragment: { module, entryPoint: 'fs_final', targets: [{ format: canvasFormat }] },
       primitive: { topology: 'triangle-list' },
     }),
     device.createRenderPipelineAsync({
@@ -155,7 +167,7 @@ async function createGPU(): Promise<GpuState> {
   ]);
 
   const g: GpuState = {
-    adapter, device, module, ai: new Map(), aiPending: new Set(), layoutEasu, layoutFinal, layoutClean, layoutCompute, sampler,
+    adapter, device, module, canvasFormat, ai: new Map(), aiPending: new Set(), layoutEasu, layoutFinal, layoutClean, layoutCompute, sampler,
     easuPipeline, finalPipeline, cleanPipeline, histPipeline, statsPipeline,
   };
 

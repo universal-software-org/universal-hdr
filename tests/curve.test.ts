@@ -15,8 +15,8 @@ describe('HDR highlight curve', () => {
     expect(wgsl).toMatch(/yo = ys \* \(1\.0 \+ strength \* easing \* \(a1 \* pow\(yc, 2\.8\d*\) \+ \(maxHeadroom - 1\.0 - a1\) \* pow\(yc, 12\.0\d*\)\)\);/);
     expect(wgsl).toContain('let easing = 1.0 - 0.5 * ad * smoothstep(0.15, 0.5, stats[1].y);');
   });
-  it('the scene analysis counts flat, neutral, near-white cells (thresholds match the offline test)', () => {
-    expect(wgsl).toContain('if (ymin >= 0.93 && ymax - ymin <= 0.02 && spread <= 0.06) {');
+  it('the scene analysis counts flat, near-white, not strongly coloured cells (thresholds match the offline test)', () => {
+    expect(wgsl).toContain('if (ymin >= 0.93 && ymax - ymin <= 0.02 && spread <= 0.3) {');
     expect(wgsl).toContain('/ 2304.0;');
   });
   it('the old scene-adaptive pieces are gone', () => {

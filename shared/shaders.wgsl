@@ -4,7 +4,7 @@
 // Universal HDR + VSR shaders.
 // Pass 0 (fs_clean, optional): external video texture -> cleanTex at source resolution (temporal denoise, deblock, bilateral denoise).
 // Pass A (fs_easu): external video texture (or cleanTex when clean-up is on) -> rgba16float intermediate (gamma space), FSR1 EASU, Lanczos3 or bilinear.
-// Compute (cs_hist, cs_stats, optional): intermediate -> share of flat neutral near-white cells -> smoothed scene stats used by Adaptive HDR.
+// Compute (cs_hist, cs_stats, optional): intermediate -> share of flat, near-white, not strongly coloured cells -> smoothed scene stats used by Adaptive HDR.
 // Optional AI upscaler (fs_ai_* + fs_easu_ai): a small CNN (see shared/ai/models.json) on luma at source resolution -> 2x luma, which fs_easu_ai
 // resamples to the destination and swaps in for the luma of the EASU/Lanczos result (chroma is kept).
 // Pass B (fs_final): intermediate -> de-band -> RCAS -> dither -> black floor -> linearize -> Oklab grade + inverse tone map -> canvas (scRGB linear).
@@ -36,7 +36,7 @@ struct Params {
 @group(0) @binding(1) var samp: sampler;
 // binding(2) srcTex and the src_raw_dims / ext_load / ext_sample helpers come from the host prelude.
 @group(0) @binding(3) var midTex: texture_2d<f32>;
-// Scene stats written by cs_stats: [1].x = valid flag, [1].y = smoothed share of the picture that is flat, neutral, near-white
+// Scene stats written by cs_stats: [1].x = valid flag, [1].y = smoothed share of the picture that is flat, near-white and not strongly coloured
 // (UI-style white: pages, slides, subtitle boxes); [0] is unused.
 @group(0) @binding(4) var<storage, read> stats: array<vec4<f32>, 2>;
 // Source-resolution cleaned frame (read by fs_easu) and the previous cleaned frame (read by fs_clean).
@@ -1711,8 +1711,8 @@ fn gamut_fit(lab: vec3<f32>) -> vec3<f32> {
 // The expansion was fitted to the luma response of a reference SDR-to-HDR filter at 800 nits (paper white 170 and 216):
 //   gain = 1 + strength * (a1 * y^2.8 + (headroom - 1 - a1) * y^12), a1 = min(2.3, headroom - 1)
 // The first term does not grow with the headroom; the second is a short final rise that reaches the peak at SDR white.
-// Adaptive HDR (0 = off, no scene analysis) eases the whole expansion by up to 50% when a large share of the picture is flat, neutral
-// near-white (white pages, slides, UI), so those do not all jump to peak brightness. Natural bright scenes are not eased. It never
+// Adaptive HDR (0 = off, no scene analysis) eases the whole expansion by up to 50% when a large share of the picture is flat,
+// near-white and not strongly coloured (white or cream pages, slides, UI), so those do not all jump to peak brightness. Natural bright scenes are not eased. It never
 // expands more than the fixed curve.
 fn grade_and_tonemap(lin: vec3<f32>, hdrActive: bool) -> vec3<f32> {
   let sat = P.tone.w;
@@ -1835,7 +1835,7 @@ fn fs_final(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
 }
 
 // ---------------------------------------------------------------------------
-// Scene analysis (compute): share of a 64x36 grid of the intermediate that is flat, neutral, near-white UI-style white
+// Scene analysis (compute): share of a 64x36 grid of the intermediate that is flat, near-white and not strongly coloured (UI-style white)
 // (pages, slides, subtitle boxes), then smoothed. Natural bright areas (sky, clouds, a white car) are textured or tinted
 // and mostly fail the tests, so Adaptive HDR leaves them on the plain curve.
 // ---------------------------------------------------------------------------
@@ -1854,7 +1854,7 @@ fn cs_hist(@builtin(local_invocation_id) lid: vec3<u32>) {
   var found = 0u;
   for (var gy = 0u; gy < 36u; gy = gy + 1u) {
     // 4 taps per grid cell (quarter-cell offsets). The cell counts when all 4 are bright (luma >= 0.93), within 0.02 of each
-    // other in luma (flat) and the mean colour is neutral (channel spread <= 0.06).
+    // other in luma (flat) and the mean colour is not strongly coloured (channel spread <= 0.3: white, cream and paper pass, saturated colours do not).
     var ymin = 1.0;
     var ymax = 0.0;
     var mean = vec3<f32>(0.0);
@@ -1869,7 +1869,7 @@ fn cs_hist(@builtin(local_invocation_id) lid: vec3<u32>) {
       mean = mean + 0.25 * c;
     }
     let spread = max(mean.r, max(mean.g, mean.b)) - min(mean.r, min(mean.g, mean.b));
-    if (ymin >= 0.93 && ymax - ymin <= 0.02 && spread <= 0.06) {
+    if (ymin >= 0.93 && ymax - ymin <= 0.02 && spread <= 0.3) {
       found = found + 1u;
     }
   }

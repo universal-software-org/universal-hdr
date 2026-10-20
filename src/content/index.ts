@@ -1,6 +1,7 @@
 // This Source Code Form is subject to the terms of the Mozilla Public
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
+import { badgeFor, sameBadge, type Badge } from '../shared/badge';
 import type { RuntimeMessage, StatusFrame } from '../shared/types';
 import { gpuStatus } from './gpu';
 import { applyAllSettings, destroyAll, onMutations, scan } from './scanner';
@@ -38,6 +39,20 @@ function shutdown(reason: string): void {
   if (globalThis.__uhdrStatus === buildStatus) globalThis.__uhdrStatus = undefined;
 }
 
+let lastBadge: Badge | null | undefined; // undefined = nothing sent yet
+
+/** Tells the background what the toolbar badge should show for this frame (only when it changed). */
+function reportBadge(): void {
+  if (stopped) return;
+  const badge = badgeFor(buildStatus());
+  if (lastBadge !== undefined && sameBadge(badge, lastBadge)) return;
+  if (lastBadge === undefined && !badge) { lastBadge = badge; return; } // a page with no video and nothing to say stays quiet
+  lastBadge = badge;
+  try {
+    chrome.runtime.sendMessage({ type: 'uhdr-badge', badge } satisfies RuntimeMessage, () => { void chrome.runtime.lastError; });
+  } catch (_) { /* extension context invalidated */ }
+}
+
 function extensionAlive(): boolean {
   try {
     return !!chrome.runtime.id;
@@ -72,6 +87,9 @@ async function boot(): Promise<void> {
       if (stopped || area !== 'local' || !change) return;
       setStoredSettings(change.newValue);
       applyAllSettings();
+      reportBadge();
+      // The overlays pick up the new settings on their next frame, so look again shortly (instead of waiting for the next scan).
+      for (const ms of [150, 600]) setTimeout(reportBadge, ms);
     });
   } catch (_) { /* extension context invalidated */ }
 
@@ -104,7 +122,10 @@ async function boot(): Promise<void> {
   observer.observe(document.documentElement, { childList: true, subtree: true });
   scanTimer = setInterval(() => {
     if (!extensionAlive()) shutdown('extension updated or removed');
-    else scan();
+    else {
+      scan();
+      reportBadge();
+    }
   }, SCAN_INTERVAL_MS);
   scan();
 }

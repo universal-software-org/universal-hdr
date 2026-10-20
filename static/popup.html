@@ -67,11 +67,28 @@
   .bad { color: var(--bad); }
   .overlay-item { border-top: 1px solid var(--line); margin-top: 6px; padding-top: 6px; }
   .disabled { opacity: 0.45; pointer-events: none; }
+  /* a section whose own switch is off: everything but the heading and the switch row dims */
+  section.off > :not(h2):not(.switch) { opacity: 0.45; pointer-events: none; }
+  .tabs { display: flex; gap: 4px; margin: 0 0 10px; border-bottom: 1px solid var(--line); }
+  .tabs button {
+    width: auto; background: none; border: 0; border-bottom: 2px solid transparent; border-radius: 0;
+    padding: 6px 12px; color: var(--muted); font-weight: 600;
+  }
+  .tabs button:hover { color: var(--text); border-color: transparent; }
+  .tabs button[aria-selected="true"] { color: var(--text); border-bottom-color: var(--accent); }
+  .tabpanel[hidden] { display: none; }
+  a { color: var(--accent); }
 </style>
 </head>
 <body>
   <h1>Universal HDR + VSR</h1>
 
+  <div class="tabs" role="tablist">
+    <button type="button" role="tab" id="tabBtnSettings" aria-controls="tabSettings" aria-selected="true">Settings</button>
+    <button type="button" role="tab" id="tabBtnAbout" aria-controls="tabAbout" aria-selected="false">About</button>
+  </div>
+
+  <div class="tabpanel" id="tabSettings" role="tabpanel" aria-labelledby="tabBtnSettings">
   <section>
     <div class="row">
       <label class="name" for="enabled">Enabled</label>
@@ -102,7 +119,7 @@
 
   <section id="hdrSection">
     <h2>HDR</h2>
-    <div class="row">
+    <div class="row switch">
       <label class="name" for="hdr">SDR to HDR</label>
       <input type="checkbox" id="hdr">
     </div>
@@ -173,7 +190,7 @@
 
   <section id="vsrSection">
     <h2>Super Resolution</h2>
-    <div class="row">
+    <div class="row switch">
       <label class="name" for="vsr">Upscale + RCAS sharpen</label>
       <input type="checkbox" id="vsr">
     </div>
@@ -207,6 +224,21 @@
 
   <button id="reset" type="button">Reset to defaults</button>
   <div class="hint" id="saveMsg"></div>
+  </div>
+
+  <div class="tabpanel" id="tabAbout" role="tabpanel" aria-labelledby="tabBtnAbout" hidden>
+    <section>
+      <h2>About</h2>
+      <p style="margin: 0 0 6px">Universal HDR + VSR <span class="val" id="aboutVersion"></span></p>
+      <p style="margin: 0 0 6px">Created by Kenny Do</p>
+      <p class="hint" style="margin-top: 0">SDR-to-HDR inverse tone mapping and super resolution (EASU, MicroSR and small neural networks) for any HTML5 video, run on your GPU with WebGPU. Nothing leaves your computer.</p>
+    </section>
+    <section>
+      <h2>Links and licences</h2>
+      <p style="margin: 0 0 6px"><a href="https://github.com/ke-d/universal-hdr" target="_blank" rel="noopener noreferrer">Source code and issues</a></p>
+      <p class="hint" style="margin-top: 0">Mozilla Public License 2.0. Includes AMD FidelityFX FSR 1 (MIT) and ArtCNN by Artoriuz (MIT); see THIRD_PARTY_NOTICES in the source.</p>
+    </section>
+  </div>
 
   <script src="popup.js"></script>
 </body>

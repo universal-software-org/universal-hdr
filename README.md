@@ -10,6 +10,7 @@ Chrome MV3 extension: WebGPU SDR-to-HDR inverse tone mapping and FSR1-style supe
 3. **Pin it.** Click the puzzle-piece icon in Chrome's toolbar and pin Universal HDR + VSR so its popup is one click away.
 4. **Play any video** (YouTube, a streaming site, a local file in a tab). The picture is processed automatically; no reload needed.
 5. **Open the popup and check Status.** It shows whether HDR and the upscaler are active and why, if not. Chrome must be using the GPU (WebGPU) and the window must be on an HDR display.
+   The toolbar icon also carries a badge on pages with a video: its colour is the HDR state (green = HDR output active, amber = running on an SDR display, grey = the extension, the HDR switch or the site is off, or the source is already HDR; red = failed) and its text is the upscaler that is running (`LOW` is plain EASU, `LITE`, `MED`, `HIGH`, `MAX`; `OFF` when Super Resolution is off). It updates every couple of seconds. The Firefox build has no HDR output, so it shows amber.
 6. **Match your display.** Pick the Display peak preset closest to your monitor, then set SDR white equal to your OS's SDR white level (Windows: 80 + the "SDR content brightness" slider x 4 nits; the popup's HDR help explains macOS). Raise or lower HDR strength to taste.
 7. **Washed out or too dark?** Under Advanced, adjust Black floor, Saturation or Output encoding. Use "Disable on this site" for pages where you don't want it, and "Reset to defaults" to start over.
 

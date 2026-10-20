@@ -7,7 +7,7 @@ function overlay(over: Partial<OverlayStatus> = {}): OverlayStatus {
   return {
     w: 1920, h: 1080, srcW: 1280, srcH: 720, fps: 30, state: 'running',
     hdrAvailable: true, toneMapping: true, sourceHdr: false, sourceTransfer: null,
-    colorSpace: 'srgb-linear', encoding: 'linear', upscaler: 'EASU', upscalerNote: null, adaptive: 0.6, cleanup: 0.4,
+    colorSpace: 'srgb-linear', encoding: 'linear', upscaler: 'EASU', tier: 'low', hdrOn: true, vsrOn: true, upscalerNote: null, adaptive: 0.6, cleanup: 0.4,
     ...over,
   };
 }

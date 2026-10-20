@@ -6,6 +6,7 @@
 // chrome.system.display themselves. All listeners are registered at top level so the
 // MV3 service worker is woken for them.
 import type { ResolvedDisplay, RuntimeMessage } from '../shared/types';
+import { TabBadges } from './badge';
 import { safeResolve } from './display';
 
 const DEBOUNCE_MS = 250;
@@ -48,7 +49,18 @@ async function pushAllWindows(): Promise<void> {
   }
 }
 
+// Toolbar badge: colour = HDR state, text = the tier that runs (see src/shared/badge.ts). Frames report, the best one is shown.
+const badges = new TabBadges(chrome.action);
+chrome.tabs.onRemoved.addListener((tabId) => badges.forget(tabId));
+chrome.tabs.onUpdated.addListener((tabId, change) => {
+  if (change.status === 'loading') badges.forget(tabId); // a navigation: the old frames are gone, the new ones report again
+});
+
 chrome.runtime.onMessage.addListener((msg: RuntimeMessage | null | undefined, sender, sendResponse) => {
+  if (msg && msg.type === 'uhdr-badge') {
+    if (sender.tab?.id !== undefined) badges.report(sender.tab.id, sender.frameId ?? 0, msg.badge);
+    return false;
+  }
   if (!msg || msg.type !== 'uhdr-get-display') return false;
   const windowId = sender && sender.tab ? sender.tab.windowId : msg.windowId;
   if (sender && sender.tab && windowId !== undefined) lastDisplayByWindow.delete(windowId);

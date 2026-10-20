@@ -1066,6 +1066,9 @@ export class Overlay {
       encoding: this.useSrgbEncoding() ? 'sRGB curve' : 'linear',
       upscalerNote: this.upscalerNote(),
       upscaler: this.upscalerLabel(),
+      hdrOn: !!state.settings.hdr,
+      vsrOn: !!state.settings.vsr,
+      tier: this.resolved && (this.aiRanLast || this.microRanLast) ? this.resolved.tier : 'low',
       adaptive: this.uniforms[U.ADAPTIVE] as number,
       cleanup: this.uniforms[U.CLEANUP] as number,
     };

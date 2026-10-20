@@ -57,7 +57,8 @@ export interface ResolvedDisplay {
 
 export type RuntimeMessage =
   | { type: 'uhdr-get-display'; windowId?: number }
-  | { type: 'uhdr-display'; display: ResolvedDisplay | DisplayRef | null };
+  | { type: 'uhdr-display'; display: ResolvedDisplay | DisplayRef | null }
+  | { type: 'uhdr-badge'; badge: { kind: 'hdr' | 'sdr' | 'bypass' | 'off' | 'error'; text: string } | null };
 
 export interface GpuInfo {
   vendor: string;
@@ -81,6 +82,11 @@ export interface OverlayStatus {
   colorSpace: string;
   encoding: string;
   upscaler: string;
+  /** The tier that is running now (plain EASU = 'low'), for the toolbar badge. */
+  tier: string;
+  /** The HDR and Super Resolution switches (the toolbar badge shows them). */
+  hdrOn: boolean;
+  vsrOn: boolean;
   /** Why the selected upscaler is not the one running (AI pipeline build failed / video not upscaled enough), else null. */
   upscalerNote: string | null;
   adaptive: number;

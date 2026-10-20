@@ -104,6 +104,8 @@ function refreshUi(): void {
   $('siteLabel').textContent = host ? `Disable on ${host}` : 'Disable on this site';
   $('hdrSection').classList.toggle('disabled', !settings.enabled);
   $('vsrSection').classList.toggle('disabled', !settings.enabled);
+  $('hdrSection').classList.toggle('off', !getValue('hdr'));
+  $('vsrSection').classList.toggle('off', !getValue('vsr'));
 }
 
 function renderProfiles(): void {
@@ -295,7 +297,23 @@ function showPlatformHelp(): void {
   });
 }
 
+/** Settings / About tabs. */
+function bindTabs(): void {
+  const names = ['Settings', 'About'] as const;
+  const show = (name: (typeof names)[number]): void => {
+    for (const n of names) {
+      $(`tabBtn${n}`).setAttribute('aria-selected', String(n === name));
+      $(`tab${n}`).hidden = n !== name;
+    }
+  };
+  for (const n of names) $(`tabBtn${n}`).addEventListener('click', () => show(n));
+  try {
+    $('aboutVersion').textContent = `v${chrome.runtime.getManifest().version}`;
+  } catch (_) { /* not an extension page */ }
+}
+
 async function init(): Promise<void> {
+  bindTabs();
   showPlatformHelp();
   const stored = await chrome.storage.local.get(SETTINGS_KEY);
   settings = mergeSettings(stored[SETTINGS_KEY]);

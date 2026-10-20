@@ -25,4 +25,24 @@ describe('popup markup', () => {
       expect(html.match(new RegExp(`<select id="${id}"`, 'g'))?.length, id).toBe(1);
     }
   });
+
+  it('has a Settings tab and an About tab, with the About panel hidden at first', () => {
+    for (const id of ['tabBtnSettings', 'tabBtnAbout', 'tabSettings', 'tabAbout', 'aboutVersion']) {
+      expect(html.match(new RegExp(`id="${id}"`, 'g'))?.length, id).toBe(1);
+    }
+    expect(html).toMatch(/id="tabAbout"[^>]*hidden/);
+    expect(html).not.toMatch(/id="tabSettings"[^>]*hidden/);
+    // the settings controls and the status panel live in the Settings tab, before the About panel
+    const about = html.indexOf('id="tabAbout"');
+    for (const id of ['enabled', 'hdr', 'vsr', 'status', 'reset']) expect(html.indexOf(`id="${id}"`), id).toBeLessThan(about);
+  });
+
+  it('the HDR and Super Resolution switches sit in a .switch row of their own section (they stay usable when the section dims)', () => {
+    for (const [sec, id] of [['hdrSection', 'hdr'], ['vsrSection', 'vsr']]) {
+      const start = html.indexOf(`id="${sec}"`);
+      const row = html.slice(start).match(/<div class="row switch">[\s\S]*?<\/div>/)?.[0] ?? '';
+      expect(row, sec).toContain(`id="${id}"`);
+    }
+    expect(html).toMatch(/section\.off > :not\(h2\):not\(\.switch\)/);
+  });
 });

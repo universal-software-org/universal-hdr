@@ -31,10 +31,18 @@ The preset rows add each preset's gain over HDR (one run) to HDR's +5.9 W (anoth
 ## Tried, did not help
 
 - **Compute-shader network (fused layers):** tried as a prototype for Medium (all four layers in one dispatch per 16x16 tile, features kept in workgroup memory as packed fp16, output identical to the four-pass version). It was slightly slower (1.06 ms against 0.89 ms per 1080p frame) and took minutes to compile with FXC: the network is limited by arithmetic, not memory traffic, and tiling recomputes the overlapping borders (about 1.4x the work). Not pursued. Power of the network alone tracks its GPU time (measured with the passes run at 30 fps outside the browser), so only less work per frame helps: a smaller network, fewer frames, or faster math.
+- **fp16 network (`shader-f16`):** built and measured on an Intel integrated GPU (the WGSL layer passes in half precision, weights packed two halves per word, feature maps still `rgba16float`; output within 0.001 of the reference). Package power over HDR with the upscaler off, three paired runs with the order alternated:
+
+  | Tier | fp32 | fp16 | Graphics power, fp32 to fp16 |
+  |---|---|---|---|
+  | Medium | +2.0 to +2.3 W | +1.8 to +2.4 W | 3.0 to 3.0 W |
+  | High | +5.7 to +5.9 W | +5.0 to +5.7 W | 6.6 to 6.0 W |
+  | Max | +14.2 W | +14.3 W | 15.1 to 15.1 W |
+
+  Only High moved, by about 0.5 W (about 9% of its graphics power), close to the 0.5 to 1.3 W noise of a run. It also needs a second shader module (about 130 KB more in the content script), and the Max pipelines took 7.5 s to build with fp16 against 0.9 s. Dropped. Untested on AMD and Apple GPUs, where fp16 may help more.
 
 ## Not done
 
-- **`shader-f16`:** ordinary fp16 math runs at fp32 rate on many desktop GPUs, so there is little to gain there, and the weights blob layout would need a repack plus a second shader module. It may help on other GPUs; untested.
 - **Fusing the upscale and final pass:** the two passes cost +2.6 W together, so fusing would save about 1 W at best, and only with adaptive HDR and the network off.
 
 ## Caveats

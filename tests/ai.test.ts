@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
-  AI_MAX_VEC4S, AI_MIN_SCALE, AI_MODELS, DEFAULT_AI_MODEL, PRESET_MODELS, aiModel, aiPasses, aiShape, aiVec4s, aiWanted, decodeWeights, resolvePreset, upscalerStatus,
+  AI_HALF_U32S, AI_MAX_VEC4S, AI_MIN_SCALE, AI_MODELS, DEFAULT_AI_MODEL, PRESET_MODELS, aiModel, aiPasses, aiShape, aiVec4s, aiWanted, decodeWeights, packHalfWeights, resolvePreset, toHalfBits, upscalerStatus,
 } from '../src/content/aimath';
 
 const blobOf = (file: string) => readFileSync(new URL(`../shared/ai/${file}`, import.meta.url));
@@ -37,6 +37,45 @@ describe('AI models', () => {
     expect(wgsl).toContain(`var<uniform> aiw: array<vec4<f32>, ${AI_MAX_VEC4S}>`);
     for (const m of AI_MODELS) {
       for (let k = 0; k < aiPasses(m); k++) expect(wgsl, `${m.id} l${k}`).toContain(`fn fs_ai_${aiShape(m)}_l${k}(`);
+    }
+  });
+});
+
+describe('fp16 weights', () => {
+  const half = (x: number) => { const a = new Float16Array(1); a[0] = x; return new Uint16Array(a.buffer)[0]!; };
+
+  it('toHalfBits matches the platform half-float rounding, including subnormals, ties, overflow and specials', () => {
+    const values = [0, -0, 1, -1, 0.5, 0.1, 1 / 3, 65504, 65519.9, 65520, 70000, 6.1e-5, 6.0e-5, 5.96e-8, 2.98e-8, 2.99e-8, 1e-9, 1.0009765625, 1.00048828125, 1.0014648437, NaN, Infinity, -Infinity];
+    let seed = 12345;
+    const rnd = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 2 ** 32; };
+    for (let i = 0; i < 20000; i++) values.push((rnd() - 0.5) * 2 * 10 ** (rnd() * 12 - 8));
+    for (const v of values) {
+      const got = toHalfBits(v), want = half(Math.fround(v)); // the weights are f32 values: no double rounding to compare
+      if (Number.isNaN(v)) expect(got & 0x7c00).toBe(0x7c00);
+      else expect(got, String(v)).toBe(want);
+    }
+  });
+
+  it('packs two halves per word, low first, so vec4 i of the blob is at word 2i of the u32 array', () => {
+    const w = new Float32Array(AI_MAX_VEC4S * 4);
+    w[8] = 1; w[9] = -2; w[10] = 0.5; w[11] = 4; // vec4 2 = element 1, xy
+    w[12] = 3; // vec4 3 = element 1, zw
+    const p = packHalfWeights(w);
+    expect(p.length).toBe(AI_HALF_U32S);
+    expect(p[4]).toBe((half(1) | (half(-2) << 16)) >>> 0);
+    expect(p[5]).toBe((half(0.5) | (half(4) << 16)) >>> 0);
+    expect(p[6]).toBe(half(3));
+  });
+
+  it('the generated fp16 section has the same entry points as the fp32 one and an array that fits every blob', () => {
+    const f32 = readFileSync(new URL('../shared/shaders.wgsl', import.meta.url), 'utf8');
+    const f16 = readFileSync(new URL('../shared/shaders_ai_f16.wgsl', import.meta.url), 'utf8');
+    expect(f16).toContain(`array<vec4<u32>, ${AI_HALF_U32S / 4}>`);
+    for (const m of AI_MODELS) {
+      for (let k = 0; k < aiPasses(m); k++) {
+        expect(f16, `${m.id} l${k}`).toContain(`fn fs_ai_${aiShape(m)}_l${k}(`);
+        expect(f32).toContain(`fn fs_ai_${aiShape(m)}_l${k}(`);
+      }
     }
   });
 });

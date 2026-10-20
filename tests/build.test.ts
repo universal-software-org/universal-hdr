@@ -20,15 +20,23 @@ describe('dist/', () => {
     }
   });
 
-  it('content.js embeds the exact WGSL (web prelude first, then shared shaders)', () => {
+  it('content.js embeds the exact WGSL (web prelude first, then shared shaders) and its fp16 variant', () => {
     const wgsl = fs.readFileSync(path.join(root, 'shared/prelude_web.wgsl'), 'utf8')
       + fs.readFileSync(path.join(root, 'shared/shaders.wgsl'), 'utf8');
     const content = read('content.js');
-    // esbuild emits the string as a double-quoted JSON-escaped literal: decode it and compare exactly.
-    const m = /var \w*wgsl\w* = ("(?:[^"\\\n]|\\.)*");/.exec(content);
-    expect(m, 'WGSL string literal not found').not.toBeNull();
-    expect(JSON.parse((m as RegExpExecArray)[1] as string)).toBe(wgsl);
+    // esbuild emits the strings as double-quoted JSON-escaped literals: decode them and compare exactly.
+    const literal = (name: string) => {
+      const m = new RegExp(`var ${name} = ("(?:[^"\\\\\\n]|\\\\.)*");`).exec(content);
+      expect(m, `${name} string literal not found`).not.toBeNull();
+      return JSON.parse((m as RegExpExecArray)[1] as string) as string;
+    };
+    expect(literal('virtual_wgsl_default')).toBe(wgsl);
     expect(wgsl.includes('// Web host prelude')).toBe(true);
+    const f16 = literal('virtual_wgsl_f16_default');
+    const section = (s: string) => s.slice(s.indexOf('// AI_BEGIN'), s.indexOf('// AI_END\n') + '// AI_END\n'.length);
+    expect(f16.startsWith('enable f16;\n')).toBe(true);
+    expect(section(f16)).toBe(fs.readFileSync(path.join(root, 'shared/shaders_ai_f16.wgsl'), 'utf8'));
+    expect(f16.replace(section(f16), '').replace('enable f16;\n', '')).toBe(wgsl.replace(section(wgsl), ''));
   });
 
   it('content.js has no unresolved virtual module import (esbuild leaves only a path comment)', () => {

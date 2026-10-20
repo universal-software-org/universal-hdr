@@ -28,20 +28,32 @@ export function readWgsl() {
   return rd('shared/prelude_web.wgsl') + rd('shared/shaders.wgsl');
 }
 
+/**
+ * The fp16 variant of the module (the AI section from shared/shaders_ai_f16.wgsl instead of the one in shaders.wgsl, `enable f16;` first), used when the
+ * adapter has `shader-f16`. UHDR_NO_F16=1 leaves it empty (a build without the fp16 path, for A/B power tests).
+ */
+export function readWgslF16() {
+  if (process.env.UHDR_NO_F16) return '';
+  const shaders = rd('shared/shaders.wgsl');
+  const end = '// AI_END\n';
+  return 'enable f16;\n' + rd('shared/prelude_web.wgsl') + shaders.slice(0, shaders.indexOf('// AI_BEGIN')) + rd('shared/shaders_ai_f16.wgsl')
+    + shaders.slice(shaders.indexOf(end) + end.length);
+}
+
 /** { model id: base64 of its weight blob } for every network in shared/ai/models.json. */
 export function readAiWeightsBase64() {
   const models = JSON.parse(fs.readFileSync(path.join(root, 'shared/ai/models.json'), 'utf8')).models;
   return Object.fromEntries(models.map((m) => [m.id, fs.readFileSync(path.join(root, 'shared/ai', m.file)).toString('base64')]));
 }
 
-// Resolves `import WGSL from 'virtual:wgsl'` to the shader source as a string constant, and
+// Resolves `import WGSL from 'virtual:wgsl'` (and 'virtual:wgsl-f16') to the shader source as a string constant, and
 // `import W from 'virtual:ai-weights'` to { model id: weight blob as a base64 string } (shared/ai/models.json).
 const wgslPlugin = {
   name: 'virtual-wgsl',
   setup(b) {
-    b.onResolve({ filter: /^virtual:(wgsl|ai-weights)$/ }, (a) => ({ path: a.path, namespace: 'uhdr-virtual' }));
+    b.onResolve({ filter: /^virtual:(wgsl|wgsl-f16|ai-weights)$/ }, (a) => ({ path: a.path, namespace: 'uhdr-virtual' }));
     b.onLoad({ filter: /.*/, namespace: 'uhdr-virtual' }, (a) => ({
-      contents: `export default ${JSON.stringify(a.path === 'virtual:wgsl' ? readWgsl() : readAiWeightsBase64())};`,
+      contents: `export default ${JSON.stringify(a.path === 'virtual:wgsl' ? readWgsl() : a.path === 'virtual:wgsl-f16' ? readWgslF16() : readAiWeightsBase64())};`,
       loader: 'js',
     }));
   },

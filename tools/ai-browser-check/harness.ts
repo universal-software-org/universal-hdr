@@ -2,6 +2,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 import WGSL from 'virtual:wgsl';
+import WGSL_F16 from 'virtual:wgsl-f16';
 import golden from '../../shared/ai/golden.json';
 import { AiTextures, createAiGpu } from '../../src/content/ai';
 import type { AiGpu } from '../../src/content/ai';
@@ -39,12 +40,21 @@ async function main() {
   const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
   if (!adapter) throw new Error('no adapter');
   log('adapter: ' + JSON.stringify({ v: adapter.info.vendor, a: adapter.info.architecture, d: adapter.info.description }));
-  const device = await adapter.requestDevice();
+  const hasF16 = adapter.features.has('shader-f16');
+  log('shader-f16: ' + hasF16);
+  const device = await adapter.requestDevice(hasF16 ? { requiredFeatures: ['shader-f16'] } : undefined);
   device.addEventListener('uncapturederror', (e) => log('UNCAPTURED: ' + e.error.message));
   const module = device.createShaderModule({ label: 'uhdr', code: WGSL });
   const info = await module.getCompilationInfo();
   for (const m of info.messages) log(`wgsl ${m.type} ${m.lineNum}:${m.linePos} ${m.message}`);
   if (info.messages.some((m) => m.type === 'error')) throw new Error('WGSL compile error');
+  let moduleF16: GPUShaderModule | null = null;
+  if (hasF16) {
+    moduleF16 = device.createShaderModule({ label: 'uhdr-f16', code: WGSL_F16 });
+    const info16 = await moduleF16.getCompilationInfo();
+    for (const m of info16.messages) log(`wgsl(f16) ${m.type} ${m.lineNum}:${m.linePos} ${m.message}`);
+    if (info16.messages.some((m) => m.type === 'error')) throw new Error('WGSL (f16) compile error');
+  }
   const sampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear', addressModeU: 'clamp-to-edge', addressModeV: 'clamp-to-edge' });
   const g = { device, sampler } as never;
   const dummy = device.createTexture({ size: [1, 1], format: 'rgba16float', usage: GPUTextureUsage.TEXTURE_BINDING }).createView();
@@ -70,7 +80,8 @@ async function main() {
     let ms = 0;
     if (iters > 0) {
       const t = performance.now();
-      for (let i = 0; i < iters; i++) { submit(); await device.queue.onSubmittedWorkDone(); }
+      for (let i = 0; i < iters; i++) { submit(); if (i % 10 === 9) await device.queue.onSubmittedWorkDone(); } // batched: closer to GPU time than waiting per frame
+      await device.queue.onSubmittedWorkDone();
       ms = (performance.now() - t) / iters;
     }
     return { target, ms, frame };
@@ -78,14 +89,16 @@ async function main() {
 
   // Per model: correctness vs numpy golden values (gray image, exact 2x => output gray = doubled luma), then timing at 1080p -> 4K.
   // Models of one shape share their pipelines (like the extension does), so only the first one of a shape pays for the build.
-  const shapes = new Map<string, AiGpu>();
   const big = testLuma(1920, 1080);
   let worst = 0;
+  for (const half of hasF16 ? [false, true] : [false]) {
+  const shapes = new Map<string, AiGpu>();
+  log(half ? '--- fp16 module ---' : '--- fp32 module ---');
   for (const model of AI_MODELS) {
     const t0 = performance.now();
     let ai = shapes.get(aiShape(model));
     if (!ai) {
-      ai = await createAiGpu(device, module, model);
+      ai = await createAiGpu(device, module, model, half ? moduleF16 : null);
       shapes.set(aiShape(model), ai);
       log(`${aiShape(model)}: pipelines created in ${(performance.now() - t0).toFixed(0)} ms`);
     }
@@ -108,8 +121,9 @@ async function main() {
       err = Math.max(err, Math.abs(f16(y! * bpr + x! * 8) - want!));
     }
     worst = Math.max(worst, err);
-    const r = await run(ai, model, 1920, 1080, 3840, 2160, big, 20);
-    log(`${model.name.padEnd(10)} golden max err ${err.toFixed(5)}, ${r.ms.toFixed(2)} ms/frame 1920x1080 -> 3840x2160 (includes importExternalTexture + readiness wait)`);
+    const r = await run(ai, model, 1920, 1080, 3840, 2160, big, 100);
+    log(`${half ? 'f16' : 'f32'} ${model.name.padEnd(10)} golden max err ${err.toFixed(5)}, ${r.ms.toFixed(2)} ms/frame 1920x1080 -> 3840x2160 (includes importExternalTexture + readiness wait)`);
+  }
   }
   log(`GOLDEN_MAX_ERR ${worst.toFixed(5)}`);
 }

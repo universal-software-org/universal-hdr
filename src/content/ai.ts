@@ -7,7 +7,7 @@
 // See shared/shaders.wgsl (fs_ai_*) for the networks. Pipelines are per network shape; switching between models of one shape only
 // rewrites the weights buffer.
 import WEIGHTS from 'virtual:ai-weights';
-import { AI_MAX_VEC4S, aiGroups, aiShape, decodeWeights } from './aimath';
+import { AI_HALF_U32S, AI_MAX_VEC4S, aiGroups, aiShape, decodeWeights, packHalfWeights } from './aimath';
 import type { AiModel } from './aimath';
 import type { GpuState } from './gpu';
 
@@ -24,6 +24,8 @@ export interface AiGpu {
   layoutLast: GPUBindGroupLayout;
   layoutResample: GPUBindGroupLayout;
   weights: GPUBuffer;
+  /** fp16 variant (shader-f16): the layer passes come from the fp16 module and `weights` holds packed halves. */
+  half: boolean;
   /** Id of the model whose weights are in `weights`. */
   loaded: string;
   l0: GPURenderPipeline;
@@ -32,20 +34,23 @@ export interface AiGpu {
   resample: GPURenderPipeline;
 }
 
-function weightsOf(model: AiModel): Float32Array {
+function weightsOf(model: AiModel, half: boolean): Float32Array | Uint32Array {
   const b64 = WEIGHTS[model.id];
   if (!b64) throw new Error(`AI weights for ${model.id} are not bundled`);
-  return decodeWeights(b64, model);
+  const w = decodeWeights(b64, model);
+  return half ? packHalfWeights(w) : w;
 }
 
 /** Makes `ai` run `model` (same shape): uploads its weights unless they are already there. */
 export function setAiModel(device: GPUDevice, ai: AiGpu, model: AiModel): void {
   if (ai.loaded === model.id) return;
-  device.queue.writeBuffer(ai.weights, 0, weightsOf(model));
+  device.queue.writeBuffer(ai.weights, 0, weightsOf(model, ai.half));
   ai.loaded = model.id;
 }
 
-export async function createAiGpu(device: GPUDevice, module: GPUShaderModule, model: AiModel): Promise<AiGpu> {
+/** `moduleHalf` (the fp16 variant of `module`, needs the `shader-f16` device feature) runs the layer passes in fp16 when given. */
+export async function createAiGpu(device: GPUDevice, module: GPUShaderModule, model: AiModel, moduleHalf: GPUShaderModule | null = null): Promise<AiGpu> {
+  const half = moduleHalf !== null;
   const F = GPUShaderStage.FRAGMENT;
   const g = aiGroups(model);
   const shape = aiShape(model);
@@ -83,17 +88,18 @@ export async function createAiGpu(device: GPUDevice, module: GPUShaderModule, mo
 
   const weights = device.createBuffer({
     label: 'uhdr-ai-weights',
-    size: AI_MAX_VEC4S * 16,
+    size: half ? AI_HALF_U32S * 4 : AI_MAX_VEC4S * 16,
     usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
   });
-  device.queue.writeBuffer(weights, 0, weightsOf(model));
+  device.queue.writeBuffer(weights, 0, weightsOf(model, half));
 
-  const pipeline = (label: string, layout: GPUBindGroupLayout, entryPoint: string, targets: number) =>
+  // The resample pass is the same in both variants; the layer passes use the fp16 module when there is one.
+  const pipeline = (label: string, layout: GPUBindGroupLayout, entryPoint: string, targets: number, m: GPUShaderModule = moduleHalf ?? module) =>
     device.createRenderPipelineAsync({
       label,
       layout: device.createPipelineLayout({ bindGroupLayouts: [layout] }),
-      vertex: { module, entryPoint: 'vs_main' },
-      fragment: { module, entryPoint, targets: Array.from({ length: targets }, () => ({ format: FEATURE })) },
+      vertex: { module: m, entryPoint: 'vs_main' },
+      fragment: { module: m, entryPoint, targets: Array.from({ length: targets }, () => ({ format: FEATURE })) },
       primitive: { topology: 'triangle-list' },
     });
   const entry = (k: number) => `fs_ai_${shape}_l${k}`;
@@ -101,9 +107,9 @@ export async function createAiGpu(device: GPUDevice, module: GPUShaderModule, mo
     pipeline('uhdr-ai-l0', layoutL0, entry(0), g),
     Promise.all(Array.from({ length: model.mid + 1 }, (_, i) => pipeline(`uhdr-ai-l${i + 1}`, layoutHidden, entry(i + 1), g))),
     pipeline('uhdr-ai-last', layoutLast, entry(model.mid + 2), 1),
-    pipeline('uhdr-ai-resample', layoutResample, 'fs_easu_ai', 1),
+    pipeline('uhdr-ai-resample', layoutResample, 'fs_easu_ai', 1, module),
   ]);
-  return { shape, groups: g, layoutL0, layoutHidden, layoutLast, layoutResample, weights, loaded: model.id, l0, hidden, last, resample };
+  return { shape, groups: g, layoutL0, layoutHidden, layoutLast, layoutResample, weights, half, loaded: model.id, l0, hidden, last, resample };
 }
 
 function pass(encoder: GPUCommandEncoder, targets: GPUTextureView[], pipeline: GPURenderPipeline, bindGroup: GPUBindGroup): void {

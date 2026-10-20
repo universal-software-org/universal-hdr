@@ -2,6 +2,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 import WGSL from 'virtual:wgsl';
+import WGSL_F16 from 'virtual:wgsl-f16';
 import { errMessage } from '../shared/errors';
 import type { GpuInfo } from '../shared/types';
 import { createAiGpu } from './ai';
@@ -15,6 +16,8 @@ export interface GpuState {
   adapter: GPUAdapter;
   device: GPUDevice;
   module: GPUShaderModule;
+  /** The fp16 variant of the module (only when the device has `shader-f16`); the AI layer passes use it. */
+  moduleF16: GPUShaderModule | null;
   /** Canvas format the final pass renders to: rgba16float where supported (HDR), else the preferred 8-bit format (Firefox: SDR only). */
   canvasFormat: GPUTextureFormat;
   /** AI upscaler pipelines per network shape (`aiShape`); a shape is added by `ensureAi` (lazily, only when a model of it is wanted). */
@@ -66,7 +69,8 @@ async function createGPU(): Promise<GpuState> {
       }
     : { vendor: '', architecture: '', device: '', description: '' };
 
-  const device = await adapter.requestDevice();
+  const f16 = adapter.features.has('shader-f16') && WGSL_F16 !== '';
+  const device = await adapter.requestDevice(f16 ? { requiredFeatures: ['shader-f16'] } : undefined);
   let errorLogs = 0;
   device.addEventListener('uncapturederror', (ev) => {
     if (errorLogs >= MAX_GPU_ERROR_LOGS) return;
@@ -79,6 +83,14 @@ async function createGPU(): Promise<GpuState> {
   const errors = compilation.messages.filter((m) => m.type === 'error');
   if (errors.length) {
     throw new Error('WGSL compile error: ' + errors.map((m) => `${m.lineNum}:${m.linePos} ${m.message}`).join('; '));
+  }
+
+  let moduleF16: GPUShaderModule | null = null;
+  if (f16) {
+    const candidate = device.createShaderModule({ label: 'uhdr-f16', code: WGSL_F16 });
+    const msgs = (await candidate.getCompilationInfo()).messages.filter((m) => m.type === 'error');
+    if (msgs.length) console.warn('[Universal HDR] fp16 shaders unavailable, using fp32:', msgs.map((m) => `${m.lineNum}:${m.linePos} ${m.message}`).join('; '));
+    else moduleF16 = candidate;
   }
 
   let canvasFormat: GPUTextureFormat = 'rgba16float';
@@ -170,7 +182,7 @@ async function createGPU(): Promise<GpuState> {
   ]);
 
   const g: GpuState = {
-    adapter, device, module, canvasFormat, ai: new Map(), aiPending: new Set(), layoutEasu, layoutFinal, layoutClean, layoutCompute, sampler,
+    adapter, device, module, moduleF16, canvasFormat, ai: new Map(), aiPending: new Set(), layoutEasu, layoutFinal, layoutClean, layoutCompute, sampler,
     easuPipeline, finalPipeline, cleanPipeline, histPipeline, statsPipeline,
   };
 
@@ -210,7 +222,7 @@ export function ensureAi(g: GpuState, model: AiModel): Promise<void> {
   const shape = aiShape(model);
   if (g.ai.has(shape) || g.aiPending.has(shape)) return Promise.resolve();
   g.aiPending.add(shape);
-  return createAiGpu(g.device, g.module, model).then(
+  return createAiGpu(g.device, g.module, model, g.moduleF16).then(
     (ai) => {
       g.ai.set(shape, ai);
       g.aiPending.delete(shape);

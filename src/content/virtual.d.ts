@@ -7,6 +7,12 @@ declare module 'virtual:wgsl' {
   export default WGSL;
 }
 
+// The fp16 variant of the module (empty in a build without it); needs the `shader-f16` device feature.
+declare module 'virtual:wgsl-f16' {
+  const WGSL_F16: string;
+  export default WGSL_F16;
+}
+
 // The AI upscaler weight blobs (shared/ai/models.json), base64 encoded, by model id.
 declare module 'virtual:ai-weights' {
   const WEIGHTS: Record<string, string>;

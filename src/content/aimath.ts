@@ -28,6 +28,8 @@ export const DEFAULT_AI_MODEL: string = modelList.default;
 export const PRESET_MODELS: Readonly<Record<'medium' | 'high' | 'max', string>> = modelList.presets;
 /** Size of the weights uniform array in the shader (the largest blob); smaller blobs are padded. Must match shared/shaders.wgsl. */
 export const AI_MAX_VEC4S = 3085;
+/** The fp16 weights buffer has two blob vec4s per 16-byte uniform element: `AI_HALF_U32S` words. */
+export const AI_HALF_U32S = Math.ceil(AI_MAX_VEC4S / 2) * 4;
 /** The network doubles the luma, so it only runs when the picture is scaled up clearly (same 1.3x as mpv's ArtCNN shaders). */
 export const AI_MIN_SCALE = 1.3;
 /** Auto skips the network from this visible source height up: 1440p and above only needs the plain upscale (the work grows with the source pixels). */
@@ -59,6 +61,42 @@ export function decodeWeights(b64: string, model: AiModel): Float32Array {
   const dv = new DataView(bytes.buffer);
   const out = new Float32Array(AI_MAX_VEC4S * 4);
   for (let i = 0; i < bytes.length / 4; i++) out[i] = dv.getFloat32(i * 4, true);
+  return out;
+}
+
+const f32Scratch = new Float32Array(1);
+const u32Scratch = new Uint32Array(f32Scratch.buffer);
+
+/** IEEE half-precision bits of `x` (round to nearest even; overflow gives infinity). */
+export function toHalfBits(x: number): number {
+  f32Scratch[0] = x;
+  const b = u32Scratch[0]!;
+  const sign = (b >>> 16) & 0x8000;
+  let exp = (b >>> 23) & 0xff;
+  let man = b & 0x7fffff;
+  if (exp === 0xff) return sign | 0x7c00 | (man ? 0x200 : 0);
+  exp = exp - 127 + 15;
+  if (exp >= 0x1f) return sign | 0x7c00;
+  if (exp <= 0) { // subnormal half, or zero
+    if (exp < -10) return sign;
+    man |= 0x800000;
+    const shift = 14 - exp;
+    let h = man >>> shift;
+    const rem = man & ((1 << shift) - 1);
+    const halfway = 1 << (shift - 1);
+    if (rem > halfway || (rem === halfway && (h & 1))) h += 1;
+    return sign | h;
+  }
+  let h = (exp << 10) | (man >>> 13);
+  const rem = man & 0x1fff;
+  if (rem > 0x1000 || (rem === 0x1000 && (h & 1))) h += 1; // a carry into the exponent is the right result
+  return sign | h;
+}
+
+/** The weights as the fp16 shader reads them (shaders_ai_f16.wgsl `aiv`): two halves per u32, low half first. */
+export function packHalfWeights(w: Float32Array): Uint32Array {
+  const out = new Uint32Array(AI_HALF_U32S);
+  for (let k = 0; k < out.length; k++) out[k] = ((toHalfBits(w[2 * k] ?? 0) | (toHalfBits(w[2 * k + 1] ?? 0) << 16)) >>> 0);
   return out;
 }
 

@@ -80,13 +80,13 @@ and fall back to EASU while their pipelines build. Preset -> model is `presets` 
 | Preset | Model | Cost vs Max | Passes | Expected gain over Low at 1.4x | at 2x | at 3x |
 |---|---|---|---|---|---|---|
 | Low | none (EASU) | about 0 | 1 | 0 | 0 | 0 |
-| Medium | R-C1F8 | 12% | 4 | +0.48 / +1.02 | +0.13 / +0.39 | +0.20 / +0.51 |
+| Medium | R-C1F8 | 12% | 4 | +0.50 / +1.08 | +0.15 / +0.45 | +0.21 / +0.57 |
 | High | R-C2F12 | 36% | 5 | +0.69 / +1.47 | +0.28 / +0.74 | +0.39 / +0.97 |
 | Max | ArtCNN DS | 100% | 7 | +0.82 / +1.67 | +0.27 / +0.52 | +0.54 / +1.34 |
 
 Gain is luma PSNR in dB against the original after a real x264 encode, mean over nine content types, shown as *compressed video (CRF 28; text pages CRF 23) / clean video (CRF 14)*,
 from an offline upscale-factor test (one clip per source, so differences under about 0.2 dB per content type are noise). It is much larger on text, screen recordings and
-news-like footage (Medium / High / Max at 1.4x, compressed: +1.35 / +1.83 / +2.16 dB) and about zero on compressed live action, sports and nature. PSNR flatters sharpening: it does not say how
+news-like footage (Medium / High / Max at 1.4x, compressed: +1.37 / +1.83 / +2.16 dB) and about zero on compressed live action, sports and nature. PSNR flatters sharpening: it does not say how
 the picture looks with RCAS on top. At 2x on clean footage Max trails the older neutral ArtCNN (+0.52 vs +1.01).
 
 **Auto** (`resolvePreset` in `src/content/aimath.ts`) decides per video and never picks Max: Low (EASU) when barely scaled (1.3x or less); on battery Medium below 2x and Low from 2x up

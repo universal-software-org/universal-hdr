@@ -27,11 +27,14 @@ Watts over the extension being off (plain `<video>`).
 
 The preset rows add each preset's gain over HDR (one run) to HDR's +5.9 W (another run), so they carry about 1 to 2 W of error. The cost does not grow smoothly with network size: a light network can stay at the GPU's idle clocks, while a heavier one pushes it to boost clocks, which is why Medium is much cheaper than High.
 
+## Tried, did not help
+
+- **Compute-shader network (fused layers):** tried as a prototype for Medium (all four layers in one dispatch per 16x16 tile, features kept in workgroup memory as packed fp16, output identical to the four-pass version). It was slightly slower (1.06 ms against 0.89 ms per 1080p frame) and took minutes to compile with FXC: the network is limited by arithmetic, not memory traffic, and tiling recomputes the overlapping borders (about 1.4x the work). Not pursued. Power of the network alone tracks its GPU time (measured with the passes run at 30 fps outside the browser), so only less work per frame helps: a smaller network, fewer frames, or faster math.
+
 ## Not done
 
 - **`shader-f16`:** ordinary fp16 math runs at fp32 rate on many desktop GPUs, so there is little to gain there, and the weights blob layout would need a repack plus a second shader module. It may help on other GPUs; untested.
 - **Fusing the upscale and final pass:** the two passes cost +2.6 W together, so fusing would save about 1 W at best, and only with adaptive HDR and the network off.
-- **Compute-shader network (shared-memory tiling or fused layers):** the likely lever for the network's own cost; a large job, not started.
 
 ## Caveats
 

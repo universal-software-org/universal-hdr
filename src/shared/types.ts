@@ -4,8 +4,8 @@
 // Types shared by the content script (producer), popup (consumer) and background worker.
 
 export type Encoding = 'auto' | 'srgb' | 'linear';
-/** Upscaling quality: 'auto' picks from the upscale factor, the video's pixel rate and the power state; 'low' is plain EASU, 'medium' / 'high' / 'max' run a neural net. */
-export type Preset = 'auto' | 'low' | 'medium' | 'high' | 'max';
+/** Upscaling quality: 'auto' picks from the upscale factor, the video's pixel rate and the power state; 'low' is plain EASU, 'lite' is the one-pass MicroSR kernel predictor in place of EASU, 'medium' / 'high' / 'max' run a neural net. */
+export type Preset = 'auto' | 'low' | 'lite' | 'medium' | 'high' | 'max';
 
 export interface Settings {
   enabled: boolean;

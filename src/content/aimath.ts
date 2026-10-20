@@ -4,6 +4,9 @@
 // Pure helpers for the AI upscaler (no GPU, no virtual modules, so they are unit-testable).
 import modelList from '../../shared/ai/models.json';
 import type { Preset } from '../shared/types';
+import { AUTO_TIERS, pickTier, type PowerState, type Tier } from './autotable';
+
+export type { PowerState, Tier };
 
 export interface AiModel {
   id: string;
@@ -21,17 +24,27 @@ export interface AiModel {
   allRelu?: boolean;
 }
 
+/** A MicroSR-1Pass kernel predictor (shared/ai/models.json "micro"): one fragment pass in place of EASU, see scripts/gen-ai-wgsl.py. */
+export interface MicroModel {
+  id: string;
+  name: string;
+  /** Weight blob in shared/ai. */
+  file: string;
+  /** Hidden width (a multiple of 4); the shader entry point is fs_easu_micro_<hid>. */
+  hid: number;
+}
+
 /** The networks in shared/ai/models.json. */
 export const AI_MODELS: readonly AiModel[] = modelList.models;
 export const DEFAULT_AI_MODEL: string = modelList.default;
 /** Model per AI preset (shared/ai/models.json); Low is plain EASU and has none. */
 export const PRESET_MODELS: Readonly<Record<'medium' | 'high' | 'max', string>> = modelList.presets;
+/** The MicroSR net the Lite preset runs. */
+export const MICRO_MODEL: MicroModel = modelList.micro[0]!;
 /** Size of the weights uniform array in the shader (the largest blob); smaller blobs are padded. Must match shared/shaders.wgsl. */
 export const AI_MAX_VEC4S = 3085;
 /** The network doubles the luma, so it only runs when the picture is scaled up clearly (same 1.3x as mpv's ArtCNN shaders). */
 export const AI_MIN_SCALE = 1.3;
-/** Auto skips the network from this visible source height up: 1440p and above only needs the plain upscale (the work grows with the source pixels). */
-export const AUTO_MAX_SRC_HEIGHT = 1440;
 
 /** The model with this id, or the default one for an unknown id (e.g. a setting saved by a newer version). */
 export function aiModel(id: string): AiModel {
@@ -50,6 +63,24 @@ export const aiVec4s = (m: AiModel): number => {
 /** Shader entry point suffix: fs_ai_<shape>_l<k>. Models of one shape share their pipelines. */
 export const aiShape = (m: AiModel): string => `c${m.ch}m${m.mid}${m.residual ? 'r' : ''}${m.allRelu ? 'a' : ''}`;
 
+/** Blob size of a MicroSR net in vec4s (g = hid / 4): L1 20g + g, L2 4g^2 + g, L3 16g + 4. */
+export const microVec4s = (m: MicroModel): number => {
+  const g = m.hid / 4;
+  return 4 * g * g + 38 * g + 4;
+};
+
+/** Decodes the base64 blob of a MicroSR net into the array uploaded as the weights uniform buffer (padded to AI_MAX_VEC4S, like the networks). */
+export function decodeMicroWeights(b64: string, model: MicroModel): Float32Array {
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  if (bytes.length !== microVec4s(model) * 16) throw new Error(`MicroSR weights ${model.id}: ${bytes.length} bytes, expected ${microVec4s(model) * 16}`);
+  const dv = new DataView(bytes.buffer);
+  const out = new Float32Array(AI_MAX_VEC4S * 4);
+  for (let i = 0; i < bytes.length / 4; i++) out[i] = dv.getFloat32(i * 4, true);
+  return out;
+}
+
 /** Decodes the base64 blob (little-endian float32) of `model` into the array uploaded as the weights uniform buffer (padded to AI_MAX_VEC4S). */
 export function decodeWeights(b64: string, model: AiModel): Float32Array {
   const bin = atob(b64);
@@ -63,18 +94,8 @@ export function decodeWeights(b64: string, model: AiModel): Float32Array {
 }
 
 // --- Auto preset ----------------------------------------------------------------------------------------------------------------
-// Judgement calls from the 1080p -> 4K timings in Chrome; power was not measured. Tune here. Tiers: Low = plain EASU (no AI), Medium = R-C1F8 (12% of
-// ArtCNN's work, 4 passes), High = R-C2F12 (36%, 5 passes), Max = ArtCNN (100%, 7 passes). Auto never picks Max: that is a manual choice.
-/** Plugged in: High up to this source pixel rate in MP/s (= width x height x fps / 1e6; 720p30 = 28, 1080p30 = 62). Above it, Medium: High costs about twice Medium's power (see docs/power.md). */
-export const AUTO_HIGH_MPS = 30;
-/** On battery, at this upscale factor or more, Auto uses Low (plain EASU): the scale test found the light AI adds about nothing at 2x and above (gains are largest at 1.3-1.5x). */
-export const AUTO_BATTERY_LOW_SCALE = 2;
-/** Hysteresis on the pixel rate only (fps jitters): a running tier is kept until its rate limit is exceeded by this factor. The scale has none: it
- * only changes with a resize or fullscreen, in big jumps, and leaving fullscreen must not keep the tier it earned there. */
-export const AUTO_KEEP_RATE = 1.15;
-
-export type PowerState = 'unknown' | 'plugged' | 'battery';
-export type Tier = 'low' | 'medium' | 'high' | 'max';
+// Tiers: Low = plain EASU (no AI), Lite = MicroSR in the upscale pass, Medium = R-C1F8 (4 passes), High = R-C2F12 (5 passes), Max = ArtCNN (7 passes).
+// Auto never picks Max. Which one it picks is decided by the table and the rule in autotable.ts (quality per watt, gated by power state).
 
 export interface PresetInputs {
   vsr: boolean;
@@ -90,10 +111,13 @@ export interface PresetInputs {
   power: PowerState;
   /** The tier Auto picked last time (hysteresis). */
   prev?: Tier;
+  /** The upscale factor `prev` was chosen at; Auto only keeps `prev` while the scale is about the same. */
+  prevScale?: number;
 }
 
 export interface Resolved {
-  upscaler: 'easu' | 'ai';
+  /** 'micro' = the one-pass MicroSR upscaler (Lite) instead of EASU; 'ai' = a doubling network followed by the resample. */
+  upscaler: 'easu' | 'micro' | 'ai';
   tier: Tier;
   /** Model id when upscaler is 'ai'. */
   model: string;
@@ -102,6 +126,7 @@ export interface Resolved {
 }
 
 const LOW = (reason: string): Resolved => ({ upscaler: 'easu', tier: 'low', model: DEFAULT_AI_MODEL, reason });
+const MICRO = (reason: string): Resolved => ({ upscaler: 'micro', tier: 'lite', model: MICRO_MODEL.id, reason });
 const AI = (tier: 'medium' | 'high' | 'max', reason: string): Resolved => ({ upscaler: 'ai', tier, model: PRESET_MODELS[tier], reason });
 
 /**
@@ -121,11 +146,12 @@ export function upscalerStatus(r: Resolved | null, preset: Preset | string, aiRa
 export const pixelRate = (srcW: number, srcH: number, fps: number): number => (srcW * srcH * (fps > 0 ? fps : 30)) / 1e6;
 
 /**
- * What the preset setting means right now. Fixed presets are fixed ('medium' / 'high' / 'max' still only run when the picture is scaled up by more than
- * AI_MIN_SCALE, see `aiWanted`; 'low' is plain EASU). 'auto' picks Low, Medium or High (never Max): plain EASU unless upscaling clearly; Medium when unplugged
- * or when the power state is unknown, except plain EASU on battery from AUTO_BATTERY_LOW_SCALE up; when plugged in, High or Medium by source pixel rate.
+ * What the preset setting means right now. Fixed presets are fixed ('lite' / 'medium' / 'high' / 'max' still only run when the picture is scaled up by more than
+ * AI_MIN_SCALE, see `aiWanted`; 'low' is plain EASU). 'auto' is plain EASU unless upscaling clearly, then `pickTier` (autotable.ts) chooses the tier with the best
+ * dB per watt that the power state allows (never Max).
  */
 export function resolvePreset(preset: Preset | string, i: PresetInputs): Resolved {
+  if (preset === 'lite') return MICRO('');
   if (preset === 'medium' || preset === 'high' || preset === 'max') return AI(preset, '');
   if (preset !== 'auto') return LOW('');
   const vw = i.srcW * (i.cropU ?? 1);
@@ -134,23 +160,21 @@ export function resolvePreset(preset: Preset | string, i: PresetInputs): Resolve
   if (!i.vsr) return LOW('upscaling is off');
   const scale = Math.min(i.dstW / vw, i.dstH / vh);
   if (!(scale > AI_MIN_SCALE)) return LOW('not upscaled enough');
-  if (vh >= AUTO_MAX_SRC_HEIGHT) return LOW(`source already ${Math.round(vh)}p, skipping AI to save power`);
-  if (i.power === 'unknown') return AI('medium', 'power state unknown');
-  if (i.power === 'battery') {
-    return scale >= AUTO_BATTERY_LOW_SCALE ? LOW(`on battery at ${scale.toFixed(1)}x, skipping AI to save power`) : AI('medium', 'on battery');
-  }
   const mps = pixelRate(i.srcW, i.srcH, i.fps);
-  const detail = `plugged in, ${scale.toFixed(1)}x, ${Math.round(mps)} MP/s`;
-  const limit = AUTO_HIGH_MPS * (i.prev === 'high' ? AUTO_KEEP_RATE : 1);
-  return mps < limit ? AI('high', detail) : AI('medium', detail);
+  const { row } = pickTier(AUTO_TIERS, { scale, srcPixelsPerSec: mps * 1e6, power: i.power, prev: i.prev, prevScale: i.prevScale });
+  const power = i.power === 'battery' ? 'on battery, ' : i.power === 'plugged' ? 'plugged in, ' : 'power unknown, ';
+  const detail = `${power}${scale.toFixed(1)}x, ${Math.round(mps)} MP/s`;
+  if (row.kind === 'none') return LOW(`${detail}: AI not worth the power`);
+  if (row.kind === 'micro') return MICRO(detail);
+  return AI(row.tier as 'medium' | 'high' | 'max', detail);
 }
 
 /**
- * Whether the AI pass should run: the resolved upscaler is 'ai', upscaling is on, and the visible part of the video
+ * Whether the AI pass (or the MicroSR pass) should run: the resolved upscaler is 'ai' or 'micro', upscaling is on, and the visible part of the video
  * (srcW * cropU x srcH * cropV pixels) is shown at more than AI_MIN_SCALE times its size in both directions.
  */
 export function aiWanted(
-  upscaler: 'easu' | 'ai' | string,
+  upscaler: 'easu' | 'micro' | 'ai' | string,
   vsr: boolean,
   dstW: number,
   dstH: number,
@@ -159,7 +183,7 @@ export function aiWanted(
   cropU = 1,
   cropV = 1,
 ): boolean {
-  if (upscaler !== 'ai' || !vsr) return false;
+  if ((upscaler !== 'ai' && upscaler !== 'micro') || !vsr) return false;
   const vw = srcW * cropU;
   const vh = srcH * cropV;
   return vw > 0 && vh > 0 && dstW > AI_MIN_SCALE * vw && dstH > AI_MIN_SCALE * vh;

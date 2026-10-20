@@ -32,5 +32,13 @@
       "mid": 4,
       "residual": false
     }
+  ],
+  "micro": [
+    {
+      "id": "micro12",
+      "name": "MicroSR-12",
+      "file": "micro12.bin",
+      "hid": 12
+    }
   ]
 }

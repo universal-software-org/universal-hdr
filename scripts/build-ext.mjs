@@ -28,9 +28,10 @@ export function readWgsl() {
   return rd('shared/prelude_web.wgsl') + rd('shared/shaders.wgsl');
 }
 
-/** { model id: base64 of its weight blob } for every network in shared/ai/models.json. */
+/** { model id: base64 of its weight blob } for every network (and MicroSR kernel predictor) in shared/ai/models.json. */
 export function readAiWeightsBase64() {
-  const models = JSON.parse(fs.readFileSync(path.join(root, 'shared/ai/models.json'), 'utf8')).models;
+  const list = JSON.parse(fs.readFileSync(path.join(root, 'shared/ai/models.json'), 'utf8'));
+  const models = [...list.models, ...(list.micro ?? [])];
   return Object.fromEntries(models.map((m) => [m.id, fs.readFileSync(path.join(root, 'shared/ai', m.file)).toString('base64')]));
 }
 

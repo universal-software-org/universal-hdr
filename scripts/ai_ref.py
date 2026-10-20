@@ -16,7 +16,9 @@ import json, sys
 import numpy as np
 
 AI = __file__.replace("scripts/ai_ref.py", "shared/ai/")
-MODELS = json.load(open(AI + "models.json"))["models"]
+_LIST = json.load(open(AI + "models.json"))
+MODELS = _LIST["models"]
+MICRO = _LIST.get("micro", [])  # MicroSR-1Pass kernel predictors (fs_easu_micro), see micro_forward
 
 
 def shift(x, dy, dx):
@@ -105,6 +107,59 @@ def forward(y, m):
     return out + bicubic2x(y) if m["residual"] else out
 
 
+def micro_vec4s(g):
+    """Blob size in vec4s of a MicroSR net with hid = 4g: L1 20g + g, L2 4g^2 + g, L3 16g + 4."""
+    return 4 * g * g + 38 * g + 4
+
+
+def micro_forward(y, m, oh, ow):
+    """MicroSR-1Pass (fs_easu_micro) on a luma plane (H, W) -> (oh, ow), unclamped (the shader clamps to 0..1; for gray input it equals the RGB result).
+
+    Per output pixel, EASU addressing: sp = (o + 0.5) / out * in - 0.5, base = floor(sp), phase = sp - base. The 16 taps of the 4x4 window
+    (row-major from base - 1) minus the mean of the 4 nearest, plus (phase - 0.5): 18 inputs -> hid ReLU -> hid ReLU -> 16 kernel corrections
+    added to the bicubic (a = -0.75) kernel of the phase, re-centred to sum 1; the output is the kernel applied to the taps."""
+    g = m["hid"] // 4
+    v = np.fromfile(AI + m["file"], "<f4").reshape(-1, 4).astype(np.float64)
+    assert len(v) == micro_vec4s(g), (m["id"], len(v))
+    H, W = y.shape
+    sx = (np.arange(ow) + 0.5) / ow * W - 0.5
+    sy = (np.arange(oh) + 0.5) / oh * H - 0.5
+    bx, by = np.floor(sx).astype(int), np.floor(sy).astype(int)
+    px, py = sx - bx, sy - by
+    taps = np.stack([y[np.clip(by + dy, 0, H - 1)[:, None], np.clip(bx + dx, 0, W - 1)[None, :]] for dy in range(-1, 3) for dx in range(-1, 3)], -1)
+    near = taps[..., [5, 6, 9, 10]].mean(-1, keepdims=True)
+    x = np.concatenate([taps - near, (px[None, :] - 0.5)[..., None] + 0 * near, (py[:, None] - 0.5)[..., None] + 0 * near,
+                        np.zeros_like(near), np.zeros_like(near)], -1)  # (oh, ow, 20) = 5 vec4
+    xv = [x[..., 4 * j:4 * j + 4] for j in range(5)]
+    mat = lambda o: v[o:o + 4]  # columns c0..c3: out = sum_j c_j * x[j] = x @ rows
+    o2 = 21 * g
+    o3 = o2 + 4 * g * g + g
+    h1 = []
+    for og in range(g):
+        acc = np.broadcast_to(v[20 * g + og], x.shape[:2] + (4,)).copy()
+        for j in range(5):
+            acc += xv[j] @ mat((og * 5 + j) * 4)
+        h1.append(np.maximum(acc, 0))
+    h2 = []
+    for og in range(g):
+        acc = np.broadcast_to(v[o2 + 4 * g * g + og], x.shape[:2] + (4,)).copy()
+        for ig in range(g):
+            acc += h1[ig] @ mat(o2 + (og * g + ig) * 4)
+        h2.append(np.maximum(acc, 0))
+    corr = []
+    for og in range(4):
+        acc = np.broadcast_to(v[o3 + 16 * g + og], x.shape[:2] + (4,)).copy()
+        for ig in range(g):
+            acc += h2[ig] @ mat(o3 + (og * g + ig) * 4)
+        corr.append(acc)
+    d = np.arange(-1, 3)
+    kx = np.stack([cubic(float(dd) - p) for p in px for dd in d]).reshape(ow, 4)  # (ow, 4)
+    ky = np.stack([cubic(float(dd) - p) for p in py for dd in d]).reshape(oh, 4)
+    k = (ky[:, None, :, None] * kx[None, :, None, :]).reshape(oh, ow, 16) + np.concatenate(corr, -1)
+    k = k - (k.sum(-1, keepdims=True) - 1) / 16
+    return (k * taps).sum(-1)
+
+
 def test_image(w, h):
     """Deterministic synthetic luma used by tools/ai-browser-check (same formula there)."""
     yy, xx = np.mgrid[0:h, 0:w]
@@ -123,7 +178,23 @@ def golden():
     return {m["id"]: [[x, y, round(float(np.clip(forward(img, m)[y, x], 0, 1)), 6)] for x, y in POINTS] for m in MODELS}
 
 
+MICRO_SRC, MICRO_DST = (48, 40), (72, 60)  # 1.5x
+MICRO_POINTS = [(10, 8), (31, 22), (50, 30), (33, 44), (60, 50), (45, 28), (3, 5), (70, 58)]
+
+
+def golden_micro():
+    W, H = MICRO_SRC
+    img = np.round(test_image(W, H) * 255) / 255
+    return {m["id"]: [[x, y, round(float(np.clip(micro_forward(img, m, MICRO_DST[1], MICRO_DST[0])[y, x], 0, 1)), 6)] for x, y in MICRO_POINTS]
+            for m in MICRO}
+
+
 if __name__ == "__main__":
+    if "--write-golden" in sys.argv:
+        gm = golden_micro()
+        json.dump(gm, open(AI + "golden_micro.json", "w"), indent=1)
+        open(AI + "golden_micro.json", "a").write("\n")
+        print("micro", gm)
     if "--golden" in sys.argv or "--write-golden" in sys.argv:
         g = golden()
         if "--write-golden" in sys.argv:

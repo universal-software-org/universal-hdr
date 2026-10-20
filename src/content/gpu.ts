@@ -7,7 +7,9 @@ import type { GpuInfo } from '../shared/types';
 import { createAiGpu } from './ai';
 import type { AiGpu } from './ai';
 import { aiShape } from './aimath';
-import type { AiModel } from './aimath';
+import type { AiModel, MicroModel } from './aimath';
+import { createMicroGpu } from './micro';
+import type { MicroGpu } from './micro';
 import { state } from './state';
 import { MAX_GPU_ERROR_LOGS, overlays } from './state';
 
@@ -20,6 +22,9 @@ export interface GpuState {
   /** AI upscaler pipelines per network shape (`aiShape`); a shape is added by `ensureAi` (lazily, only when a model of it is wanted). */
   ai: Map<string, AiGpu>;
   aiPending: Set<string>;
+  /** MicroSR (Lite) pipelines per hidden width; added by `ensureMicro` the first time Lite is wanted. */
+  micro: Map<number, MicroGpu>;
+  microPending: Set<number>;
   layoutEasu: GPUBindGroupLayout;
   layoutFinal: GPUBindGroupLayout;
   layoutClean: GPUBindGroupLayout;
@@ -170,7 +175,7 @@ async function createGPU(): Promise<GpuState> {
   ]);
 
   const g: GpuState = {
-    adapter, device, module, canvasFormat, ai: new Map(), aiPending: new Set(), layoutEasu, layoutFinal, layoutClean, layoutCompute, sampler,
+    adapter, device, module, canvasFormat, ai: new Map(), aiPending: new Set(), micro: new Map(), microPending: new Set(), layoutEasu, layoutFinal, layoutClean, layoutCompute, sampler,
     easuPipeline, finalPipeline, cleanPipeline, histPipeline, statsPipeline,
   };
 
@@ -217,6 +222,22 @@ export function ensureAi(g: GpuState, model: AiModel): Promise<void> {
     },
     (err: unknown) => {
       g.aiPending.delete(shape);
+      throw err;
+    },
+  );
+}
+
+/** Starts building the MicroSR pipeline of `model` (once per device and width). Resolves when `g.micro` has it; rejects (and allows a retry) on failure. */
+export function ensureMicro(g: GpuState, model: MicroModel): Promise<void> {
+  if (g.micro.has(model.hid) || g.microPending.has(model.hid)) return Promise.resolve();
+  g.microPending.add(model.hid);
+  return createMicroGpu(g.device, g.module, model).then(
+    (micro) => {
+      g.micro.set(model.hid, micro);
+      g.microPending.delete(model.hid);
+    },
+    (err: unknown) => {
+      g.microPending.delete(model.hid);
       throw err;
     },
   );

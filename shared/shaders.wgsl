@@ -1555,6 +1555,95 @@ fn fs_ai_c16m4_l5(@builtin(position) pos: vec4<f32>) -> AiOut4 { return ai_hidde
 @fragment
 fn fs_ai_c16m4_l6(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> { return ai_last_16(pos, 2940u, false, true); }
 
+// ---- MicroSR-1Pass: a kernel-predicting network in the upscale pass itself (entry point fs_easu_micro_<hid>) ----
+// 4x4 taps around EASU's base texel (row-major from base - 1): luma minus the mean of the 4 nearest, plus (phase - 0.5) = 18 inputs; hid -> hid ReLU;
+// 16 outputs correct the bicubic (a = -0.75) kernel of the phase, re-centred to sum 1. The kernel is applied to the RGB taps. No textures between layers.
+fn micro_cub(x: f32) -> f32 {
+  let d = abs(x);
+  if (d <= 1.0) {
+    return 1.2500000000050 * d * d * d - 2.2500000000050 * d * d + 1.0;
+  }
+  return -0.7500000000547 * d * d * d + 3.7500000000647 * d * d - 6.0 * d + 3.0;
+}
+
+fn micro_core_12(pos: vec4<f32>) -> vec4<f32> {
+  let sdim = src_dims();
+  let rectSize = P.srcRect.zw - P.srcRect.xy;
+  let dstSize = P.dstRect.zw;
+  let uv = P.srcRect.xy + (pos.xy / dstSize) * rectSize;
+  let upscale = (dstSize.x > rectSize.x * sdim.x * 1.001) || (dstSize.y > rectSize.y * sdim.y * 1.001);
+  if (!(P.flags.x > 0.5 && upscale)) {
+    if (use_clean()) {
+      return vec4<f32>(textureSampleBaseClampToEdge(cleanTex, samp, uv).rgb, 1.0);
+    }
+    return vec4<f32>(ext_sample(uv), 1.0);
+  }
+  let sp = uv * sdim - vec2<f32>(0.5);
+  let base = floor(sp);
+  let pp = sp - base;
+  let fp = vec2<i32>(base);
+  let mx = vec2<i32>(sdim) - vec2<i32>(1);
+  let c0 = src_load(fp, vec2<i32>(-1, -1), mx);
+  let c1 = src_load(fp, vec2<i32>(0, -1), mx);
+  let c2 = src_load(fp, vec2<i32>(1, -1), mx);
+  let c3 = src_load(fp, vec2<i32>(2, -1), mx);
+  let c4 = src_load(fp, vec2<i32>(-1, 0), mx);
+  let c5 = src_load(fp, vec2<i32>(0, 0), mx);
+  let c6 = src_load(fp, vec2<i32>(1, 0), mx);
+  let c7 = src_load(fp, vec2<i32>(2, 0), mx);
+  let c8 = src_load(fp, vec2<i32>(-1, 1), mx);
+  let c9 = src_load(fp, vec2<i32>(0, 1), mx);
+  let c10 = src_load(fp, vec2<i32>(1, 1), mx);
+  let c11 = src_load(fp, vec2<i32>(2, 1), mx);
+  let c12 = src_load(fp, vec2<i32>(-1, 2), mx);
+  let c13 = src_load(fp, vec2<i32>(0, 2), mx);
+  let c14 = src_load(fp, vec2<i32>(1, 2), mx);
+  let c15 = src_load(fp, vec2<i32>(2, 2), mx);
+  let t0 = luma709(c0);
+  let t1 = luma709(c1);
+  let t2 = luma709(c2);
+  let t3 = luma709(c3);
+  let t4 = luma709(c4);
+  let t5 = luma709(c5);
+  let t6 = luma709(c6);
+  let t7 = luma709(c7);
+  let t8 = luma709(c8);
+  let t9 = luma709(c9);
+  let t10 = luma709(c10);
+  let t11 = luma709(c11);
+  let t12 = luma709(c12);
+  let t13 = luma709(c13);
+  let t14 = luma709(c14);
+  let t15 = luma709(c15);
+  let m = (t5 + t6 + t9 + t10) * 0.25;
+  let x0 = vec4<f32>(t0 - m, t1 - m, t2 - m, t3 - m);
+  let x1 = vec4<f32>(t4 - m, t5 - m, t6 - m, t7 - m);
+  let x2 = vec4<f32>(t8 - m, t9 - m, t10 - m, t11 - m);
+  let x3 = vec4<f32>(t12 - m, t13 - m, t14 - m, t15 - m);
+  let x4 = vec4<f32>(pp.x - 0.5, pp.y - 0.5, 0.0, 0.0);
+  let h0 = max(ai_mat(0u) * x0 + ai_mat(4u) * x1 + ai_mat(8u) * x2 + ai_mat(12u) * x3 + ai_mat(16u) * x4 + aiw[60u], vec4<f32>(0.0));
+  let h1 = max(ai_mat(20u) * x0 + ai_mat(24u) * x1 + ai_mat(28u) * x2 + ai_mat(32u) * x3 + ai_mat(36u) * x4 + aiw[61u], vec4<f32>(0.0));
+  let h2 = max(ai_mat(40u) * x0 + ai_mat(44u) * x1 + ai_mat(48u) * x2 + ai_mat(52u) * x3 + ai_mat(56u) * x4 + aiw[62u], vec4<f32>(0.0));
+  let q0 = max(ai_mat(63u) * h0 + ai_mat(67u) * h1 + ai_mat(71u) * h2 + aiw[99u], vec4<f32>(0.0));
+  let q1 = max(ai_mat(75u) * h0 + ai_mat(79u) * h1 + ai_mat(83u) * h2 + aiw[100u], vec4<f32>(0.0));
+  let q2 = max(ai_mat(87u) * h0 + ai_mat(91u) * h1 + ai_mat(95u) * h2 + aiw[101u], vec4<f32>(0.0));
+  let k0 = ai_mat(102u) * q0 + ai_mat(106u) * q1 + ai_mat(110u) * q2 + aiw[150u];
+  let k1 = ai_mat(114u) * q0 + ai_mat(118u) * q1 + ai_mat(122u) * q2 + aiw[151u];
+  let k2 = ai_mat(126u) * q0 + ai_mat(130u) * q1 + ai_mat(134u) * q2 + aiw[152u];
+  let k3 = ai_mat(138u) * q0 + ai_mat(142u) * q1 + ai_mat(146u) * q2 + aiw[153u];
+  let wx = vec4<f32>(micro_cub(-1.0 - pp.x), micro_cub(-pp.x), micro_cub(1.0 - pp.x), micro_cub(2.0 - pp.x));
+  let wy = vec4<f32>(micro_cub(-1.0 - pp.y), micro_cub(-pp.y), micro_cub(1.0 - pp.y), micro_cub(2.0 - pp.y));
+  let r0 = wy[0] * wx + k0;
+  let r1 = wy[1] * wx + k1;
+  let r2 = wy[2] * wx + k2;
+  let r3 = wy[3] * wx + k3;
+  let corr = ((r0.x + r0.y + r0.z + r0.w) + (r1.x + r1.y + r1.z + r1.w) + (r2.x + r2.y + r2.z + r2.w) + (r3.x + r3.y + r3.z + r3.w) - 1.0) * 0.0625;
+  return vec4<f32>(clamp((r0[0] - corr) * c0 + (r0[1] - corr) * c1 + (r0[2] - corr) * c2 + (r0[3] - corr) * c3 + (r1[0] - corr) * c4 + (r1[1] - corr) * c5 + (r1[2] - corr) * c6 + (r1[3] - corr) * c7 + (r2[0] - corr) * c8 + (r2[1] - corr) * c9 + (r2[2] - corr) * c10 + (r2[3] - corr) * c11 + (r3[0] - corr) * c12 + (r3[1] - corr) * c13 + (r3[2] - corr) * c14 + (r3[3] - corr) * c15, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
+}
+
+@fragment
+fn fs_easu_micro_12(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> { return micro_core_12(pos); }
+
 // AI_END
 
 // Doubled luma at integer 2x coordinates (depth-to-space of aiOut), clamped to the image.

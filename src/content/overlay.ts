@@ -4,10 +4,11 @@
 import { errMessage } from '../shared/errors';
 import type { OverlayStatus } from '../shared/types';
 import { AiTextures } from './ai';
-import { aiModel, aiShape, aiWanted, resolvePreset, upscalerStatus } from './aimath';
+import { MICRO_MODEL, aiModel, aiShape, aiWanted, resolvePreset, upscalerStatus } from './aimath';
 import type { Resolved, Tier } from './aimath';
-import { ensureAi, getGPU } from './gpu';
+import { ensureAi, ensureMicro, getGPU } from './gpu';
 import type { GpuState } from './gpu';
+import { microPass } from './micro';
 import { parseObjectPosition, positionOffset } from './position';
 import {
   CONTROLS_STRIP_PX, MAX_DIM, PLACE_CHECK_MS, failedVideos, hdrQuery, logFailure,
@@ -48,8 +49,10 @@ export class Overlay {
   statsStamp = 0;
   aiTex = new AiTextures(); // AI upscaler feature maps (empty unless the AI upscaler is running)
   aiRanLast = false;
+  microRanLast = false; // the Lite (MicroSR) pass replaced EASU last frame
   /** Model, size and media time of the frame whose network output is in `aiTex`. */
   aiKey = '';
+  lastScale = 0;
   lastTier: Tier = 'low'; // what Auto picked last (hysteresis); forgotten when the source size changes
   lastSrcKey = '';
   resolved: Resolved | null = null; // what the preset means right now, for the status
@@ -521,6 +524,7 @@ export class Overlay {
     this.cleanH = 0;
     this.aiTex = new AiTextures(); // the old device's textures are gone with it
     this.aiRanLast = false;
+    this.microRanLast = false;
     this.aiFailed = false;
     this.aiError = null;
     this.midW = 0;
@@ -760,6 +764,7 @@ export class Overlay {
       this.cleanRanLast = false;
       this.statsRanLast = false;
       this.aiRanLast = false;
+      this.microRanLast = false;
       return;
     }
     const video = this.video;
@@ -788,6 +793,7 @@ export class Overlay {
       this.cleanRanLast = false;
       this.statsRanLast = false;
       this.aiRanLast = false;
+      this.microRanLast = false;
       return;
     }
 
@@ -897,14 +903,27 @@ export class Overlay {
     }
     const resolved = resolvePreset(state.settings.preset, {
       vsr: state.settings.vsr, dstW: L.w, dstH: L.h, srcW: video.videoWidth, srcH: video.videoHeight,
-      cropU: L.u1 - L.u0, cropV: L.v1 - L.v0, fps: video.paused ? 30 : this.fps, power: state.power, prev: this.lastTier,
+      cropU: L.u1 - L.u0, cropV: L.v1 - L.v0, fps: video.paused ? 30 : this.fps, power: state.power, prev: this.lastTier, prevScale: this.lastScale,
     });
+    this.lastScale = Math.min(L.w / (video.videoWidth * (L.u1 - L.u0)), L.h / (video.videoHeight * (L.v1 - L.v0)));
     this.resolved = resolved;
     this.lastTier = resolved.tier;
     const model = aiModel(resolved.model);
     const ai = g.ai.get(aiShape(model));
+    // Lite (MicroSR) replaces the EASU pass itself, with no feature maps; the same scale limit and failure handling as the AI presets.
+    let microActive = false;
+    const micro = g.micro.get(MICRO_MODEL.hid);
     if (aiWanted(resolved.upscaler, state.settings.vsr, L.w, L.h, video.videoWidth, video.videoHeight, L.u1 - L.u0, L.v1 - L.v0)) {
-      if (ai) aiActive = true;
+      if (resolved.upscaler === 'micro') {
+        if (micro) microActive = true;
+        else if (!g.microPending.has(MICRO_MODEL.hid) && !this.aiFailed) {
+          ensureMicro(g, MICRO_MODEL).then(() => this.renderOnce(), (err: unknown) => {
+            this.aiFailed = true;
+            this.aiError = errMessage(err);
+            console.warn('[Universal HDR] MicroSR upscaler unavailable:', this.aiError);
+          });
+        }
+      } else if (ai) aiActive = true;
       else if (!g.aiPending.has(aiShape(model)) && !this.aiFailed) {
         ensureAi(g, model).then(() => this.renderOnce(), (err: unknown) => {
           this.aiFailed = true;
@@ -912,9 +931,8 @@ export class Overlay {
           console.warn('[Universal HDR] AI upscaler unavailable:', this.aiError);
         });
       }
-    } else if (this.aiTex.ready) {
-      this.aiTex.release();
     }
+    if (!aiActive && this.aiTex.ready) this.aiTex.release();
 
     if (aiActive && ai) {
       // The network output only depends on the frame, the model and the clean-up output, not on the tone uniforms: a re-render of the same
@@ -926,6 +944,8 @@ export class Overlay {
         this.aiKey = aiKey;
       }
       this.aiTex.resample(encoder, g, ai, midView, this.uniformBuffer, external, easuClean);
+    } else if (microActive && micro) {
+      microPass(encoder, g, micro, midView, this.uniformBuffer, external, easuClean);
     } else {
       const passA = encoder.beginRenderPass({
         colorAttachments: [{ view: midView, loadOp: 'clear', storeOp: 'store', clearValue: CLEAR_BLACK }],
@@ -964,6 +984,7 @@ export class Overlay {
     this.cleanRanLast = cleanActive;
     this.statsRanLast = adaptActive;
     this.aiRanLast = aiActive;
+    this.microRanLast = microActive;
   }
 
   // Detects a native HDR source (PQ / HLG transfer) via the decoded frame's color space.
@@ -1012,7 +1033,7 @@ export class Overlay {
   private upscalerNote(): string | null {
     const r = this.resolved;
     const auto = state.settings.preset === 'auto';
-    if (this.aiRanLast || !r || (r.upscaler !== 'ai' && (auto || state.settings.preset === 'low'))) return null;
+    if (this.aiRanLast || this.microRanLast || !r || (r.upscaler === 'easu' && (auto || state.settings.preset === 'low'))) return null;
     if (this.aiError) return `AI unavailable, using EASU: ${this.aiError}`;
     if (auto) return null;
     if (!state.settings.vsr) return 'AI needs upscaling turned on';
@@ -1021,7 +1042,7 @@ export class Overlay {
 
   /** The status line for the upscaler (see upscalerStatus). */
   private upscalerLabel(): string {
-    return upscalerStatus(this.resolved, state.settings.preset, this.aiRanLast, !!this.aiError);
+    return upscalerStatus(this.resolved, state.settings.preset, this.aiRanLast || this.microRanLast, !!this.aiError);
   }
 
   status(): OverlayStatus {

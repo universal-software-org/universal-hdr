@@ -22,6 +22,7 @@ Watts over the extension being off (plain `<video>`).
 | **Canvas path in total** | **+4.7 W** | |
 | SDR to HDR conversion | about +1 W more (about +5.9 W in total) | Includes the default clean-up and adaptive stages. |
 | Low (plain EASU) | about +6.5 W in total | +0.6 W over HDR. |
+| Lite (one pass in place of EASU) | about +7.3 W in total | +1.4 W over HDR. Low's figure plus the +0.8 W Lite measured over Low in a separate Chrome run (RTX 3090, same clip at 1.4x: Low +1.3 W, Lite +2.0 W, Medium +4.5 W over off), so less certain. Its cost grows with the output size (2x to 4K is about twice the 1.4x cost), unlike Medium's, which is fixed by the source size. |
 | Medium | about +10.8 W in total | +4.9 W over HDR. |
 | High | about +14.1 W in total | +8.2 W over HDR. |
 | Max | about +25.8 W in total | +19.9 W over HDR. |
@@ -49,4 +50,4 @@ The preset rows add each preset's gain over HDR (one run) to HDR's +5.9 W (anoth
 
 - One machine, one display, one synthetic clip. Real footage, other GPUs (especially laptops and Apple silicon) and other resolutions will differ.
 - Power is read from `nvidia-smi` and covers the whole GPU, including Chrome's own compositing and anything else running.
-- The Auto thresholds in `src/content/aimath.ts` are judgement calls informed by these numbers, not tuned across many clips.
+- Auto picks by dB per extra GPU work (`src/content/autotable.ts`): the gain of each tier over EASU at 1.4x, 2x and 3x, its cost computed from the model shape, and one minimum efficiency per power state (`LAMBDA`). The efficiencies are judgement calls informed by these numbers (power is roughly 28 GMAC/s per W on the RTX 3090 and 90 on the Arc), not tuned across many clips. `node scripts/auto-map.mjs` prints what it picks for each source size, frame rate, scale and power state.

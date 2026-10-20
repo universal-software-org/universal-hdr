@@ -16,7 +16,7 @@ describe('popup markup', () => {
   });
 
   it('Upscaler offers the five presets, Low being plain EASU', () => {
-    expect(options('preset')).toEqual(['auto', 'low', 'medium', 'high', 'max']);
+    expect(options('preset')).toEqual(['auto', 'low', 'lite', 'medium', 'high', 'max']);
     expect(html).toMatch(/<option value="low">Low \(EASU/);
   });
 

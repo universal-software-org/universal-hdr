@@ -13,9 +13,11 @@ g = channels / 4 groups: L0 W [og(g)][tap(9)] + B[g] = 10g; every hidden layer (
 (36 g^2) + B[g]; last (g -> 4): mat W [ig(g)][tap(9)] (36 g) + B[1].
 """
 import json
+import re
+import struct
 import sys
 sys.path.insert(0, __file__.rsplit("/", 1)[0])
-from ai_ref import BIC, MODELS
+from ai_ref import BIC, MICRO, MODELS
 
 TAPS = [(dx, dy) for dy in (-1, 0, 1) for dx in (-1, 0, 1)]  # tap t = (dy + 1) * 3 + dx + 1
 
@@ -39,6 +41,73 @@ def archs():
 
 def blob_size(g, mid):
     return 10 * g + (mid + 1) * (36 * g * g + g) + 36 * g + 1
+
+
+def gen_micro(w):
+    """MicroSR-1Pass: one fragment pass that replaces fs_easu. Per output pixel it reads the 4x4 source window at EASU's position, runs
+    18 -> hid -> hid -> 16 (ReLU) on the luma taps and the phase, and applies the resulting normalised 4x4 kernel (bicubic + learned correction)
+    to the RGB taps, so chroma needs no second upscaler. Weights at the start of `aiw` (layout: scripts/ai_ref.py micro_forward)."""
+    w("// ---- MicroSR-1Pass: a kernel-predicting network in the upscale pass itself (entry point fs_easu_micro_<hid>) ----")
+    w("// 4x4 taps around EASU's base texel (row-major from base - 1): luma minus the mean of the 4 nearest, plus (phase - 0.5) = 18 inputs; hid -> hid ReLU;")
+    w("// 16 outputs correct the bicubic (a = -0.75) kernel of the phase, re-centred to sum 1. The kernel is applied to the RGB taps. No textures between layers.")
+    w("fn micro_cub(x: f32) -> f32 {")
+    w("  let d = abs(x);")
+    w("  if (d <= 1.0) {")
+    w("    return 1.25 * d * d * d - 2.25 * d * d + 1.0;")
+    w("  }")
+    w("  return -0.75 * d * d * d + 3.75 * d * d - 6.0 * d + 3.0;")
+    w("}")
+    w("")
+    for hid in sorted({m["hid"] for m in MICRO}):
+        g = hid // 4
+        o2 = 21 * g
+        o3 = o2 + 4 * g * g + g
+        w(f"fn micro_core_{hid}(pos: vec4<f32>) -> vec4<f32> {{")
+        w("  let sdim = src_dims();")
+        w("  let rectSize = P.srcRect.zw - P.srcRect.xy;")
+        w("  let dstSize = P.dstRect.zw;")
+        w("  let uv = P.srcRect.xy + (pos.xy / dstSize) * rectSize;")
+        w("  let upscale = (dstSize.x > rectSize.x * sdim.x * 1.001) || (dstSize.y > rectSize.y * sdim.y * 1.001);")
+        w("  if (!(P.flags.x > 0.5 && upscale)) {")
+        w("    if (use_clean()) {")
+        w("      return vec4<f32>(textureSampleBaseClampToEdge(cleanTex, samp, uv).rgb, 1.0);")
+        w("    }")
+        w("    return vec4<f32>(ext_sample(uv), 1.0);")
+        w("  }")
+        w("  let sp = uv * sdim - vec2<f32>(0.5);")
+        w("  let base = floor(sp);")
+        w("  let pp = sp - base;")
+        w("  let fp = vec2<i32>(base);")
+        w("  let mx = vec2<i32>(sdim) - vec2<i32>(1);")
+        for k in range(16):
+            w(f"  let c{k} = src_load(fp, vec2<i32>({k % 4 - 1}, {k // 4 - 1}), mx);")
+        for k in range(16):
+            w(f"  let t{k} = luma709(c{k});")
+        w("  let m = (t5 + t6 + t9 + t10) * 0.25;")
+        for j in range(4):
+            w(f"  let x{j} = vec4<f32>(t{4 * j} - m, t{4 * j + 1} - m, t{4 * j + 2} - m, t{4 * j + 3} - m);")
+        w("  let x4 = vec4<f32>(pp.x - 0.5, pp.y - 0.5, 0.0, 0.0);")
+        for og in range(g):
+            terms = " + ".join(f"ai_mat({(og * 5 + j) * 4}u) * x{j}" for j in range(5))
+            w(f"  let h{og} = max({terms} + aiw[{20 * g + og}u], vec4<f32>(0.0));")
+        for og in range(g):
+            terms = " + ".join(f"ai_mat({o2 + (og * g + ig) * 4}u) * h{ig}" for ig in range(g))
+            w(f"  let q{og} = max({terms} + aiw[{o2 + 4 * g * g + og}u], vec4<f32>(0.0));")
+        for og in range(4):
+            terms = " + ".join(f"ai_mat({o3 + (og * g + ig) * 4}u) * q{ig}" for ig in range(g))
+            w(f"  let k{og} = {terms} + aiw[{o3 + 16 * g + og}u];")
+        w("  let wx = vec4<f32>(micro_cub(-1.0 - pp.x), micro_cub(-pp.x), micro_cub(1.0 - pp.x), micro_cub(2.0 - pp.x));")
+        w("  let wy = vec4<f32>(micro_cub(-1.0 - pp.y), micro_cub(-pp.y), micro_cub(1.0 - pp.y), micro_cub(2.0 - pp.y));")
+        for r in range(4):
+            w(f"  let r{r} = wy[{r}] * wx + k{r};")
+        w("  let corr = ((r0.x + r0.y + r0.z + r0.w) + (r1.x + r1.y + r1.z + r1.w) + (r2.x + r2.y + r2.z + r2.w) + (r3.x + r3.y + r3.z + r3.w) - 1.0) * 0.0625;")
+        terms = " + ".join(f"(r{k // 4}[{k % 4}] - corr) * c{k}" for k in range(16))
+        w(f"  return vec4<f32>(clamp({terms}, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);")
+        w("}")
+        w("")
+        w("@fragment")
+        w(f"fn fs_easu_micro_{hid}(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {{ return micro_core_{hid}(pos); }}")
+        w("")
 
 
 def gen():
@@ -179,6 +248,7 @@ def gen():
         w(f"fn fs_ai_{k}_l{mid + 2}(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {{ return ai_last_{ch}(pos, "
           f"{10 * g + (mid + 1) * hid}u, {'true' if residual else 'false'}, {'false' if allrelu else 'true'}); }}")
         w("")
+    gen_micro(w)
     w("// AI_END")
     return "\n".join(o) + "\n"
 
@@ -188,10 +258,17 @@ def splice(src, new):
     return src[:a] + new + src[b:]
 
 
+def same_f32(text):
+    """Float literals reduced to f32 precision, so --check ignores digits beyond what the shader can represent."""
+    def r(m):
+        return repr(struct.unpack("f", struct.pack("f", float(m.group(0))))[0])
+    return re.sub(r"\d+\.\d{11,}", r, text)
+
+
 if __name__ == "__main__":
     path = __file__.replace("scripts/gen-ai-wgsl.py", "shared/shaders.wgsl")
     src = open(path).read()
     out = splice(src, gen())
     if "--check" in sys.argv:
-        sys.exit(0 if out == src else "shared/shaders.wgsl is not up to date: run scripts/gen-ai-wgsl.py")
+        sys.exit(0 if same_f32(out) == same_f32(src) else "shared/shaders.wgsl is not up to date: run scripts/gen-ai-wgsl.py")
     open(path, "w").write(out)

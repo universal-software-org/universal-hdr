@@ -13,10 +13,11 @@ import type { SliderKey } from './status';
 
 const CHECKS = ['enabled', 'hdr', 'vsr'] as const;
 const ENCODINGS = ['auto', 'srgb', 'linear'];
-const PRESETS = ['auto', 'low', 'medium', 'high', 'max'];
+const PRESETS = ['auto', 'low', 'lite', 'medium', 'high', 'max'];
 const PRESET_NOTES: Record<string, string> = {
-  auto: 'Chooses for you: Low (plain EASU) when the picture is barely scaled up. On battery (or when the power state cannot be read) Medium, except Low from 2x up, where the small gain is not worth the battery. Plugged in: High or Medium depending on the video size and frame rate. Never Max.',
+  auto: 'Chooses for you, by how much picture quality each extra watt buys. Small upscales get Lite, small or slow videos get Medium or High when plugged in, and big or fast ones fall back to plain EASU (Low). On battery it never goes above Lite. Never Max.',
   low: 'Plain EASU upscaling: fastest, and best left on for clean, sharp footage you do not need to enhance.',
+  lite: 'A tiny one-pass network that replaces EASU itself (no extra passes). Roughly a quarter of Medium\'s extra GPU power and a bit less sharp; best at modest upscales of about 1.3x to 1.6x, where the bigger networks gain little more.',
   medium: 'A very small neural network. Light on the GPU and the battery; helps most on text, screen content and news at modest upscales.',
   high: 'About three times the work of Medium: a clear step up on text, screen content and clean footage.',
   max: 'The largest network (ArtCNN, the sharpening version). Best quality on text, screen content and modest upscales, but the heaviest: it may stutter on weaker GPUs.',

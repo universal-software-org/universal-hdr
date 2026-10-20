@@ -71,35 +71,38 @@ from before this existed cannot be taken over, so already-open pages that still 
 
 ## AI upscaler
 
-Side-by-side crops of the upscalers (bicubic, EASU and the three networks) on the same Blender frames are in the [tiny-video-sr comparison](https://github.com/ke-d/tiny-video-sr#comparison).
+Side-by-side crops of the upscalers (bicubic, EASU and the networks) on the same Blender frames are in the [tiny-video-sr comparison](https://github.com/ke-d/tiny-video-sr#comparison).
 
-The popup's "Upscaler" dropdown is a preset: **Auto** (default), **Low**, **Medium**, **High**, **Max**. Low is plain EASU (no AI). Medium, High and Max run a small neural net on the luma
-channel before the normal upscale (`src/content/ai.ts`, passes `fs_ai_*` / `fs_easu_ai` in `shared/shaders.wgsl`); they only run when the picture is scaled up by more than 1.3x
-and fall back to EASU while their pipelines build. Preset -> model is `presets` in `shared/ai/models.json`:
+The popup's "Upscaler" dropdown is a preset: **Auto** (default), **Low**, **Lite**, **Medium**, **High**, **Max**. Low is plain EASU (no AI). Lite is a tiny one-pass network that replaces EASU itself
+(`fs_easu_micro_12`). Medium, High and Max run a small neural net on the luma channel before the normal upscale (`src/content/ai.ts`, passes `fs_ai_*` / `fs_easu_ai` in `shared/shaders.wgsl`).
+The AI presets only run when the picture is scaled up by more than 1.3x and fall back to EASU while their pipelines build. Preset -> model is `presets` and `micro` in `shared/ai/models.json`:
 
 | Preset | Model | Cost vs Max | Passes | Expected gain over Low at 1.4x | at 2x | at 3x |
 |---|---|---|---|---|---|---|
 | Low | none (EASU) | about 0 | 1 | 0 | 0 | 0 |
-| Medium | R-C1F8 | 12% | 4 | +0.50 / +1.08 | +0.15 / +0.45 | +0.21 / +0.57 |
-| High | R-C2F12 | 36% | 5 | +0.69 / +1.47 | +0.28 / +0.74 | +0.39 / +0.97 |
-| Max | ArtCNN DS | 100% | 7 | +0.82 / +1.67 | +0.27 / +0.52 | +0.54 / +1.34 |
+| Lite | MicroSR-12 | 9% at 1.4x, 18% at 2x, 41% at 3x | 1 (replaces EASU) | +0.46 / +1.14 | +0.19 / +0.57 | +0.15 / +0.49 |
+| Medium | R-C1F8 | 12% | 4 | +0.59 / +1.25 | +0.23 / +0.62 | +0.24 / +0.66 |
+| High | R-C2F12 | 36% | 5 | +0.80 / +1.65 | +0.41 / +0.99 | +0.42 / +1.09 |
+| Max | ArtCNN DS | 100% | 7 | +0.94 / +1.87 | +0.40 / +0.75 | +0.58 / +1.50 |
 
-Gain is luma PSNR in dB against the original after a real x264 encode, mean over nine content types, shown as *compressed video (CRF 28; text pages CRF 23) / clean video (CRF 14)*,
-from an offline upscale-factor test (one clip per source, so differences under about 0.2 dB per content type are noise). It is much larger on text, screen recordings and
-news-like footage (Medium / High / Max at 1.4x, compressed: +1.37 / +1.83 / +2.16 dB) and about zero on compressed live action, sports and nature. PSNR flatters sharpening: it does not say how
-the picture looks with RCAS on top. At 2x on clean footage Max trails the older neutral ArtCNN (+0.52 vs +1.01).
+Gain is luma PSNR in dB against the original after a real x264 encode, mean over the content types, shown as *compressed video (CRF 28; text pages CRF 23) / clean video (CRF 14)*,
+from an offline upscale-factor test on 14 held-out clips plus text pages (differences under about 0.2 dB per content type are noise). Lite's cost is per output pixel, so it grows with the
+square of the scale; the other networks run on the source and do not. The gain is much larger on text, screen recordings and news-like footage (Lite / Medium / High / Max at 1.4x, compressed:
++1.02 / +1.37 / +1.84 / +2.17 dB) and about zero on compressed live action, sports and nature. PSNR flatters sharpening: it does not say how the picture looks with RCAS on top.
 
-**Auto** (`resolvePreset` in `src/content/aimath.ts`) decides per video and never picks Max: Low (EASU) when barely scaled (1.3x or less); on battery Medium below 2x and Low from 2x up
-(the scale test found the light net adds about nothing there); Medium when the power state cannot be read (`navigator.getBattery`); when plugged in, by source pixel rate alone: High
-under 30 MP/s (up to 720p30), Medium above that (a little hysteresis on the pixel rate only, none on the scale; the gains are largest at small upscales, so there is no minimum above 1.3x).
-The Overlay's Upscaler line in the popup status shows what Auto chose and why. The thresholds are constants at the top of `aimath.ts` (judgement calls informed by the power measurements in `docs/power.md`). There is no automatic
+**Auto** (`resolvePreset` in `src/content/aimath.ts`) decides per video and never picks Max. It is plain EASU when the picture is barely scaled (1.3x or less); otherwise it picks the tier
+with the best dB gained per extra GPU work that the power state allows (`pickTier` in `src/content/autotable.ts`). The table there holds each tier's gain at 1.4x, 2x and 3x; the cost
+is computed from the model's shape in `models.json`. On battery the choice is Low or Lite, when the power state cannot be read Low to Medium, and plugged in Low to High, each with its own
+minimum efficiency (`LAMBDA`). In practice big or fast sources and large upscales drop to Low or Lite, small and slow ones get Medium or High. A running tier is kept a little past
+its limit while the scale stays the same, and a resize or fullscreen change starts fresh. `node scripts/auto-map.mjs` prints what Auto picks for each source size, frame rate, scale and power state.
+The Overlay's Upscaler line in the popup status shows what Auto chose and why. The efficiencies are judgement calls informed by the power measurements in `docs/power.md`. There is no automatic
 downgrade for a GPU that cannot keep up yet. GPU power measurements per preset and per stage are in [`docs/power.md`](docs/power.md).
 Models are named by architecture, `C<ReLU layers>F<channels>` (an `R-` prefix means the net predicts a correction added to a bicubic upscale of the luma); the layer layout is in `shared/ai/README.md`. ArtCNN is MIT, see `shared/ai/LICENSE-ArtCNN`. The weights
 are embedded by `scripts/build-ext.mjs`. Models of one shape (channels, ReLU layers, residual) share their shader passes and pipelines;
 switching between them only rewrites the weights buffer. The shader section is generated from `models.json`: edit
 `scripts/gen-ai-wgsl.py` and run it, `--check` verifies it is current. The EASU and RCAS passes are ports of AMD FidelityFX FSR 1 (MIT, `shared/LICENSE-FSR1`). To add a model, put its blob in `shared/ai/`, add it to
 `models.json`, run `python3 scripts/gen-ai-wgsl.py` and
-`python3 scripts/ai_ref.py --write-golden`.
+`python3 scripts/ai_ref.py --write-golden`, then add its row (gains per scale) to `AUTO_TIERS` in `src/content/autotable.ts` so Auto can use it (see `shared/ai/README.md`).
 
 - `python3 scripts/ai_ref.py --write-golden` regenerates `shared/ai/golden.json`, the golden values used by the tests (numpy reference, per model).
 - `node tools/ai-browser-check/run.mjs` runs the extension code in a real Chrome (WSL + Windows Chrome) and checks it against
@@ -120,7 +123,7 @@ Icons are resized from `store/icon-source.jpg` by `node scripts/make-icons.mjs` 
 ## License
 
 Universal HDR is licensed under the [Mozilla Public License 2.0](LICENSE). That covers the extension source, the shaders in
-`shared/` and the AI upscaler weights `shared/ai/c1f8.bin` and `shared/ai/c2f12.bin`. Third-party components keep their own
+`shared/` and the AI upscaler weights `shared/ai/c1f8.bin`, `shared/ai/c2f12.bin` and `shared/ai/micro12.bin`. Third-party components keep their own
 licenses, see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) (ArtCNN, AMD FidelityFX FSR 1).
 
 ## Trademarks

@@ -11,7 +11,7 @@ import type { GpuState } from './gpu';
 import { microPass } from './micro';
 import { parseObjectPosition, positionOffset } from './position';
 import {
-  CONTROLS_STRIP_PX, MAX_DIM, PLACE_CHECK_MS, failedVideos, hdrQuery, logFailure,
+  CONTROLS_STRIP_PX, FRAME_STALL_MS, MAX_DIM, PLACE_CHECK_MS, failedVideos, hdrQuery, logFailure,
   overlayByVideo, overlays, state,
 } from './state';
 import { UNIFORM_FLOATS, U, packUniforms, resolveSrgbEncoding } from './uniforms';
@@ -69,6 +69,8 @@ export class Overlay {
   encodeSrgb = false;
 
   rvfcId = 0;
+  hdrProbeFails = 0;
+  lastFrameStamp = performance.now(); // when onFrame last ran (the watchdog re-arms the callback if it stops)
   frames = 0;
   fps = 0;
   fpsStamp = performance.now();
@@ -82,6 +84,7 @@ export class Overlay {
   cssW = 0; // video content-box size in CSS pixels
   cssH = 0;
   styleKey = '';
+  resyncPending = false;
   placeStamp = 0;
   hover = false; // pointer over a video with native controls
   clipBottom = 0; // CSS px of canvas clipped to reveal native controls
@@ -419,6 +422,9 @@ export class Overlay {
     video.addEventListener('pause', this.onSeekedLike);
     video.addEventListener('loadeddata', this.onSeekedLike);
     video.addEventListener('emptied', this.onSeekedLike);
+    video.addEventListener('loadstart', this.onSourceChange);
+    video.addEventListener('loadedmetadata', this.onSourceChange);
+    video.addEventListener('playing', this.onSourceChange);
     video.addEventListener('encrypted', this.onEncrypted);
     video.addEventListener('pointerenter', this.onPointer);
     video.addEventListener('pointerleave', this.onPointer);
@@ -440,6 +446,9 @@ export class Overlay {
     video.removeEventListener('pause', this.onSeekedLike);
     video.removeEventListener('loadeddata', this.onSeekedLike);
     video.removeEventListener('emptied', this.onSeekedLike);
+    video.removeEventListener('loadstart', this.onSourceChange);
+    video.removeEventListener('loadedmetadata', this.onSourceChange);
+    video.removeEventListener('playing', this.onSourceChange);
     video.removeEventListener('encrypted', this.onEncrypted);
     video.removeEventListener('pointerenter', this.onPointer);
     video.removeEventListener('pointerleave', this.onPointer);
@@ -723,12 +732,73 @@ export class Overlay {
 
   // --- rendering ---------------------------------------------------------
 
+  /**
+   * (Re-)registers the per-frame callback. A site that swaps the video's source (YouTube moving to the next video in the same tab) can leave the
+   * callback dead in some browsers, which freezes the canvas (black) while the hidden video keeps playing its audio.
+   */
+  rearmFrameCallback(): void {
+    if (this.destroyed || this.starting) return;
+    const video = this.video;
+    try {
+      if (this.rvfcId && typeof video.cancelVideoFrameCallback === 'function') video.cancelVideoFrameCallback(this.rvfcId);
+    } catch (_) { /* ignore */ }
+    this.rvfcId = video.requestVideoFrameCallback(this.onFrame);
+  }
+
+  /** The source changed (a new video loads into this element): start from clean per-video state and make sure frames keep coming. */
+  onSourceChange = (): void => {
+    if (this.destroyed || this.starting) return;
+    this.hdrProbeCount = 0;
+    this.hdrProbeSrc = ''; // probe the new source's colour space on its first frame
+    this.resetPrev = true;
+    this.resetStats = true;
+    this.rearmFrameCallback();
+    this.resyncPending = true; // redo placement and the canvas on the new video's first frame, once the site has laid it out
+    this.renderOnce();
+  };
+
+  /**
+   * What a resize does, without needing one: recreate the canvas's drawing buffer, recompute the placement and layout, and draw. A video switch inside one element
+   * can leave the canvas stale (wrong place or an old buffer) until the video is resized, which shows as black video with audio.
+   */
+  resync(): void {
+    if (this.destroyed || this.starting) return;
+    this.canvas.width = this.canvas.width;
+    this.styleKey = '';
+    this.ensurePlaced();
+    this.updateLayout();
+    this.writeUniforms();
+    this.renderOnce();
+  }
+
+  /**
+   * Called from the page scan (every couple of seconds): a playing video whose frame callback has been silent for a while gets it re-armed and
+   * redrawn, so a stalled overlay recovers by itself instead of needing the extension toggled.
+   */
+  watchdog(): void {
+    if (this.destroyed || this.starting || this.suspended || document.hidden) return;
+    const video = this.video;
+    if (video.paused || video.ended || video.readyState < 2 || !video.videoWidth) return;
+    if (performance.now() - this.lastFrameStamp < FRAME_STALL_MS) return;
+    console.warn('[Universal HDR] video frame callbacks stalled; re-arming');
+    this.lastFrameStamp = performance.now();
+    this.rearmFrameCallback();
+    this.resetPrev = true;
+    this.resetStats = true;
+    this.resync();
+  }
+
   onFrame = (): void => {
     if (this.destroyed) return;
     const video = this.video;
     this.rvfcId = video.requestVideoFrameCallback(this.onFrame);
     this.frames += 1;
     const now = performance.now();
+    this.lastFrameStamp = now;
+    if (this.resyncPending) {
+      this.resyncPending = false;
+      this.resync();
+    }
     if (now - this.fpsStamp >= 1000) {
       this.fps = Math.round((this.frames * 1000) / (now - this.fpsStamp));
       this.frames = 0;
@@ -992,11 +1062,11 @@ export class Overlay {
   detectSourceHdr(video: HTMLVideoElement): void {
     this.hdrProbeCount += 1;
     if (this.hdrProbeCount % 120 !== 1 && this.hdrProbeSrc === video.currentSrc) return;
-    this.hdrProbeSrc = video.currentSrc;
     if (typeof VideoFrame !== 'function') return;
     let frame: VideoFrame | undefined;
     try {
       frame = new VideoFrame(video);
+      this.hdrProbeSrc = video.currentSrc; // remembered only once the probe worked, so a failed one is retried on the next frame
       // DOM typings omit the HDR transfers 'pq' / 'hlg', so widen to string.
       const t = (frame.colorSpace && frame.colorSpace.transfer) as string | null | undefined;
       const hdr = t === 'pq' || t === 'hlg';
@@ -1006,8 +1076,10 @@ export class Overlay {
         this.setSourceBypass(hdr);
         this.writeUniforms();
       }
+      this.hdrProbeFails = 0;
     } catch (_) {
-      // Unsupported source (e.g. tainted): keep the previous answer.
+      // No frame yet (a source just changed) or an unsupported source (e.g. tainted): keep the previous answer; after a few tries stop asking until the next re-probe.
+      if (++this.hdrProbeFails >= 5) this.hdrProbeSrc = video.currentSrc;
     } finally {
       if (frame) frame.close();
     }

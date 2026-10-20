@@ -53,7 +53,10 @@ function collectVideos(root: ParentNode, out: HTMLVideoElement[], depth: number)
 export function scan(): void {
   for (const ov of Array.from(overlays)) {
     if (!ov.video.isConnected) ov.destroy('video removed', false);
-    else ov.ensurePlaced();
+    else {
+      ov.ensurePlaced();
+      ov.watchdog();
+    }
   }
   if (!isActive()) return;
   const found: HTMLVideoElement[] = [];

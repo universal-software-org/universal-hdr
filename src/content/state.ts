@@ -13,6 +13,8 @@ export const MIN_H = 144;
 export const MAX_DIM = 7680;
 export const SCAN_INTERVAL_MS = 2000;
 export const PLACE_CHECK_MS = 500;
+/** A playing video whose frame callback has been silent this long gets it re-armed (see Overlay.watchdog). */
+export const FRAME_STALL_MS = 1500;
 export const CONTROLS_STRIP_PX = 48;
 export const MAX_GPU_ERROR_LOGS = 10;
 

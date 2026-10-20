@@ -91,9 +91,9 @@ the picture looks with RCAS on top. At 2x on clean footage Max trails the older 
 
 **Auto** (`resolvePreset` in `src/content/aimath.ts`) decides per video and never picks Max: Low (EASU) when barely scaled (1.3x or less); on battery Medium below 2x and Low from 2x up
 (the scale test found the light net adds about nothing there); Medium when the power state cannot be read (`navigator.getBattery`); when plugged in, by source pixel rate alone: High
-under 130 MP/s (up to 1080p60), Medium above that (a little hysteresis on the pixel rate only, none on the scale; the gains are largest at small upscales, so there is no minimum above 1.3x).
-The Overlay's Upscaler line in the popup status shows what Auto chose and why. The thresholds are constants at the top of `aimath.ts` (judgement calls, power not measured). There is no automatic
-downgrade for a GPU that cannot keep up yet.
+under 30 MP/s (up to 720p30), Medium above that (a little hysteresis on the pixel rate only, none on the scale; the gains are largest at small upscales, so there is no minimum above 1.3x).
+The Overlay's Upscaler line in the popup status shows what Auto chose and why. The thresholds are constants at the top of `aimath.ts` (judgement calls informed by the power measurements in `docs/power.md`). There is no automatic
+downgrade for a GPU that cannot keep up yet. GPU power measurements per preset and per stage are in [`docs/power.md`](docs/power.md).
 Models are named by architecture, `C<ReLU layers>F<channels>` (an `R-` prefix means the net predicts a correction added to a bicubic upscale of the luma); the layer layout is in `shared/ai/README.md`. ArtCNN is MIT, see `shared/ai/LICENSE-ArtCNN`. The weights
 are embedded by `scripts/build-ext.mjs`. Models of one shape (channels, ReLU layers, residual) share their shader passes and pipelines;
 switching between them only rewrites the weights buffer. The shader section is generated from `models.json`: edit
@@ -104,6 +104,10 @@ switching between them only rewrites the weights buffer. The shader section is g
 - `python3 scripts/ai_ref.py --write-golden` regenerates `shared/ai/golden.json`, the golden values used by the tests (numpy reference, per model).
 - `node tools/ai-browser-check/run.mjs` runs the extension code in a real Chrome (WSL + Windows Chrome) and checks it against
   those values; it also prints ms/frame.
+- `node tools/power-test.mjs` measures GPU power per preset: play one clip, set each preset when asked, and it samples `nvidia-smi` and prints mean watts, the
+  delta over VSR off and the core clock (`--seconds`, `--warmup`, `--labels`, `--csv`). It starts no browser.
+- `node tools/power-auto/run.mjs` does the same hands-free (WSL + Windows Chrome): it builds the extension, starts one Chrome with a throwaway profile, plays a looping
+  1080p clip (`--clip` for your own) and switches the preset through the extension's storage for each label.
 
 ## Publishing
 

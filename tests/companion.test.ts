@@ -116,6 +116,16 @@ describe('Companion', () => {
     ports[2]!.drop();
     expect(timers.at(-1)!.ms).toBe(RETRY_MIN_MS * 2); // and it grows again from there
   });
+  it('a changed error alone is announced, so the popup does not show a stale reason', () => {
+    const h = harness();
+    h.connect.mockImplementationOnce(() => { throw new Error('first'); });
+    h.c.start();
+    h.onChange.mockClear();
+    h.connect.mockImplementationOnce(() => { throw new Error('second'); });
+    h.timers[0]!.fn();
+    expect(h.c.error).toBe('second');
+    expect(h.onChange).toHaveBeenCalledTimes(1);
+  });
   it('a throwing connect counts as missing', () => {
     const h = harness();
     h.connect.mockImplementationOnce(() => { throw new Error('no'); });

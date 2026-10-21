@@ -4,7 +4,7 @@
 import { SETTINGS_KEY, mergeSettings, resolveSettings } from '../shared/settings';
 import { matchCompanionDisplay } from '../shared/companion';
 import { autoPeak } from '../shared/presets';
-import { powerOfAc, resolvePower } from '../shared/power';
+import { followBattery, powerOfAc, resolvePower } from '../shared/power';
 import type { CompanionDisplay, CompanionState } from '../shared/companion';
 import type { PagePower, PowerState } from '../shared/power';
 import type { Settings } from '../shared/types';
@@ -136,15 +136,7 @@ export function setBatteryPower(value: PowerState): void {
   for (const ov of Array.from(overlays)) ov.applySettings();
 }
 
-/** Starts following the battery state; every overlay re-renders on a change so Auto can switch model. No-op where the API is missing. */
+/** Starts following the battery state; every overlay re-renders on a change so Auto can switch model. */
 export function watchPower(): void {
-  const nav = navigator as Navigator & {
-    getBattery?: () => Promise<{ charging: boolean; addEventListener(type: 'chargingchange', cb: () => void): void }>;
-  };
-  if (typeof nav.getBattery !== 'function') return;
-  nav.getBattery().then((b) => {
-    const update = () => setBatteryPower(b.charging ? 'plugged' : 'battery');
-    b.addEventListener('chargingchange', update);
-    update();
-  }, () => { /* stays 'unknown' */ });
+  followBattery((value) => setBatteryPower(value));
 }

@@ -7,7 +7,7 @@ import {
 } from '../shared/settings';
 import { detectPlatform } from '../shared/platform';
 import { PEAK_PRESETS, autoPeak, matchingPreset, paperWhiteHint, windowsSdrHint } from '../shared/presets';
-import { powerOfAc, resolvePower } from '../shared/power';
+import { followBattery, powerOfAc, resolvePower } from '../shared/power';
 import type { PagePower, PowerState } from '../shared/power';
 import { REMEMBERED_DISPLAYS_KEY, matchCompanionDisplay, parseRememberedDisplays } from '../shared/companion';
 import type { CompanionDisplay, CompanionState, CompanionStatus } from '../shared/companion';
@@ -444,22 +444,6 @@ function bindTabs(): void {
   } catch (_) { /* not an extension page */ }
 }
 
-/** Follows the browser's Battery API where it exists, so the Power row can show what the browser detects. */
-function watchBrowserBattery(): void {
-  const nav = navigator as Navigator & {
-    getBattery?: () => Promise<{ charging: boolean; addEventListener(type: 'chargingchange', cb: () => void): void }>;
-  };
-  if (typeof nav.getBattery !== 'function') return;
-  nav.getBattery().then((b) => {
-    const update = () => {
-      batteryPower = b.charging ? 'plugged' : 'battery';
-      refreshUi();
-    };
-    b.addEventListener('chargingchange', update);
-    update();
-  }, () => { /* stays not detected */ });
-}
-
 async function init(): Promise<void> {
   bindTabs();
   showPlatformHelp();
@@ -482,7 +466,10 @@ async function init(): Promise<void> {
   } catch (_) {
     hasDisplayAccess = false;
   }
-  watchBrowserBattery();
+  followBattery((value) => {
+    batteryPower = value;
+    refreshUi();
+  });
   try {
     companion.access = await chrome.permissions.contains({ permissions: ['nativeMessaging'] });
   } catch (_) {

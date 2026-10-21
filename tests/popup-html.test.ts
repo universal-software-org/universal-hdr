@@ -23,9 +23,10 @@ describe('popup markup', () => {
   });
 
   it('every companion-app control is marked, so a build without the link can hide them all', () => {
-    for (const id of ['companionBtn', 'companionStatus', 'companionDetail']) expect(html.indexOf(`id="${id}"`), id).toBeGreaterThan(-1);
-    const marked = [...html.matchAll(/<(\w+)[^>]*\sdata-companion[\s>][^>]*/g)].map((m) => /id="([^"]+)"/.exec(m[0])?.[1] ?? m[1]);
-    expect(marked).toEqual(['div', 'companionDetail', 'p', 'option']);
+    const row = /<div class="row" data-companion>[\s\S]*?<\/div>/.exec(html)?.[0] ?? '';
+    for (const id of ['companionBtn', 'companionStatus']) expect(row, id).toContain(`id="${id}"`);
+    expect(html).toMatch(/<p class="hint" id="companionDetail" data-companion>/);
+    expect(html).toMatch(/<option value="auto" data-companion>/);
   });
 
   it('Output encoding offers auto / srgb / linear', () => {

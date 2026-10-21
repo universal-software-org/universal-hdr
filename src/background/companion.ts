@@ -36,6 +36,8 @@ export class Companion {
   state: CompanionState | null = null;
   /** Why the last connection ended, as the browser reports it (for example "Specified native messaging host not found."). */
   error = '';
+  /** The error as last announced through onChange. */
+  private shownError = '';
   private port: PortLike | null = null;
   private timer: Timer | undefined;
   private delay = RETRY_MIN_MS;
@@ -54,7 +56,10 @@ export class Companion {
   }
 
   stop(): void {
-    if (this.timer !== undefined) (this.io.cancel ?? clearTimeout)(this.timer);
+    if (this.timer !== undefined) {
+      if (this.io.cancel) this.io.cancel(this.timer);
+      else clearTimeout(this.timer);
+    }
     this.timer = undefined;
     const port = this.port;
     this.port = null;
@@ -105,9 +110,10 @@ export class Companion {
   }
 
   private set(status: CompanionStatus, state: CompanionState | null): void {
-    const same = status === this.status && JSON.stringify(state) === JSON.stringify(this.state);
+    const same = status === this.status && this.error === this.shownError && JSON.stringify(state) === JSON.stringify(this.state);
     this.status = status;
     this.state = state;
+    this.shownError = this.error;
     if (!same) this.io.onChange();
   }
 }

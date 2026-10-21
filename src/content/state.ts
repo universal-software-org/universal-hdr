@@ -3,8 +3,8 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 import { SETTINGS_KEY, mergeSettings, resolveSettings } from '../shared/settings';
 import { autoPeak, matchCompanionDisplay } from '../shared/companion';
-import type { CompanionState } from '../shared/companion';
-import type { PowerSource, Settings } from '../shared/types';
+import type { CompanionDisplay, CompanionState } from '../shared/companion';
+import type { PagePower, PowerSource, Settings } from '../shared/types';
 import type { PowerState } from './aimath';
 import type { Overlay } from './overlay';
 
@@ -29,6 +29,8 @@ export const state = {
   displayPrimary: null as boolean | null,
   /** The companion app's last report, or null while it is not connected. */
   companion: null as CompanionState | null,
+  /** Monitors from the companion's last report in an earlier session; Auto uses them until a live report arrives. */
+  lastDisplays: [] as CompanionDisplay[],
   profileActive: false,
   /** Whether the machine runs on battery: the popup's override, else the companion app, else navigator.getBattery; 'unknown' when none answers. */
   power: 'unknown' as PowerState,
@@ -65,7 +67,7 @@ export function recomputeSettings(): void {
   state.power = effectivePower(state.settings.powerSource, state.powerApp, state.powerWeb);
   if (state.settings.peakAuto) {
     const hint = state.displayId !== null ? { name: state.displayName, isPrimary: state.displayPrimary } : null;
-    const auto = autoPeak(matchCompanionDisplay(state.companion?.displays ?? [], hint));
+    const auto = autoPeak(matchCompanionDisplay(state.companion?.displays ?? state.lastDisplays, hint));
     if (auto) state.settings = { ...state.settings, ...auto };
   }
 }
@@ -110,6 +112,28 @@ export function isActive(): boolean {
   return !!state.settings.enabled && !siteDisabled();
 }
 
+
+/** The power state this page uses and where it comes from, for the popup's Status panel. */
+export function describePower(): PagePower {
+  const s = state.settings.powerSource;
+  const source: PagePower['source'] =
+    s !== 'auto' ? 'your setting' : state.powerApp !== 'unknown' ? 'companion app' : state.powerWeb !== 'unknown' ? 'browser' : 'none';
+  return { state: state.power, source };
+}
+
+/** The companion app reported (or went away: null). Its monitors also become the remembered ones, so a later loss falls back to the latest report. */
+export function applyCompanionState(s: CompanionState | null): void {
+  state.companion = s;
+  if (s) state.lastDisplays = s.displays;
+  state.powerApp = s ? (s.ac ? 'plugged' : 'battery') : 'unknown';
+  recomputeSettings(); // power and the monitor's peak / SDR white may have changed; callers re-render once afterwards
+}
+
+/** Disconnect: stop using remembered monitors. */
+export function forgetLastDisplays(): void {
+  state.lastDisplays = [];
+  recomputeSettings();
+}
 
 /** Records what one detector reported and re-renders the overlays when the effective power state changed, so Auto can switch model. */
 export function setPowerSource(from: 'web' | 'app', value: PowerState): void {

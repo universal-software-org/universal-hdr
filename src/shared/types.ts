@@ -108,6 +108,12 @@ export interface FailureEntry {
 }
 
 /** Per-frame status returned by globalThis.__uhdrStatus() (content -> popup). */
+/** The power state this page uses, and where it comes from (the popup's own view can differ: the Battery API is missing on http pages). */
+export interface PagePower {
+  state: 'plugged' | 'battery' | 'unknown';
+  source: 'your setting' | 'companion app' | 'browser' | 'none';
+}
+
 export interface StatusFrame {
   frame: string;
   supported: boolean;
@@ -121,6 +127,7 @@ export interface StatusFrame {
   gpuError: string | null;
   hdrAvailable: boolean;
   displayHdr: boolean;
+  power: PagePower;
   overlays: OverlayStatus[];
   failures: FailureEntry[];
 }

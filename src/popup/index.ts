@@ -7,17 +7,17 @@ import {
 } from '../shared/settings';
 import { detectPlatform } from '../shared/platform';
 import { PEAK_PRESETS, matchingPreset, paperWhiteHint, windowsSdrHint } from '../shared/presets';
-import { autoPeak, matchCompanionDisplay } from '../shared/companion';
-import type { CompanionState, CompanionStatus } from '../shared/companion';
-import type { DisplayRef, ProfileKey, RuntimeMessage, Settings, StatusFrame } from '../shared/types';
-import { SLIDERS, line, renderStatus } from './status';
+import { LAST_DISPLAYS_KEY, autoPeak, matchCompanionDisplay, parseRememberedDisplays } from '../shared/companion';
+import type { CompanionDisplay, CompanionState, CompanionStatus } from '../shared/companion';
+import type { DisplayRef, PagePower, ProfileKey, RuntimeMessage, Settings, StatusFrame } from '../shared/types';
+import { SLIDERS, describeDetectedPower, describePagePower, describeUsedPower, line, renderStatus } from './status';
 import type { SliderKey } from './status';
 
 const CHECKS = ['enabled', 'hdr', 'vsr'] as const;
 const ENCODINGS = ['auto', 'srgb', 'linear'];
 const PRESETS = ['auto', 'low', 'lite', 'medium', 'high', 'max'];
 const PRESET_NOTES: Record<string, string> = {
-  auto: 'Chooses for you, by how much picture quality each extra watt buys. Small upscales get Lite, small or slow videos get Medium or High when plugged in, and big or fast ones fall back to plain EASU (Low). On battery it never goes above Lite. Never Max.',
+  auto: 'Chooses for you, by how much picture quality each extra watt buys. Small upscales get Lite, small or slow videos get Medium or High when plugged in, and big or fast ones fall back to plain EASU (Low). On battery, or when the power state is unknown, it never goes above Lite. Never Max.',
   low: 'Plain EASU upscaling: fastest, and best left on for clean, sharp footage you do not need to enhance.',
   lite: 'A tiny one-pass network that replaces EASU itself (no extra passes). Roughly a quarter of Medium\'s extra GPU power and a bit less sharp; best at modest upscales of about 1.3x to 1.6x, where the bigger networks gain little more.',
   medium: 'A very small neural network. Light on the GPU and the battery; helps most on text, screen content and news at modest upscales.',
@@ -25,9 +25,9 @@ const PRESET_NOTES: Record<string, string> = {
   max: 'The largest network (ArtCNN, the sharpening version). Best quality on text, screen content and modest upscales, but the heaviest: it may stutter on weaker GPUs.',
 };
 const POWER_NOTES: Record<string, string> = {
-  auto: 'Auto picks a lighter upscaler on battery.',
-  plugged: 'Auto treats the machine as plugged in.',
-  battery: 'Auto never goes above Lite.',
+  auto: 'Detected for you: from the companion app if it is connected, otherwise from the browser. On battery, the Auto upscaler goes no higher than Lite.',
+  plugged: 'Always treated as plugged in, so the Auto upscaler may use Medium or High.',
+  battery: 'Always treated as on battery, so the Auto upscaler goes no higher than Lite.',
 };
 const SLIDER_IDS = Object.keys(SLIDERS) as SliderKey[];
 
@@ -48,6 +48,9 @@ let hasCompanionAccess = false; // optional 'nativeMessaging' permission granted
 let companionStatus: CompanionStatus = 'off';
 let companionState: CompanionState | null = null;
 let companionDetail = '';
+let pagePower: PagePower | null = null; // what the page itself uses (its Battery API differs from the popup's on http pages)
+let webCharging: boolean | null = null; // the browser's own Battery API answer (missing in Brave and Firefox)
+let lastDisplays: CompanionDisplay[] = []; // the companion's previous report, used by Auto until a live one arrives
 let display: DisplayRef | null = null; // { id, name } of the monitor the popup's window is on, or null
 
 const getValue = <K extends keyof Settings>(key: K): Settings[K] => getV(settings, display, key);
@@ -55,7 +58,7 @@ const getValue = <K extends keyof Settings>(key: K): Settings[K] => getV(setting
 function autoValues(): { peakNits: number; paperWhite: number } | null {
   if (!getValue('peakAuto')) return null;
   const hint = display ? { name: display.name, isPrimary: display.detail ? display.detail.includes('primary') : false } : null;
-  return autoPeak(matchCompanionDisplay(companionState?.displays ?? [], hint));
+  return autoPeak(matchCompanionDisplay(companionState?.displays ?? lastDisplays, hint));
 }
 /** What the shader will use: the companion's numbers under Auto, otherwise the stored ones. */
 const effective = (key: 'peakNits' | 'paperWhite'): number => autoValues()?.[key] ?? getValue(key);
@@ -101,7 +104,7 @@ function powerNote(): string {
   const base = POWER_NOTES[settings.powerSource] ?? '';
   if (settings.powerSource !== 'auto') return base;
   const hasApi = typeof (navigator as Navigator & { getBattery?: unknown }).getBattery === 'function';
-  return hasApi ? base : `${base} This browser does not expose the battery state, so pick one here.`;
+  return hasApi || companionState ? base : 'This browser has no battery information and the companion app is not connected, so the power state is treated as on battery (the Auto upscaler goes no higher than Lite). Pick Plugged in, or connect the companion app.';
 }
 
 const COMPANION_TEXT: Record<CompanionStatus, string> = {
@@ -115,7 +118,26 @@ function refreshCompanion(): void {
   $('companionStatus').textContent = COMPANION_TEXT[hasCompanionAccess ? companionStatus : 'off'];
   $('companionBtn').textContent = hasCompanionAccess ? 'Disconnect' : 'Connect';
   // Why it is not connected: the browser's own error, or what the background found (it is not asked when the permission is missing).
-  $('companionDetail').textContent = !hasCompanionAccess ? '' : companionStatus === 'connected' ? '' : companionDetail;
+  // The app only talks to extension IDs it was registered for, and an unpacked build's ID depends on where it was loaded from.
+  const idNote = companionStatus === 'missing' ? ` (This extension's ID is ${chrome.runtime.id}; the app must allow it: uhdr-native --register ${chrome.runtime.id})` : '';
+  $('companionDetail').textContent = !hasCompanionAccess ? '' : companionStatus === 'connected' ? '' : `${companionDetail}${idNote}`.trim();
+}
+
+/** The Power lines of the Status panel (kept apart from the page's status, which is redrawn every second). */
+function refreshPowerStatus(): void {
+  const app = companionState ? companionState.ac : null;
+  const root = $('powerStatus');
+  root.replaceChildren();
+  // The page's own view when there is one; otherwise what the popup can tell.
+  if (pagePower) {
+    const { text, used } = describePagePower(pagePower);
+    line(root, 'Power', text);
+    if (used) line(root, 'Power used', used, 'warn');
+    return;
+  }
+  line(root, 'Power', describeDetectedPower(app, webCharging));
+  const used = describeUsedPower(settings.powerSource, app, webCharging);
+  if (used) line(root, 'Power used', used, 'warn');
 }
 
 function refreshUi(): void {
@@ -134,6 +156,7 @@ function refreshUi(): void {
   const preset = getValue('preset');
   select('preset').value = PRESETS.includes(preset) ? preset : 'auto';
   $('presetNote').textContent = PRESET_NOTES[select('preset').value] ?? '';
+  refreshPowerStatus();
   select('powerSource').value = settings.powerSource;
   $('powerNote').textContent = powerNote();
   $('paperWhiteHint').textContent = paperWhiteText();
@@ -141,7 +164,11 @@ function refreshUi(): void {
   const pi = matchingPreset(effective('peakNits'), effective('paperWhite'));
   select('peakPreset').value = auto ? 'auto' : pi >= 0 ? String(PEAK_PRESETS[pi]![0]) : 'custom';
   $('peakNote').textContent = auto
-    ? (autoValues() ? 'Using the companion app: this monitor reports HDR.' : 'The companion app is not reporting HDR for this monitor, so the values below are used.')
+    ? (autoValues()
+      ? (companionState
+        ? 'Auto: peak brightness and SDR white come from the companion app for this monitor (its fixed panel peak and the Windows SDR white level).'
+        : 'Auto: using the companion app\'s last report until it connects.')
+      : 'Auto: no data from the companion app for this monitor (not connected, or the monitor is not in HDR mode), so the values below are used.')
     : '';
   $('monitorName').textContent = display ? displayLabel(display) : (hasDisplayAccess ? 'unknown' : 'needs display access');
   // Without the permission the box stays clickable: ticking it asks for access.
@@ -211,7 +238,6 @@ function bind(): void {
       $(`${id}Val`).textContent = SLIDERS[id](v);
       $('paperWhiteHint').textContent = paperWhiteText();
       $('paperWhiteWin').textContent = windowsSdrHint(getValue('paperWhite'));
-  $('paperWhiteWin').textContent = windowsSdrHint(getValue('paperWhite'));
       const mp = matchingPreset(getValue('peakNits'), getValue('paperWhite'));
       select('peakPreset').value = mp >= 0 ? String(PEAK_PRESETS[mp]![0]) : 'custom';
       scheduleSave();
@@ -249,6 +275,12 @@ function bind(): void {
     const perm: chrome.permissions.Permissions = { permissions: ['nativeMessaging'] };
     const done = (has: boolean) => {
       hasCompanionAccess = has;
+      if (!has) {
+        // Disconnect forgets what the app reported; Auto falls back to the sliders.
+        lastDisplays = [];
+        companionState = null;
+        refreshUi();
+      }
       refreshCompanion();
       void pollCompanion();
     };
@@ -299,6 +331,8 @@ function bind(): void {
 async function pollStatus(): Promise<void> {
   if (!activeTab || activeTab.id === undefined) {
     renderStatus([], $('status'));
+    pagePower = null;
+    refreshPowerStatus();
     return;
   }
   try {
@@ -306,12 +340,16 @@ async function pollStatus(): Promise<void> {
       target: { tabId: activeTab.id, allFrames: true },
       func: () => (globalThis.__uhdrStatus ? globalThis.__uhdrStatus() : null),
     });
-    renderStatus(results.map((r) => r.result).filter((r): r is StatusFrame => !!r), $('status'));
+    const frames = results.map((r) => r.result).filter((r): r is StatusFrame => !!r);
+    renderStatus(frames, $('status'));
+    pagePower = frames[0]?.power ?? null; // the top frame comes first
   } catch (_) {
     const root = $('status');
     root.replaceChildren();
     line(root, 'Page', 'cannot be inspected (restricted page)', 'warn');
+    pagePower = null;
   }
+  refreshPowerStatus();
 }
 
 // --- display detection ------------------------------------------------------------
@@ -355,6 +393,7 @@ async function pollCompanion(): Promise<void> {
   try {
     const res = await chrome.runtime.sendMessage({ type: 'uhdr-get-companion' } satisfies RuntimeMessage);
     if (res && res.type === 'uhdr-companion') {
+      if (res.state) lastDisplays = res.state.displays; // the latest report is the one to fall back to
       const changed = JSON.stringify(res.state) !== JSON.stringify(companionState) || res.status !== companionStatus;
       companionStatus = res.status;
       companionState = res.state;
@@ -406,11 +445,28 @@ function bindTabs(): void {
   } catch (_) { /* not an extension page */ }
 }
 
+/** Follows the browser's Battery API where it exists, so the Power row can show what the browser detects. */
+function watchBrowserBattery(): void {
+  const nav = navigator as Navigator & {
+    getBattery?: () => Promise<{ charging: boolean; addEventListener(type: 'chargingchange', cb: () => void): void }>;
+  };
+  if (typeof nav.getBattery !== 'function') return;
+  nav.getBattery().then((b) => {
+    const update = () => {
+      webCharging = b.charging;
+      refreshUi();
+    };
+    b.addEventListener('chargingchange', update);
+    update();
+  }, () => { /* stays not detected */ });
+}
+
 async function init(): Promise<void> {
   bindTabs();
   showPlatformHelp();
-  const stored = await chrome.storage.local.get(SETTINGS_KEY);
+  const stored = await chrome.storage.local.get([SETTINGS_KEY, LAST_DISPLAYS_KEY]);
   settings = mergeSettings(stored[SETTINGS_KEY]);
+  lastDisplays = parseRememberedDisplays(stored[LAST_DISPLAYS_KEY]);
 
   const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
   activeTab = tabs[0] || null;
@@ -426,11 +482,14 @@ async function init(): Promise<void> {
   } catch (_) {
     hasDisplayAccess = false;
   }
+  watchBrowserBattery();
   try {
     hasCompanionAccess = await chrome.permissions.contains({ permissions: ['nativeMessaging'] });
   } catch (_) {
     hasCompanionAccess = false;
   }
+  // The companion's numbers decide what Auto shows, so have them before the first draw (a stalled background must not hold the popup up).
+  if (hasCompanionAccess) await Promise.race([pollCompanion(), new Promise((r) => setTimeout(r, 400))]);
   await updateDisplay();
 
   bind();

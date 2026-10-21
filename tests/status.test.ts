@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { beforeEach, describe, expect, it } from 'vitest';
-import { SLIDERS, line, renderStatus } from '../src/popup/status';
+import { SLIDERS, describeDetectedPower, describePagePower, describeUsedPower, line, renderStatus } from '../src/popup/status';
 import type { OverlayStatus, StatusFrame } from '../src/shared/types';
 
 function overlay(over: Partial<OverlayStatus> = {}): OverlayStatus {
@@ -17,7 +17,7 @@ function frame(over: Partial<StatusFrame> = {}): StatusFrame {
     frame: 'https://example.com/', supported: true, secureContext: true, platform: 'Windows', enabled: true,
     display: null, profileActive: false, siteDisabled: false,
     gpu: { vendor: 'nvidia', architecture: 'ada', device: '', description: 'RTX' },
-    gpuError: null, hdrAvailable: true, displayHdr: true,
+    gpuError: null, hdrAvailable: true, displayHdr: true, power: { state: 'plugged', source: 'browser' },
     overlays: [overlay()], failures: [],
     ...over,
   };
@@ -293,5 +293,42 @@ describe('renderStatus', () => {
       expect(find('Video 1', kids[0] as HTMLElement)).toBeDefined();
       expect(find('Fallback', kids[1] as HTMLElement)).toBeDefined();
     });
+  });
+});
+
+describe('describeDetectedPower', () => {
+  it('names the source, preferring the companion app', () => {
+    expect(describeDetectedPower(true, false)).toBe('plugged in (companion app)');
+    expect(describeDetectedPower(false, true)).toBe('on battery (companion app)');
+    expect(describeDetectedPower(null, true)).toBe('plugged in (browser)');
+    expect(describeDetectedPower(null, false)).toBe('on battery (browser)');
+  });
+  it('says so when nothing answers', () => {
+    expect(describeDetectedPower(null, null)).toBe('not detected');
+  });
+});
+
+describe('describeUsedPower', () => {
+  it('says nothing when your choice or Auto agrees with what was detected', () => {
+    expect(describeUsedPower('auto', true, null)).toBeNull();
+    expect(describeUsedPower('plugged', true, null)).toBeNull();
+    expect(describeUsedPower('battery', null, false)).toBeNull();
+  });
+  it('says what is used when it differs from the detection', () => {
+    expect(describeUsedPower('battery', true, null)).toBe('on battery (your setting)');
+    expect(describeUsedPower('plugged', null, null)).toBe('plugged in (your setting)');
+  });
+  it('treats nothing detected as battery under Auto', () => {
+    expect(describeUsedPower('auto', null, null)).toBe('treated as on battery (nothing detected)');
+  });
+});
+
+describe('describePagePower', () => {
+  it('names the state and where the page got it', () => {
+    expect(describePagePower({ state: 'plugged', source: 'companion app' })).toEqual({ text: 'plugged in (companion app)', used: null });
+    expect(describePagePower({ state: 'battery', source: 'your setting' })).toEqual({ text: 'on battery (your setting)', used: null });
+  });
+  it('says what happens when the page has nothing', () => {
+    expect(describePagePower({ state: 'unknown', source: 'none' })).toEqual({ text: 'not detected', used: 'treated as on battery (nothing detected)' });
   });
 });

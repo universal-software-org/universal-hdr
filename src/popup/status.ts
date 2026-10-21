@@ -2,7 +2,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 import { parsePlatform, platformNote } from '../shared/platform';
-import type { StatusFrame } from '../shared/types';
+import type { PagePower, StatusFrame } from '../shared/types';
 
 function percent(v: number | string): string {
   return `${Math.round(Number(v) * 100)}%`;
@@ -23,6 +23,27 @@ export const SLIDERS = {
 } as const;
 
 export type SliderKey = keyof typeof SLIDERS;
+
+/** The Power lines for a page's own view (see PagePower): what it uses and where it comes from, and what happens when nothing is detected. */
+export function describePagePower(p: PagePower): { text: string; used: string | null } {
+  if (p.state === 'unknown') return { text: 'not detected', used: 'treated as on battery (nothing detected)' };
+  return { text: `${p.state === 'plugged' ? 'plugged in' : 'on battery'} (${p.source})`, used: null };
+}
+
+/** What Auto goes by when it differs from what was detected (your own choice, or nothing detected); null when they agree. */
+export function describeUsedPower(source: 'auto' | 'plugged' | 'battery', app: boolean | null, web: boolean | null): string | null {
+  if (source === 'plugged') return app === true || (app === null && web === true) ? null : 'plugged in (your setting)';
+  if (source === 'battery') return app === false || (app === null && web === false) ? null : 'on battery (your setting)';
+  return app === null && web === null ? 'treated as on battery (nothing detected)' : null;
+}
+
+/** What the machine reports about its power, for the popup's Power row: the companion app wins over the Battery API (null = no answer). */
+export function describeDetectedPower(app: boolean | null, web: boolean | null): string {
+  const word = (ac: boolean) => (ac ? 'plugged in' : 'on battery');
+  if (app !== null) return `${word(app)} (companion app)`;
+  if (web !== null) return `${word(web)} (browser)`;
+  return 'not detected';
+}
 
 export function line(parent: Element, key: string, value: string, cls?: string): HTMLElement {
   const doc = parent.ownerDocument;

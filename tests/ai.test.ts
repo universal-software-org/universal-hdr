@@ -172,9 +172,12 @@ describe('presets', () => {
     expect(resolvePreset('auto', inp({ power: 'battery' })).reason).toMatch(/on battery, 2\.0x, 62 MP\/s: AI not worth the power/);
   });
 
-  it('auto with an unreadable power state tops out at Medium', () => {
-    expect([480, 720, 1080].map((h) => row('unknown', h, 2))).toEqual(['lite/lite', 'lite/lite', 'lite/low']);
+  it('auto with an unreadable power state is as frugal as on battery (Lite at most)', () => {
+    for (const scale of [1.4, 2, 3]) {
+      for (const h of [480, 720, 1080]) expect(row('unknown', h, scale), `${h}p at ${scale}x`).toBe(row('battery', h, scale));
+    }
     expect(row('unknown', 1080, 1.4)).toBe('lite/lite');
+    expect(resolvePreset('auto', inp({ power: 'unknown', dstW: 2721, dstH: 1530 })).reason).toBe('power unknown, 1.4x, 62 MP/s');
   });
 
   it('auto: whatever the power state, plain EASU at 1.3x or less, and a paused video (fps 0) counts as 30 fps', () => {

@@ -7,6 +7,8 @@ import { referencePaperWhite } from './presets';
 
 export const COMPANION_HOST = 'com.universalhdr.companion';
 export const COMPANION_VERSION = 1;
+/** chrome.storage.local key holding the monitors from the companion's last report, so Auto can start from them before it answers. */
+export const LAST_DISPLAYS_KEY = 'uhdr-companion-displays';
 
 export interface CompanionDisplay {
   id: string;
@@ -50,6 +52,12 @@ export function parseCompanion(raw: unknown): CompanionState | null {
     ? m.displays.map(parseDisplay).filter((d): d is CompanionDisplay => d !== null)
     : [];
   return { ac: m.ac, displays };
+}
+
+/** The remembered monitors as read back from storage; anything that is not a valid display list is dropped. */
+export function parseRememberedDisplays(raw: unknown): CompanionDisplay[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.map(parseDisplay).filter((d): d is CompanionDisplay => d !== null);
 }
 
 /** What the browser knows about the monitor a window is on (the monitor's name and whether it is the primary one). */

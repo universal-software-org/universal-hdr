@@ -63,9 +63,9 @@ describe('pickTier', () => {
         const u = order.indexOf(at('unknown', scale, mps));
         const p = order.indexOf(at('plugged', scale, mps));
         expect(b).toBeLessThanOrEqual(order.indexOf('lite'));
-        expect(u).toBeLessThanOrEqual(order.indexOf('medium'));
+        expect(u).toBeLessThanOrEqual(order.indexOf('lite')); // unknown is treated like battery
         expect(p).toBeLessThanOrEqual(order.indexOf('high'));
-        expect(b).toBeLessThanOrEqual(u);
+        expect(u).toBe(b);
         expect(u).toBeLessThanOrEqual(p);
       }
     }

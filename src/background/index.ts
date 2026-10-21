@@ -7,6 +7,7 @@
 // MV3 service worker is woken for them.
 import type { ResolvedDisplay, RuntimeMessage } from '../shared/types';
 import { TabBadges } from './badge';
+import { LAST_DISPLAYS_KEY } from '../shared/companion';
 import { Companion } from './companion';
 import { safeResolve } from './display';
 
@@ -63,9 +64,18 @@ let companionNote = '';
 function companionMessage(): RuntimeMessage {
   return { type: 'uhdr-companion', state: companion.state, status: companion.status, detail: companion.error || companionNote };
 }
+let rememberedDisplays = '';
 const companion = new Companion(
   (host) => chrome.runtime.connectNative(host),
   () => {
+    // Keep the monitors of the last report, so Auto can start from them next time (power is not kept: a stale plugged-in state would be wrong).
+    if (companion.state) {
+      const json = JSON.stringify(companion.state.displays);
+      if (json !== rememberedDisplays) {
+        rememberedDisplays = json;
+        void chrome.storage.local.set({ [LAST_DISPLAYS_KEY]: companion.state.displays });
+      }
+    }
     void chrome.tabs.query({}).then((tabs) => {
       for (const tab of tabs) {
         if (tab.id !== undefined) chrome.tabs.sendMessage(tab.id, companionMessage()).catch(() => {});
@@ -90,7 +100,13 @@ function syncCompanion(): void {
 }
 syncCompanion();
 chrome.permissions.onAdded.addListener((p) => { if (p.permissions?.includes('nativeMessaging')) syncCompanion(); });
-chrome.permissions.onRemoved.addListener((p) => { if (p.permissions?.includes('nativeMessaging')) syncCompanion(); });
+chrome.permissions.onRemoved.addListener((p) => {
+  if (!p.permissions?.includes('nativeMessaging')) return;
+  companion.stop(); // first, so a late report cannot write the key again
+  rememberedDisplays = '';
+  void chrome.storage.local.remove(LAST_DISPLAYS_KEY); // disconnected on purpose: do not keep using numbers nothing refreshes
+  syncCompanion();
+});
 
 chrome.runtime.onMessage.addListener((msg: RuntimeMessage | null | undefined, sender, sendResponse) => {
   if (msg && msg.type === 'uhdr-get-companion') {

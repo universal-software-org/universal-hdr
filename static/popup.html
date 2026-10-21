@@ -113,7 +113,7 @@
       <button type="button" id="companionBtn">Connect</button>
     </div>
     <p class="hint" id="companionDetail"></p>
-    <p class="hint">The optional companion app reports whether the machine is plugged in, which browsers such as Brave hide from extensions. Connecting asks the browser for permission to talk to it.</p>
+    <p class="hint">The optional companion app tells the extension what the browser cannot: whether the PC is plugged in, and each monitor's real peak brightness and SDR white level. Connecting asks the browser for permission to talk to it. Without it, the Power setting relies on the browser's own battery information (if it has any) and Peak brightness uses the sliders.</p>
   </section>
 
   <section>
@@ -143,7 +143,7 @@
       <label class="name" for="peakPreset">Display peak preset</label>
       <select id="peakPreset">
         <option value="auto">Auto (from companion app)</option>
-        <option value="custom">Custom</option>
+        <option value="custom" hidden disabled>Custom</option>
         <option value="400">400 nits (SDR white 101)</option>
         <option value="600">600 nits (138)</option>
         <option value="800">800 nits (172)</option>
@@ -238,6 +238,7 @@
   <section>
     <h2>Status</h2>
     <div id="status"><div class="status-line warn">Querying page...</div></div>
+    <div id="powerStatus"></div>
   </section>
 
   <button id="reset" type="button">Reset to defaults</button>

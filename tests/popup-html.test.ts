@@ -15,6 +15,17 @@ describe('popup markup', () => {
     expect(options('encoding')).toEqual(['auto', 'srgb', 'linear']);
   });
 
+  it('the detected power is part of the Status section, not the Power row', () => {
+    const status = html.indexOf('<h2>Status</h2>');
+    expect(html.indexOf('id="powerStatus"')).toBeGreaterThan(status);
+    expect(html).not.toContain('id="powerDetected"');
+  });
+
+  it('Custom is shown for hand-set peak values but cannot be picked', () => {
+    expect(html).toMatch(/<option value="custom" hidden disabled>/);
+    expect(options('peakPreset')[0]).toBe('auto');
+  });
+
   it('Upscaler offers the five presets, Low being plain EASU', () => {
     expect(options('preset')).toEqual(['auto', 'low', 'lite', 'medium', 'high', 'max']);
     expect(html).toMatch(/<option value="low">Low \(EASU/);

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { Companion, RETRY_MAX_MS, RETRY_MIN_MS } from '../src/background/companion';
+import { Companion, RETRY_MAX_MS, RETRY_MIN_MS, STABLE_MS } from '../src/background/companion';
 import type { PortLike } from '../src/background/companion';
 import { COMPANION_HOST, parseCompanion } from '../src/shared/companion';
 
@@ -86,6 +86,36 @@ describe('Companion', () => {
     expect(h.c.state).toBeNull();
     h.timers[0]!.fn();
     expect(h.connect).toHaveBeenCalledTimes(2);
+  });
+  it('a host that keeps crashing after its first message is retried with a growing delay, not every second', () => {
+    let t = 0;
+    const timers: { fn: () => void; ms: number }[] = [];
+    const ports: ReturnType<typeof fakePort>[] = [];
+    const c = new Companion((_h) => { const p = fakePort(); ports.push(p); return p.port; }, () => {}, ((fn: () => void, ms: number) => { timers.push({ fn, ms }); return 1 as never; }), () => {}, () => undefined, () => t);
+    c.start();
+    for (let i = 0; i < 4; i++) {
+      ports.at(-1)!.say({ v: 1, ac: true, displays: [] });
+      t += 2000; // up for 2 s only
+      ports.at(-1)!.drop();
+      timers.at(-1)!.fn();
+    }
+    expect(timers.map((x) => x.ms)).toEqual([1000, 2000, 4000, 8000]);
+  });
+  it('the delay starts over once the link stayed up long enough', () => {
+    let t = 0;
+    const timers: { fn: () => void; ms: number }[] = [];
+    const ports: ReturnType<typeof fakePort>[] = [];
+    const c = new Companion((_h) => { const p = fakePort(); ports.push(p); return p.port; }, () => {}, ((fn: () => void, ms: number) => { timers.push({ fn, ms }); return 1 as never; }), () => {}, () => undefined, () => t);
+    c.start();
+    ports[0]!.drop(); // never spoke: 1 s, then the delay doubles
+    timers[0]!.fn();
+    ports[1]!.say({ v: 1, ac: true, displays: [] });
+    t += STABLE_MS;
+    ports[1]!.drop();
+    expect(timers.at(-1)!.ms).toBe(RETRY_MIN_MS); // a stable link ends: the retry starts from the shortest delay again
+    timers.at(-1)!.fn();
+    ports[2]!.drop();
+    expect(timers.at(-1)!.ms).toBe(RETRY_MIN_MS * 2); // and it grows again from there
   });
   it('a throwing connect counts as missing', () => {
     const h = harness();
@@ -178,5 +208,16 @@ describe('autoPeak', () => {
   it('is null when the monitor is not in HDR mode or unknown', () => {
     expect(autoPeak(D({ hdr: false }))).toBeNull();
     expect(autoPeak(null)).toBeNull();
+  });
+});
+
+import { parseRememberedDisplays } from '../src/shared/companion';
+
+describe('parseRememberedDisplays', () => {
+  it('reads back what was stored and drops anything else', () => {
+    expect(parseRememberedDisplays([DISPLAY])).toEqual([DISPLAY]);
+    expect(parseRememberedDisplays([DISPLAY, { id: 'x' }, null])).toEqual([DISPLAY]);
+    expect(parseRememberedDisplays(undefined)).toEqual([]);
+    expect(parseRememberedDisplays({ not: 'a list' })).toEqual([]);
   });
 });

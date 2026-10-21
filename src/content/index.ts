@@ -2,12 +2,13 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 import { badgeFor, sameBadge, type Badge } from '../shared/badge';
-import type { CompanionState } from '../shared/companion';
+import { LAST_DISPLAYS_KEY, parseRememberedDisplays } from '../shared/companion';
+import type { CompanionDisplay, CompanionState } from '../shared/companion';
 import type { RuntimeMessage, StatusFrame } from '../shared/types';
 import { gpuStatus } from './gpu';
 import { applyAllSettings, destroyAll, onMutations, scan } from './scanner';
 import {
-  SCAN_INTERVAL_MS, SETTINGS_KEY, recomputeSettings, setDisplay, setPowerSource, setStoredSettings, state, watchPower,
+  SCAN_INTERVAL_MS, SETTINGS_KEY, applyCompanionState, forgetLastDisplays, setDisplay, setStoredSettings, state, watchPower,
 } from './state';
 import { buildStatus } from './status';
 
@@ -62,6 +63,16 @@ function extensionAlive(): boolean {
   }
 }
 
+function loadLastDisplays(): Promise<CompanionDisplay[]> {
+  return new Promise((resolve) => {
+    try {
+      chrome.storage.local.get(LAST_DISPLAYS_KEY, (res) => resolve(parseRememberedDisplays(res && res[LAST_DISPLAYS_KEY])));
+    } catch (_) {
+      resolve([]);
+    }
+  });
+}
+
 function loadSettings(): Promise<unknown> {
   return new Promise((resolve) => {
     try {
@@ -74,11 +85,9 @@ function loadSettings(): Promise<unknown> {
   });
 }
 
-/** The companion app's AC/battery answer feeds the power state (see effectivePower in state.ts). */
+/** The companion app's AC/battery answer feeds the power state and its monitors feed Auto (see state.ts). */
 function applyCompanion(s: CompanionState | null): void {
-  state.companion = s;
-  recomputeSettings(); // the monitor's peak and SDR white may have changed
-  setPowerSource('app', s ? (s.ac ? 'plugged' : 'battery') : 'unknown');
+  applyCompanionState(s);
   applyAllSettings();
 }
 
@@ -87,11 +96,18 @@ function idOf(d: { id?: string | number | null } | null | undefined): string | n
 }
 
 async function boot(): Promise<void> {
+  state.lastDisplays = await loadLastDisplays();
   setStoredSettings(await loadSettings());
   watchPower();
 
   try {
     chrome.storage.onChanged.addListener((changes, area) => {
+      // Disconnect removes the remembered monitors: stop using this page's copy of them.
+      const last = changes[LAST_DISPLAYS_KEY];
+      if (!stopped && area === 'local' && last && last.newValue === undefined) {
+        forgetLastDisplays();
+        applyAllSettings();
+      }
       const change = changes[SETTINGS_KEY];
       if (stopped || area !== 'local' || !change) return;
       setStoredSettings(change.newValue);

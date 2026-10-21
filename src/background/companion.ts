@@ -13,6 +13,8 @@ export interface PortLike {
 
 export const RETRY_MIN_MS = 1000;
 export const RETRY_MAX_MS = 5 * 60 * 1000;
+/** The retry delay starts over only after the link stayed up this long, so a host that crashes right after its first message is not restarted every second. */
+export const STABLE_MS = 30 * 1000;
 
 type Timer = ReturnType<typeof setTimeout>;
 
@@ -25,6 +27,8 @@ export class Companion {
   private timer: Timer | undefined;
   private delay = RETRY_MIN_MS;
   private gotMessage = false;
+  /** When the first message of the current connection arrived. */
+  private upSince: number | null = null;
 
   /** `connect` opens the native port (it may throw); `onChange` is told after every change of status or state. */
   constructor(
@@ -33,6 +37,7 @@ export class Companion {
     private schedule: (fn: () => void, ms: number) => Timer = setTimeout,
     private cancel: (t: Timer) => void = clearTimeout,
     private lastError: () => string | undefined = () => undefined,
+    private now: () => number = Date.now,
   ) {}
 
   start(): void {
@@ -47,6 +52,7 @@ export class Companion {
     this.port = null;
     try { port?.disconnect(); } catch (_) { /* already gone */ }
     this.delay = RETRY_MIN_MS;
+    this.upSince = null;
     this.error = '';
     this.set('off', null);
   }
@@ -54,6 +60,7 @@ export class Companion {
   private open(): void {
     this.timer = undefined;
     this.gotMessage = false;
+    this.upSince = null;
     let port: PortLike;
     try {
       port = this.connect(COMPANION_HOST);
@@ -69,14 +76,16 @@ export class Companion {
       const parsed = parseCompanion(raw);
       if (!parsed) return; // another protocol version or garbage: keep the last good state
       this.gotMessage = true;
+      this.upSince ??= this.now();
       this.error = '';
-      this.delay = RETRY_MIN_MS;
       this.set('connected', parsed);
     });
     port.onDisconnect.addListener(() => {
       if (this.port !== port) return;
       this.port = null;
       this.error = this.lastError() ?? '';
+      if (this.upSince !== null && this.now() - this.upSince >= STABLE_MS) this.delay = RETRY_MIN_MS;
+      this.upSince = null;
       // Disconnected before it ever spoke: Chrome does that when the host is not registered or cannot start.
       this.retry(this.gotMessage ? 'connecting' : 'missing');
     });

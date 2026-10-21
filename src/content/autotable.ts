@@ -31,18 +31,21 @@ export const AUTO_TIERS: readonly TierRow[] = [
   { tier: 'max', kind: 'ai', model: 'artcnn-ds', auto: false, gains: [[1.4, 0.94], [2, 0.40], [3, 0.58]] },
 ];
 
-/** The lowest and highest tier Auto may pick per power state. */
+/**
+ * The lowest and highest tier Auto may pick per power state. An unknown state (no Battery API, no companion app, no manual choice) is treated
+ * like battery: a laptop that cannot be told apart from a desktop should not run the heavy networks, and a desktop user can pick Plugged in.
+ */
 export const POWER_GATES: Readonly<Record<PowerState, { min: Tier; max: Tier }>> = {
   battery: { min: 'low', max: 'lite' },
   plugged: { min: 'low', max: 'high' },
-  unknown: { min: 'low', max: 'medium' },
+  unknown: { min: 'low', max: 'lite' },
 };
 
 /**
  * The least dB gained per extra GMAC/s (over the next tier down) that is worth taking. Measured power is about 28 GMAC/s per W on an RTX 3090 and about 90 on an Arc
  * (docs/power.md), so 0.0012 is about 0.03 dB per W extra, and the battery value asks five times that.
  */
-export const LAMBDA: Readonly<Record<PowerState, number>> = { plugged: 0.0012, unknown: 0.003, battery: 0.006 };
+export const LAMBDA: Readonly<Record<PowerState, number>> = { plugged: 0.0012, unknown: 0.006, battery: 0.006 };
 
 /** Hysteresis: the tier that ran last time is kept until its step is this much less efficient than LAMBDA. */
 export const KEEP_FACTOR = 1.15;

@@ -1557,7 +1557,7 @@ fn fs_ai_c16m4_l6(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
 
 // ---- MicroSR-1Pass: a kernel-predicting network in the upscale pass itself (entry point fs_easu_micro_<hid>) ----
 // 4x4 taps around EASU's base texel (row-major from base - 1): luma minus the mean of the 4 nearest, plus (phase - 0.5) = 18 inputs; hid -> hid ReLU;
-// 16 outputs correct the bicubic (a = -0.75) kernel of the phase, re-centred to sum 1. The kernel is applied to the RGB taps. No textures between layers.
+// 16 outputs correct the bicubic (a = -0.75) kernel of the phase, re-centred to sum 1. The kernel is applied to the RGB taps, then clamped to the 4 nearest texels' range. No textures between layers.
 fn micro_cub(x: f32) -> f32 {
   let d = abs(x);
   if (d <= 1.0) {
@@ -1638,7 +1638,9 @@ fn micro_core_12(pos: vec4<f32>) -> vec4<f32> {
   let r2 = wy[2] * wx + k2;
   let r3 = wy[3] * wx + k3;
   let corr = ((r0.x + r0.y + r0.z + r0.w) + (r1.x + r1.y + r1.z + r1.w) + (r2.x + r2.y + r2.z + r2.w) + (r3.x + r3.y + r3.z + r3.w) - 1.0) * 0.0625;
-  return vec4<f32>(clamp((r0[0] - corr) * c0 + (r0[1] - corr) * c1 + (r0[2] - corr) * c2 + (r0[3] - corr) * c3 + (r1[0] - corr) * c4 + (r1[1] - corr) * c5 + (r1[2] - corr) * c6 + (r1[3] - corr) * c7 + (r2[0] - corr) * c8 + (r2[1] - corr) * c9 + (r2[2] - corr) * c10 + (r2[3] - corr) * c11 + (r3[0] - corr) * c12 + (r3[1] - corr) * c13 + (r3[2] - corr) * c14 + (r3[3] - corr) * c15, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
+  let lo = min(min(c5, c6), min(c9, c10));
+  let hi = max(max(c5, c6), max(c9, c10));
+  return vec4<f32>(clamp((r0[0] - corr) * c0 + (r0[1] - corr) * c1 + (r0[2] - corr) * c2 + (r0[3] - corr) * c3 + (r1[0] - corr) * c4 + (r1[1] - corr) * c5 + (r1[2] - corr) * c6 + (r1[3] - corr) * c7 + (r2[0] - corr) * c8 + (r2[1] - corr) * c9 + (r2[2] - corr) * c10 + (r2[3] - corr) * c11 + (r3[0] - corr) * c12 + (r3[1] - corr) * c13 + (r3[2] - corr) * c14 + (r3[3] - corr) * c15, lo, hi), 1.0);
 }
 
 @fragment

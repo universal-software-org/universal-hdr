@@ -154,8 +154,8 @@ describe('presets', () => {
   const row = (power: 'plugged' | 'battery' | 'unknown', h: number, scale: number) => `${pick(power, h, 30, scale)}/${pick(power, h, 60, scale)}`;
 
   it('auto plugged in picks by quality per watt: High for small or slow sources, Medium, Lite, and Low for very large ones', () => {
-    expect([480, 720, 1080, 1440].map((h) => row('plugged', h, 1.4))).toEqual(['high/high', 'high/high', 'medium/lite', 'lite/lite']);
-    expect([480, 720, 1080].map((h) => row('plugged', h, 2))).toEqual(['high/high', 'high/medium', 'medium/lite']);
+    expect([480, 720, 1080, 1440].map((h) => row('plugged', h, 1.4))).toEqual(['high/high', 'high/high', 'medium/lite', 'medium/lite']);
+    expect([480, 720, 1080].map((h) => row('plugged', h, 2))).toEqual(['high/high', 'high/lite', 'lite/lite']);
     expect([480, 720].map((h) => row('plugged', h, 3))).toEqual(['high/high', 'high/medium']);
     expect(row('plugged', 1440, 1.5)).toBe('lite/lite');
     expect(row('plugged', 1440, 2)).toBe('lite/low'); // a 4K display: 1440p60 is not worth the power
@@ -165,7 +165,7 @@ describe('presets', () => {
   it('auto on battery: Lite is the ceiling, Low once the work is not worth the battery', () => {
     expect([480, 720, 1080, 1440].map((h) => row('battery', h, 1.4))).toEqual(['lite/lite', 'lite/lite', 'lite/lite', 'lite/low']);
     expect([480, 720, 1080].map((h) => row('battery', h, 2))).toEqual(['lite/lite', 'lite/low', 'low/low']);
-    expect([480, 720].map((h) => row('battery', h, 3))).toEqual(['low/low', 'low/low']);
+    expect([480, 720].map((h) => row('battery', h, 3))).toEqual(['lite/low', 'low/low']);
     const r = resolvePreset('auto', inp({ power: 'battery', dstW: 2721, dstH: 1530 }));
     expect(r).toMatchObject({ tier: 'lite', upscaler: 'micro', model: MICRO_MODEL.id });
     expect(r.reason).toBe('on battery, 1.4x, 62 MP/s');
@@ -173,7 +173,7 @@ describe('presets', () => {
   });
 
   it('auto with an unreadable power state tops out at Medium', () => {
-    expect([480, 720, 1080].map((h) => row('unknown', h, 2))).toEqual(['medium/medium', 'medium/lite', 'low/low']);
+    expect([480, 720, 1080].map((h) => row('unknown', h, 2))).toEqual(['lite/lite', 'lite/lite', 'lite/low']);
     expect(row('unknown', 1080, 1.4)).toBe('lite/lite');
   });
 
@@ -214,7 +214,7 @@ describe('upscaler status line', () => {
   });
   it('AI running shows the tier and for auto the reason', () => {
     expect(upscalerStatus(auto({ dstW: 2721, dstH: 1530 }), 'auto', true, false)).toBe('Medium - Auto: plugged in, 1.4x, 62 MP/s');
-    expect(upscalerStatus(auto({}), 'auto', true, false)).toMatch(/^Medium - Auto: plugged in, 2\.0x/);
+    expect(upscalerStatus(auto({}), 'auto', true, false)).toMatch(/^Lite - Auto: plugged in, 2\.0x/);
     expect(upscalerStatus(resolvePreset('max', { ...inputs, power: 'plugged' }), 'max', true, false)).toBe('Max');
   });
   it('a failed AI load or a fixed AI preset that is not running shows plain EASU (the note says why)', () => {

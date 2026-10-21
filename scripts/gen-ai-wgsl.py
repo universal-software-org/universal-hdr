@@ -46,10 +46,10 @@ def blob_size(g, mid):
 def gen_micro(w):
     """MicroSR-1Pass: one fragment pass that replaces fs_easu. Per output pixel it reads the 4x4 source window at EASU's position, runs
     18 -> hid -> hid -> 16 (ReLU) on the luma taps and the phase, and applies the resulting normalised 4x4 kernel (bicubic + learned correction)
-    to the RGB taps, so chroma needs no second upscaler. Weights at the start of `aiw` (layout: scripts/ai_ref.py micro_forward)."""
+    to the RGB taps, so chroma needs no second upscaler. The result is clamped per channel to the min / max of the 4 nearest texels (EASU's deringing). Weights at the start of `aiw` (layout: scripts/ai_ref.py micro_forward)."""
     w("// ---- MicroSR-1Pass: a kernel-predicting network in the upscale pass itself (entry point fs_easu_micro_<hid>) ----")
     w("// 4x4 taps around EASU's base texel (row-major from base - 1): luma minus the mean of the 4 nearest, plus (phase - 0.5) = 18 inputs; hid -> hid ReLU;")
-    w("// 16 outputs correct the bicubic (a = -0.75) kernel of the phase, re-centred to sum 1. The kernel is applied to the RGB taps. No textures between layers.")
+    w("// 16 outputs correct the bicubic (a = -0.75) kernel of the phase, re-centred to sum 1. The kernel is applied to the RGB taps, then clamped to the 4 nearest texels' range. No textures between layers.")
     w("fn micro_cub(x: f32) -> f32 {")
     w("  let d = abs(x);")
     w("  if (d <= 1.0) {")
@@ -102,7 +102,9 @@ def gen_micro(w):
             w(f"  let r{r} = wy[{r}] * wx + k{r};")
         w("  let corr = ((r0.x + r0.y + r0.z + r0.w) + (r1.x + r1.y + r1.z + r1.w) + (r2.x + r2.y + r2.z + r2.w) + (r3.x + r3.y + r3.z + r3.w) - 1.0) * 0.0625;")
         terms = " + ".join(f"(r{k // 4}[{k % 4}] - corr) * c{k}" for k in range(16))
-        w(f"  return vec4<f32>(clamp({terms}, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);")
+        w("  let lo = min(min(c5, c6), min(c9, c10));")
+        w("  let hi = max(max(c5, c6), max(c9, c10));")
+        w(f"  return vec4<f32>(clamp({terms}, lo, hi), 1.0);")
         w("}")
         w("")
         w("@fragment")

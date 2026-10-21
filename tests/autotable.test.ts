@@ -29,12 +29,12 @@ describe('auto table', () => {
 
   it('gain interpolates in log(scale) and clamps outside the listed range', () => {
     const lite = AUTO_TIERS.find((r) => r.tier === 'lite')!;
-    expect(gainAt(lite, 1.4)).toBeCloseTo(0.46);
-    expect(gainAt(lite, 2)).toBeCloseTo(0.19);
-    expect(gainAt(lite, 1.1)).toBeCloseTo(0.46);
-    expect(gainAt(lite, 6)).toBeCloseTo(0.15);
+    expect(gainAt(lite, 1.4)).toBeCloseTo(0.45);
+    expect(gainAt(lite, 2)).toBeCloseTo(0.24);
+    expect(gainAt(lite, 1.1)).toBeCloseTo(0.45);
+    expect(gainAt(lite, 6)).toBeCloseTo(0.21);
     const mid = gainAt(lite, Math.sqrt(1.4 * 2));
-    expect(mid).toBeCloseTo((0.46 + 0.19) / 2);
+    expect(mid).toBeCloseTo((0.45 + 0.24) / 2);
   });
 });
 
@@ -92,10 +92,10 @@ describe('pickTier', () => {
 
   it('hysteresis keeps the running tier slightly past its limit', () => {
     const run = (mps: number, prev?: 'high', prevScale = 2) => pickTier(AUTO_TIERS, { scale: 2, srcPixelsPerSec: mps * 1e6, power: 'plugged', prev, prevScale }).row.tier;
-    expect(run(55)).toBe('medium');
-    expect(run(55, 'high')).toBe('high');
-    expect(run(70, 'high')).toBe('medium');
-    expect(run(55, 'high', 1.42)).toBe('medium'); // the scale changed (resize / fullscreen): starts fresh
-    expect(run(55, 'high', 2.05)).toBe('high'); // about the same scale: kept
+    expect(run(46)).toBe('lite');
+    expect(run(46, 'high')).toBe('high');
+    expect(run(55, 'high')).toBe('lite');
+    expect(run(46, 'high', 1.42)).toBe('lite'); // the scale changed (resize / fullscreen): starts fresh
+    expect(run(46, 'high', 2.05)).toBe('high'); // about the same scale: kept
   });
 });

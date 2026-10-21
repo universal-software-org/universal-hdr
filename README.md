@@ -81,7 +81,7 @@ The AI presets only run when the picture is scaled up by more than 1.3x and fall
 | Preset | Model | Cost vs Max | Passes | Expected gain over Low at 1.4x | at 2x | at 3x |
 |---|---|---|---|---|---|---|
 | Low | none (EASU) | about 0 | 1 | 0 | 0 | 0 |
-| Lite | MicroSR-12 | 9% at 1.4x, 18% at 2x, 41% at 3x | 1 (replaces EASU) | +0.46 / +1.14 | +0.19 / +0.57 | +0.15 / +0.49 |
+| Lite | MicroSR-12 | 9% at 1.4x, 18% at 2x, 41% at 3x | 1 (replaces EASU) | +0.45 / +1.07 | +0.24 / +0.65 | +0.21 / +0.58 |
 | Medium | R-C1F8 | 12% | 4 | +0.59 / +1.25 | +0.23 / +0.62 | +0.24 / +0.66 |
 | High | R-C2F12 | 36% | 5 | +0.80 / +1.65 | +0.41 / +0.99 | +0.42 / +1.09 |
 | Max | ArtCNN DS | 100% | 7 | +0.94 / +1.87 | +0.40 / +0.75 | +0.58 / +1.50 |

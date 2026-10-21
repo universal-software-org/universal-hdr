@@ -25,7 +25,7 @@ export interface TierRow {
  */
 export const AUTO_TIERS: readonly TierRow[] = [
   { tier: 'low', kind: 'none', model: '', auto: true, gains: [[1.4, 0], [3, 0]] },
-  { tier: 'lite', kind: 'micro', model: 'micro12', auto: true, gains: [[1.4, 0.46], [2, 0.19], [3, 0.15]] },
+  { tier: 'lite', kind: 'micro', model: 'micro12', auto: true, gains: [[1.4, 0.45], [2, 0.24], [3, 0.21]] },
   { tier: 'medium', kind: 'ai', model: 'c1f8', auto: true, gains: [[1.4, 0.59], [2, 0.23], [3, 0.24]] },
   { tier: 'high', kind: 'ai', model: 'c2f12', auto: true, gains: [[1.4, 0.80], [2, 0.41], [3, 0.42]] },
   { tier: 'max', kind: 'ai', model: 'artcnn-ds', auto: false, gains: [[1.4, 0.94], [2, 0.40], [3, 0.58]] },

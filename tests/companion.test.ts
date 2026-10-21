@@ -3,7 +3,6 @@ import { Companion, RETRY_MAX_MS, RETRY_MIN_MS, STABLE_MS } from '../src/backgro
 import type { PortLike } from '../src/background/companion';
 import { COMPANION_HOST, matchCompanionDisplay, parseCompanion, parseRememberedDisplays } from '../src/shared/companion';
 import type { CompanionDisplay } from '../src/shared/companion';
-import { autoPeak } from '../src/shared/presets';
 
 const display = (over: Partial<CompanionDisplay> = {}): CompanionDisplay => ({ id: '1', name: 'A', primary: false, hdr: true, peakNits: 1000, sdrWhiteNits: 203, ...over });
 const DISPLAY = display({ name: 'LG', primary: true });
@@ -185,23 +184,6 @@ describe('matchCompanionDisplay', () => {
   it('without any hint uses the primary monitor', () => {
     expect(matchCompanionDisplay([b, a], null)).toBe(a);
     expect(matchCompanionDisplay([], null)).toBeNull();
-  });
-});
-
-describe('autoPeak', () => {
-  it('uses the monitor numbers, clamped to the slider ranges', () => {
-    expect(autoPeak(display({ peakNits: 1234.4, sdrWhiteNits: 240.6 }))).toEqual({ peakNits: 1234, paperWhite: 241 });
-    expect(autoPeak(display({ peakNits: 9000, sdrWhiteNits: 900 }))).toEqual({ peakNits: 4000, paperWhite: 400 });
-  });
-  it('does not trust a white level at the Windows minimum and uses the reference white for the peak', () => {
-    expect(autoPeak(display({ peakNits: 702, sdrWhiteNits: 80 }))).toEqual({ peakNits: 702, paperWhite: 155 });
-    expect(autoPeak(display({ peakNits: 1000, sdrWhiteNits: 80 }))).toEqual({ peakNits: 1000, paperWhite: 203 });
-    expect(autoPeak(display({ peakNits: 100, sdrWhiteNits: 20 }))).toEqual({ peakNits: 400, paperWhite: 101 });
-    expect(autoPeak(display({ peakNits: 1000, sdrWhiteNits: 81 }))).toEqual({ peakNits: 1000, paperWhite: 81 });
-  });
-  it('is null when the monitor is not in HDR mode or unknown', () => {
-    expect(autoPeak(display({ hdr: false }))).toBeNull();
-    expect(autoPeak(null)).toBeNull();
   });
 });
 

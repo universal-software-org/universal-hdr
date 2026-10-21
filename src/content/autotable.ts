@@ -4,11 +4,9 @@
 // What Auto knows about each upscaler tier, in one table, and the rule that picks one (quality per watt). Pure, so it is unit-testable.
 // Adding a model: see "Adding a model" in shared/ai/README.md; the gains come from tiny-video-sr's run_scale_lite.sh.
 import modelList from '../../shared/ai/models.json';
-
-export type Tier = 'low' | 'lite' | 'medium' | 'high' | 'max';
 import type { PowerState } from '../shared/power';
 
-export type { PowerState };
+export type Tier = 'low' | 'lite' | 'medium' | 'high' | 'max';
 
 export interface TierRow {
   tier: Tier;

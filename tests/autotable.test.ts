@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import modelList from '../shared/ai/models.json';
-import { AUTO_TIERS, POWER_GATES, costPerSourcePx, gainAt, pickTier, type PowerState, type TierRow } from '../src/content/autotable';
+import { AUTO_TIERS, POWER_GATES, costPerSourcePx, gainAt, pickTier, type TierRow } from '../src/content/autotable';
+import type { PowerState } from '../src/shared/power';
 
 describe('auto table', () => {
   it('rows are ordered by cost, reference real models, and the gates name real rows', () => {

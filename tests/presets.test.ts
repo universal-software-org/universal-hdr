@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { PEAK_PRESETS, matchingPreset, headroom, midGrayNits, paperWhiteHint, referencePaperWhite, windowsSdrHint, windowsSdrSlider } from '../src/shared/presets';
+import { PEAK_PRESETS, autoPeak, matchingPreset, headroom, midGrayNits, paperWhiteHint, referencePaperWhite, windowsSdrHint, windowsSdrSlider } from '../src/shared/presets';
 
 describe('presets', () => {
   it('matches the ITU table', () => {
@@ -45,5 +45,24 @@ describe('Windows SDR brightness slider', () => {
   it('the hint names the slider position and the nits it gives', () => {
     expect(windowsSdrHint(172)).toContain('to 23 (SDR white 172 nits)');
     expect(windowsSdrHint(203)).toContain('to 31 (SDR white 204 nits)');
+  });
+});
+
+const monitor = (over: Partial<{ hdr: boolean; peakNits: number; sdrWhiteNits: number }>) => ({ hdr: true, peakNits: 1000, sdrWhiteNits: 203, ...over });
+
+describe('autoPeak', () => {
+  it('uses the monitor numbers, clamped to the slider ranges', () => {
+    expect(autoPeak(monitor({ peakNits: 1234.4, sdrWhiteNits: 240.6 }))).toEqual({ peakNits: 1234, paperWhite: 241 });
+    expect(autoPeak(monitor({ peakNits: 9000, sdrWhiteNits: 900 }))).toEqual({ peakNits: 4000, paperWhite: 400 });
+  });
+  it('does not trust a white level at the Windows minimum and uses the reference white for the peak', () => {
+    expect(autoPeak(monitor({ peakNits: 702, sdrWhiteNits: 80 }))).toEqual({ peakNits: 702, paperWhite: 155 });
+    expect(autoPeak(monitor({ peakNits: 1000, sdrWhiteNits: 80 }))).toEqual({ peakNits: 1000, paperWhite: 203 });
+    expect(autoPeak(monitor({ peakNits: 100, sdrWhiteNits: 20 }))).toEqual({ peakNits: 400, paperWhite: 101 });
+    expect(autoPeak(monitor({ peakNits: 1000, sdrWhiteNits: 81 }))).toEqual({ peakNits: 1000, paperWhite: 81 });
+  });
+  it('is null when the monitor is not in HDR mode or unknown', () => {
+    expect(autoPeak(monitor({ hdr: false }))).toBeNull();
+    expect(autoPeak(null)).toBeNull();
   });
 });

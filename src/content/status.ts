@@ -4,7 +4,7 @@
 import type { StatusFrame } from '../shared/types';
 import { detectPlatform } from '../shared/platform';
 import { gpuStatus } from './gpu';
-import { describePower, failureLog, hdrQuery, overlays, siteDisabled, state } from './state';
+import { currentPower, failureLog, hdrQuery, overlays, siteDisabled, state } from './state';
 
 /** Builds the status object read by the popup (through chrome.scripting.executeScript). */
 export function buildStatus(): StatusFrame {
@@ -24,7 +24,7 @@ export function buildStatus(): StatusFrame {
     gpuError: gpuStatus.error,
     hdrAvailable: list.length ? list.some((o) => o.hdrAvailable) : (hdrQuery ? hdrQuery.matches : false),
     displayHdr: hdrQuery ? hdrQuery.matches : false,
-    power: describePower(),
+    power: currentPower(),
     overlays: list,
     failures: failureLog.map((f) => ({ src: f.src, reason: f.reason })),
   };

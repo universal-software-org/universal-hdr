@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { powerOfAc, resolvePower } from '../src/shared/power';
-import { applyCompanionState, describePower, forgetRememberedDisplays, recomputeSettings, setDisplay, setStoredSettings, state } from '../src/content/state';
+import { applyCompanionState, currentPower, forgetRememberedDisplays, recomputeSettings, setDisplay, setStoredSettings, state } from '../src/content/state';
 import type { CompanionDisplay } from '../src/shared/companion';
 
 const LG: CompanionDisplay = { id: 'a', name: 'LG OLED', primary: true, hdr: true, peakNits: 800, sdrWhiteNits: 150 };
@@ -88,16 +88,16 @@ describe('the content script\'s power and Auto state', () => {
     });
   });
 
-  describe('describePower (what the popup shows for the page)', () => {
+  describe('currentPower (what the popup shows for the page)', () => {
     it('names the detector in the order the page uses', () => {
-      expect(describePower()).toEqual({ state: 'unknown', source: 'none' });
+      expect(currentPower()).toEqual({ state: 'unknown', source: 'none' });
       state.powerFromBattery = 'plugged';
       recomputeSettings();
-      expect(describePower()).toEqual({ state: 'plugged', source: 'battery-api' });
+      expect(currentPower()).toEqual({ state: 'plugged', source: 'battery-api' });
       applyCompanionState({ ac: false, displays: [] });
-      expect(describePower()).toEqual({ state: 'battery', source: 'app' });
+      expect(currentPower()).toEqual({ state: 'battery', source: 'app' });
       setStoredSettings({ powerSource: 'plugged' });
-      expect(describePower()).toEqual({ state: 'plugged', source: 'setting' });
+      expect(currentPower()).toEqual({ state: 'plugged', source: 'setting' });
     });
   });
 });

@@ -66,7 +66,7 @@ export function recomputeSettings(): void {
   const r = resolveSettings(state.rawStore, state.displayId);
   state.settings = r.settings;
   state.profileActive = r.profileActive;
-  state.power = describePower().state;
+  state.power = currentPower().state;
   if (state.settings.peakAuto) {
     const hint = state.displayId !== null ? { name: state.displayName, isPrimary: state.displayPrimary } : null;
     const auto = autoPeak(matchCompanionDisplay(state.companion?.displays ?? state.rememberedDisplays, hint));
@@ -109,7 +109,7 @@ export function isActive(): boolean {
 }
 
 /** The power state this page uses and which detector decided it. */
-export function describePower(): PagePower {
+export function currentPower(): PagePower {
   return resolvePower(state.settings.powerSource, state.powerFromApp, state.powerFromBattery);
 }
 

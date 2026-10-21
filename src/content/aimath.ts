@@ -4,9 +4,10 @@
 // Pure helpers for the AI upscaler (no GPU, no virtual modules, so they are unit-testable).
 import modelList from '../../shared/ai/models.json';
 import type { Preset } from '../shared/types';
-import { AUTO_TIERS, pickTier, type PowerState, type Tier } from './autotable';
+import { AUTO_TIERS, pickTier, type Tier } from './autotable';
+import type { PowerState } from '../shared/power';
 
-export type { PowerState, Tier };
+export type { Tier };
 
 export interface AiModel {
   id: string;

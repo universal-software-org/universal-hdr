@@ -52,10 +52,11 @@ const companion = {
   status: 'off' as CompanionStatus,
   state: null as CompanionState | null,
   detail: '', // why it is not connected, when known
+  /** The displays of the app's previous report, used by Auto until a live one arrives. */
+  remembered: [] as CompanionDisplay[],
   /** Whether this build can offer the link at all (the Firefox build has no nativeMessaging permission to request). */
   offered: (chrome.runtime.getManifest().optional_permissions as string[] | undefined)?.includes('nativeMessaging') ?? false,
 };
-let rememberedDisplays: CompanionDisplay[] = []; // the companion's previous report, used by Auto until a live one arrives
 let pagePower: PagePower | null = null; // what the page itself uses (its Battery API differs from the popup's on http pages)
 let batteryPower: PowerState = 'unknown'; // the popup's own Battery API answer (missing in Brave and Firefox)
 let display: DisplayRef | null = null; // { id, name } of the monitor the popup's window is on, or null
@@ -65,7 +66,7 @@ const getValue = <K extends keyof Settings>(key: K): Settings[K] => getV(setting
 function autoValues(): { peakNits: number; paperWhite: number } | null {
   if (!getValue('peakAuto')) return null;
   const hint = display ? { name: display.name, isPrimary: display.isPrimary ?? false } : null;
-  return autoPeak(matchCompanionDisplay(companion.state?.displays ?? rememberedDisplays, hint));
+  return autoPeak(matchCompanionDisplay(companion.state?.displays ?? companion.remembered, hint));
 }
 /** What the shader will use: the companion's numbers under Auto, otherwise the stored ones. */
 const effective = (key: 'peakNits' | 'paperWhite'): number => autoValues()?.[key] ?? getValue(key);
@@ -278,11 +279,10 @@ function bind(): void {
       companion.access = has;
       if (!has) {
         // Disconnect forgets what the app reported; Auto falls back to the sliders.
-        rememberedDisplays = [];
+        companion.remembered = [];
         companion.state = null;
-        refreshUi();
       }
-      refreshCompanion();
+      refreshUi();
       void pollCompanion();
     };
     if (companion.access) chrome.permissions.remove(perm).then(() => done(false), () => done(true));
@@ -392,15 +392,15 @@ async function pollCompanion(): Promise<void> {
   try {
     const res = await chrome.runtime.sendMessage({ type: 'uhdr-get-companion' } satisfies RuntimeMessage);
     if (res && res.type === 'uhdr-companion') {
-      if (res.state) rememberedDisplays = res.state.displays; // the latest report is the one to fall back to
-      const changed = JSON.stringify(res.state) !== JSON.stringify(companion.state) || res.status !== companion.status;
+      if (res.state) companion.remembered = res.state.displays; // the latest report is the one to fall back to
+      const detail = res.detail ?? '';
+      const changed = JSON.stringify(res.state) !== JSON.stringify(companion.state) || res.status !== companion.status || detail !== companion.detail;
       companion.status = res.status;
       companion.state = res.state;
-      companion.detail = res.detail ?? '';
+      companion.detail = detail;
       if (changed) refreshUi();
     }
   } catch (_) { /* no background */ }
-  refreshCompanion();
 }
 
 async function requestDisplayAccess(): Promise<void> {
@@ -466,7 +466,7 @@ async function init(): Promise<void> {
   hideUnofferedCompanion();
   const stored = await chrome.storage.local.get([SETTINGS_KEY, REMEMBERED_DISPLAYS_KEY]);
   settings = mergeSettings(stored[SETTINGS_KEY]);
-  rememberedDisplays = parseRememberedDisplays(stored[REMEMBERED_DISPLAYS_KEY]);
+  companion.remembered = parseRememberedDisplays(stored[REMEMBERED_DISPLAYS_KEY]);
 
   const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
   activeTab = tabs[0] || null;

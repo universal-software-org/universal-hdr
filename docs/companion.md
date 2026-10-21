@@ -33,4 +33,4 @@ The Status panel's Power lines show the power state the page actually uses and w
 
 ## What is stored
 
-The displays from the app's last report (name, peak and SDR white) are kept in `chrome.storage.local` under `uhdr-companion-displays`, so Auto starts from them and a page or popup does not first show the stored values; a live report replaces them. Power is never remembered. Disconnect deletes the displays.
+The displays from the app's last report, with every field above (the monitor's Windows device ID and name, `primary`, `hdr`, peak and SDR white), are kept in `chrome.storage.local` under `uhdr-companion-displays`, so Auto starts from them and a page or popup does not first show the stored values; a live report replaces them. Power is never remembered. Disconnect deletes the displays.

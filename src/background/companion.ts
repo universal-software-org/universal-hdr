@@ -39,7 +39,6 @@ export class Companion {
   private port: PortLike | null = null;
   private timer: Timer | undefined;
   private delay = RETRY_MIN_MS;
-  private gotMessage = false;
   /** When the first message of the current connection arrived. */
   private upSince: number | null = null;
 
@@ -68,7 +67,6 @@ export class Companion {
 
   private open(): void {
     this.timer = undefined;
-    this.gotMessage = false;
     this.upSince = null;
     let port: PortLike;
     try {
@@ -84,7 +82,6 @@ export class Companion {
       if (this.port !== port) return;
       const parsed = parseCompanion(raw);
       if (!parsed) return; // another protocol version or garbage: keep the last good state
-      this.gotMessage = true;
       this.upSince ??= this.clock();
       this.error = '';
       this.set('connected', parsed);
@@ -93,10 +90,11 @@ export class Companion {
       if (this.port !== port) return;
       this.port = null;
       this.error = this.io.lastError?.() ?? '';
+      const spoke = this.upSince !== null;
       if (this.upSince !== null && this.clock() - this.upSince >= STABLE_MS) this.delay = RETRY_MIN_MS;
       this.upSince = null;
       // Disconnected before it ever spoke: Chrome does that when the host is not registered or cannot start.
-      this.retry(this.gotMessage ? 'connecting' : 'missing');
+      this.retry(spoke ? 'connecting' : 'missing');
     });
   }
 

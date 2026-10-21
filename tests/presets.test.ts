@@ -63,6 +63,8 @@ describe('autoPeak', () => {
     expect(autoPeak(monitor({ peakNits: 702.501, sdrWhiteNits: 80 }))).toEqual({ peakNits: 703, paperWhite: 156 });
     expect(autoPeak(monitor({ peakNits: 1181.46, sdrWhiteNits: 80 }))).toEqual({ peakNits: 1181, paperWhite: 230 });
     expect(autoPeak(monitor({ peakNits: 1000, sdrWhiteNits: 81 }))).toEqual({ peakNits: 1000, paperWhite: 81 });
+    expect(autoPeak(monitor({ peakNits: 1000, sdrWhiteNits: 80.4 }))?.paperWhite).toBe(203); // within the tolerance of the minimum
+    expect(autoPeak(monitor({ peakNits: 1000, sdrWhiteNits: 80.6 }))?.paperWhite).toBe(81); // just past it
   });
   it('is null when the monitor is not in HDR mode or unknown', () => {
     expect(autoPeak(monitor({ hdr: false }))).toBeNull();

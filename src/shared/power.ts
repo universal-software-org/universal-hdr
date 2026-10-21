@@ -35,8 +35,8 @@ export function followBattery(onChange: (state: PowerState) => void): void {
   const nav = navigator as Navigator & {
     getBattery?: () => Promise<{ charging: boolean; addEventListener(type: 'chargingchange', cb: () => void): void }>;
   };
-  if (!hasBatteryApi()) return;
-  nav.getBattery!().then((b) => {
+  if (typeof nav.getBattery !== 'function') return;
+  nav.getBattery().then((b) => {
     const update = () => onChange(b.charging ? 'plugged' : 'battery');
     b.addEventListener('chargingchange', update);
     update();

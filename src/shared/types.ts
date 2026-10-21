@@ -64,7 +64,7 @@ export interface ResolvedDisplay {
 
 export type RuntimeMessage =
   | { type: 'uhdr-get-companion' }
-  | { type: 'uhdr-companion'; state: CompanionState | null; status: CompanionStatus }
+  | { type: 'uhdr-companion'; state: CompanionState | null; status: CompanionStatus; detail?: string }
   | { type: 'uhdr-get-display'; windowId?: number }
   | { type: 'uhdr-display'; display: ResolvedDisplay | DisplayRef | null }
   | { type: 'uhdr-badge'; badge: { kind: 'hdr' | 'sdr' | 'bypass' | 'off' | 'error'; text: string } | null };

@@ -3,6 +3,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 // The optional companion app talks to the extension over native messaging. It reports whether the machine is plugged in (the Battery
 // API is missing in Brave and Firefox) and, per display, the real peak luminance and SDR white level.
+import { referencePaperWhite } from './presets';
 
 export const COMPANION_HOST = 'com.universalhdr.companion';
 export const COMPANION_VERSION = 1;
@@ -79,9 +80,18 @@ export function matchCompanionDisplay(displays: readonly CompanionDisplay[], hin
 export const PEAK_RANGE = { min: 400, max: 4000 } as const;
 export const PAPER_WHITE_RANGE = { min: 80, max: 400 } as const;
 
-/** Peak and SDR white to use for a monitor that reports HDR, kept inside the sliders' ranges; null when it is not showing HDR. */
+/** The lowest SDR white level Windows reports (its SDR content brightness slider at 0). */
+export const WINDOWS_MIN_SDR_WHITE = 80;
+
+/**
+ * Peak and SDR white to use for a monitor that reports HDR, kept inside the sliders' ranges; null when it is not showing HDR.
+ * A white level at Windows' minimum is not trusted: on laptops whose brightness keys drive the backlight and not that setting it never
+ * moves off 80, and 80 nits of paper white would be dim, so the reference white for the peak is used instead.
+ */
 export function autoPeak(d: CompanionDisplay | null): { peakNits: number; paperWhite: number } | null {
   if (!d || !d.hdr) return null;
   const clamp = (v: number, r: { min: number; max: number }) => Math.min(r.max, Math.max(r.min, Math.round(v)));
-  return { peakNits: clamp(d.peakNits, PEAK_RANGE), paperWhite: clamp(d.sdrWhiteNits, PAPER_WHITE_RANGE) };
+  const peakNits = clamp(d.peakNits, PEAK_RANGE);
+  const white = d.sdrWhiteNits <= WINDOWS_MIN_SDR_WHITE + 0.5 ? referencePaperWhite(peakNits) : d.sdrWhiteNits;
+  return { peakNits, paperWhite: clamp(white, PAPER_WHITE_RANGE) };
 }

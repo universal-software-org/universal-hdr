@@ -50,7 +50,7 @@ The extension asks for the optional `nativeMessaging` permission from the popup'
 - `displays`: one entry per monitor. `peakNits` is its real peak luminance and `sdrWhiteNits` the OS's SDR white level; `hdr` is whether the OS is currently showing HDR on it.
 - Messages with another `v` are ignored. A host that disconnects before sending anything shows as "not installed" in the popup, and the extension retries with a growing delay (up to 5 minutes).
 
-With **Display peak preset** set to Auto, the matched monitor's `peakNits` and `sdrWhiteNits` replace the Peak and SDR white sliders (kept inside their ranges). The monitor is matched by name, then by being primary, then by being the only one. If the app is not connected or the monitor is not in HDR mode, the slider values are used.
+With **Display peak preset** set to Auto, the matched monitor's `peakNits` and `sdrWhiteNits` replace the Peak and SDR white sliders (kept inside their ranges). A `sdrWhiteNits` at Windows' minimum of 80 is not trusted, because some laptops never move it off 80: the ITU reference white for the peak (about 155 nits at 702) is used instead. The monitor is matched by name, then by being primary, then by being the only one. If the app is not connected or the monitor is not in HDR mode, the slider values are used.
 
 ## Tried, did not help
 

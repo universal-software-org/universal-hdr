@@ -10,11 +10,19 @@ export function matchingPreset(peak: number, paperWhite: number): number {
   return PEAK_PRESETS.findIndex((r) => r[0] === Math.round(peak) && r[1] === Math.round(paperWhite));
 }
 
-/** Reference paper white for a display peak: the nearest preset row (ties go to the lower peak). */
+/**
+ * ITU reference paper white for a display peak, in whole nits: BT.2408's diffuse white (75% HLG signal) through BT.2100's system gamma
+ * for the peak, 1.2 + 0.42 * log10(peak / 1000). Defined for 400 to 2000 nits, so the peak is clamped to that. Gives the PEAK_PRESETS
+ * rows at their peaks (101, 138, 172, 203, 276, 343) and a proper value in between (155 at 702 nits).
+ */
 export function referencePaperWhite(peak: number): number {
-  let best = PEAK_PRESETS[0]!;
-  for (const row of PEAK_PRESETS) if (Math.abs(row[0] - peak) < Math.abs(best[0] - peak)) best = row;
-  return best[1];
+  const A = 0.17883277;
+  const B = 0.28466892;
+  const C = 0.55991073;
+  const lw = Math.min(2000, Math.max(400, peak));
+  const scene = (Math.exp((0.75 - C) / A) + B) / 12; // inverse HLG OETF at 75%
+  const gamma = 1.2 + 0.42 * Math.log10(lw / 1000);
+  return Math.round(lw * Math.pow(scene, gamma));
 }
 
 /** Luminance of a 50% grey: paperWhite * 0.5^(2.2 * shadowGamma). 44 nits for 203 nits at the default gamma 2.2. */

@@ -58,8 +58,10 @@ chrome.tabs.onUpdated.addListener((tabId, change) => {
 });
 
 // Optional companion app (nativeMessaging is an optional permission, so connectNative may be absent until the popup asks for it).
+/** Why the companion link is not running, when the background decided that (not the connection's own error). */
+let companionNote = '';
 function companionMessage(): RuntimeMessage {
-  return { type: 'uhdr-companion', state: companion.state, status: companion.status };
+  return { type: 'uhdr-companion', state: companion.state, status: companion.status, detail: companion.error || companionNote };
 }
 const companion = new Companion(
   (host) => chrome.runtime.connectNative(host),
@@ -71,12 +73,20 @@ const companion = new Companion(
     }, () => {});
     chrome.runtime.sendMessage(companionMessage()).catch(() => {}); // an open popup
   },
+  setTimeout,
+  clearTimeout,
+  () => chrome.runtime.lastError?.message,
 );
 function syncCompanion(): void {
   chrome.permissions.contains({ permissions: ['nativeMessaging'] }).then((has) => {
-    if (has && typeof chrome.runtime.connectNative === 'function') companion.start();
+    const api = typeof chrome.runtime.connectNative === 'function';
+    companionNote = !has ? 'the extension does not have the nativeMessaging permission' : !api ? 'the browser does not offer native messaging here' : '';
+    if (has && api) companion.start();
     else companion.stop();
-  }, () => companion.stop());
+  }, (e) => {
+    companionNote = `could not read the permission: ${e instanceof Error ? e.message : String(e)}`;
+    companion.stop();
+  });
 }
 syncCompanion();
 chrome.permissions.onAdded.addListener((p) => { if (p.permissions?.includes('nativeMessaging')) syncCompanion(); });

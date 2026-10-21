@@ -47,6 +47,7 @@ let hasDisplayAccess = false; // optional 'system.display' permission granted
 let hasCompanionAccess = false; // optional 'nativeMessaging' permission granted
 let companionStatus: CompanionStatus = 'off';
 let companionState: CompanionState | null = null;
+let companionDetail = '';
 let display: DisplayRef | null = null; // { id, name } of the monitor the popup's window is on, or null
 
 const getValue = <K extends keyof Settings>(key: K): Settings[K] => getV(settings, display, key);
@@ -113,6 +114,8 @@ const COMPANION_TEXT: Record<CompanionStatus, string> = {
 function refreshCompanion(): void {
   $('companionStatus').textContent = COMPANION_TEXT[hasCompanionAccess ? companionStatus : 'off'];
   $('companionBtn').textContent = hasCompanionAccess ? 'Disconnect' : 'Connect';
+  // Why it is not connected: the browser's own error, or what the background found (it is not asked when the permission is missing).
+  $('companionDetail').textContent = !hasCompanionAccess ? '' : companionStatus === 'connected' ? '' : companionDetail;
 }
 
 function refreshUi(): void {
@@ -355,6 +358,7 @@ async function pollCompanion(): Promise<void> {
       const changed = JSON.stringify(res.state) !== JSON.stringify(companionState) || res.status !== companionStatus;
       companionStatus = res.status;
       companionState = res.state;
+      companionDetail = res.detail ?? '';
       if (changed) refreshUi();
     }
   } catch (_) { /* no background */ }

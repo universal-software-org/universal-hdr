@@ -104,6 +104,27 @@ describe('Companion', () => {
     expect(h.c.state).toBeNull();
     expect(h.onChange).toHaveBeenCalledTimes(1);
   });
+  it('keeps the browser\'s reason when the host cannot be started, and forgets it once the host speaks', () => {
+    const ports: ReturnType<typeof fakePort>[] = [];
+    let reason: string | undefined = 'Specified native messaging host not found.';
+    const c = new Companion((_h) => { const p = fakePort(); ports.push(p); return p.port; }, () => {}, ((_fn: () => void, _ms: number) => 1 as never), () => {}, () => reason);
+    c.start();
+    ports[0]!.drop();
+    expect(c.status).toBe('missing');
+    expect(c.error).toBe('Specified native messaging host not found.');
+    reason = undefined;
+    c.stop();
+    expect(c.error).toBe('');
+    c.start();
+    ports[1]!.say({ v: 1, ac: true, displays: [] });
+    expect(c.error).toBe('');
+  });
+  it('keeps the message of a connect that throws', () => {
+    const h = harness();
+    h.connect.mockImplementationOnce(() => { throw new Error('Access forbidden'); });
+    h.c.start();
+    expect(h.c.error).toBe('Access forbidden');
+  });
   it('does not notify when nothing changed', () => {
     const h = harness();
     h.c.start();
@@ -146,8 +167,13 @@ describe('matchCompanionDisplay', () => {
 describe('autoPeak', () => {
   it('uses the monitor numbers, clamped to the slider ranges', () => {
     expect(autoPeak(D({ peakNits: 1234.4, sdrWhiteNits: 240.6 }))).toEqual({ peakNits: 1234, paperWhite: 241 });
-    expect(autoPeak(D({ peakNits: 100, sdrWhiteNits: 20 }))).toEqual({ peakNits: 400, paperWhite: 80 });
     expect(autoPeak(D({ peakNits: 9000, sdrWhiteNits: 900 }))).toEqual({ peakNits: 4000, paperWhite: 400 });
+  });
+  it('does not trust a white level at the Windows minimum and uses the reference white for the peak', () => {
+    expect(autoPeak(D({ peakNits: 702, sdrWhiteNits: 80 }))).toEqual({ peakNits: 702, paperWhite: 155 });
+    expect(autoPeak(D({ peakNits: 1000, sdrWhiteNits: 80 }))).toEqual({ peakNits: 1000, paperWhite: 203 });
+    expect(autoPeak(D({ peakNits: 100, sdrWhiteNits: 20 }))).toEqual({ peakNits: 400, paperWhite: 101 });
+    expect(autoPeak(D({ peakNits: 1000, sdrWhiteNits: 81 }))).toEqual({ peakNits: 1000, paperWhite: 81 });
   });
   it('is null when the monitor is not in HDR mode or unknown', () => {
     expect(autoPeak(D({ hdr: false }))).toBeNull();

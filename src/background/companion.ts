@@ -19,6 +19,8 @@ type Timer = ReturnType<typeof setTimeout>;
 export class Companion {
   status: CompanionStatus = 'off';
   state: CompanionState | null = null;
+  /** Why the last connection ended, as the browser reports it (for example "Specified native messaging host not found."). */
+  error = '';
   private port: PortLike | null = null;
   private timer: Timer | undefined;
   private delay = RETRY_MIN_MS;
@@ -30,6 +32,7 @@ export class Companion {
     private onChange: () => void,
     private schedule: (fn: () => void, ms: number) => Timer = setTimeout,
     private cancel: (t: Timer) => void = clearTimeout,
+    private lastError: () => string | undefined = () => undefined,
   ) {}
 
   start(): void {
@@ -44,6 +47,7 @@ export class Companion {
     this.port = null;
     try { port?.disconnect(); } catch (_) { /* already gone */ }
     this.delay = RETRY_MIN_MS;
+    this.error = '';
     this.set('off', null);
   }
 
@@ -53,7 +57,8 @@ export class Companion {
     let port: PortLike;
     try {
       port = this.connect(COMPANION_HOST);
-    } catch (_) {
+    } catch (e) {
+      this.error = e instanceof Error ? e.message : String(e);
       this.retry('missing');
       return;
     }
@@ -64,12 +69,14 @@ export class Companion {
       const parsed = parseCompanion(raw);
       if (!parsed) return; // another protocol version or garbage: keep the last good state
       this.gotMessage = true;
+      this.error = '';
       this.delay = RETRY_MIN_MS;
       this.set('connected', parsed);
     });
     port.onDisconnect.addListener(() => {
       if (this.port !== port) return;
       this.port = null;
+      this.error = this.lastError() ?? '';
       // Disconnected before it ever spoke: Chrome does that when the host is not registered or cannot start.
       this.retry(this.gotMessage ? 'connecting' : 'missing');
     });

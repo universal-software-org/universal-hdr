@@ -10,11 +10,14 @@ describe('presets', () => {
     expect(matchingPreset(1000, 250)).toBe(-1);
     expect(matchingPreset(1100, 203)).toBe(-1);
   });
-  it('nearest reference row', () => {
+  it('ITU reference white by peak', () => {
     expect(referencePaperWhite(1000)).toBe(203);
-    expect(referencePaperWhite(450)).toBe(101);
-    expect(referencePaperWhite(1200)).toBe(203);
-    expect(referencePaperWhite(4000)).toBe(343);
+    for (const [peak, white] of PEAK_PRESETS) expect(referencePaperWhite(peak), `${peak} nits`).toBe(white); // the formula is where the table comes from
+    expect(referencePaperWhite(450)).toBe(111);
+    expect(referencePaperWhite(702.5)).toBe(155);
+    expect(referencePaperWhite(1200)).toBe(233);
+    expect(referencePaperWhite(4000)).toBe(343); // clamped to the 2000 nit end of the defined range
+    expect(referencePaperWhite(100)).toBe(101); // and the 400 nit end
   });
   it('mid-gray follows the thread (44 nits at 203 / gamma 2.2)', () => {
     expect(Math.round(midGrayNits(203, 1))).toBe(44);

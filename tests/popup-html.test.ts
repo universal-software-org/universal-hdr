@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { PAPER_WHITE_RANGE, PEAK_RANGE } from '../src/shared/presets';
 
 const html = readFileSync(new URL('../static/popup.html', import.meta.url), 'utf8');
 
@@ -11,6 +12,21 @@ function options(id: string): string[] {
 }
 
 describe('popup markup', () => {
+  it('the sliders\' ranges are the ones Auto clamps to', () => {
+    const range = (id: string) => {
+      const m = new RegExp(`<input type="range" id="${id}" min="([^"]+)" max="([^"]+)"`).exec(html);
+      if (!m) throw new Error(`slider #${id} not found`);
+      return { min: Number(m[1]), max: Number(m[2]) };
+    };
+    expect(range('peakNits')).toEqual(PEAK_RANGE);
+    expect(range('paperWhite')).toEqual(PAPER_WHITE_RANGE);
+  });
+
+  it('every companion-app control is marked, so a build without the link can hide them all', () => {
+    for (const id of ['companionBtn', 'companionStatus', 'companionDetail']) expect(html.indexOf(`id="${id}"`), id).toBeGreaterThan(-1);
+    expect((html.match(/data-companion/g) ?? []).length).toBeGreaterThanOrEqual(4);
+  });
+
   it('Output encoding offers auto / srgb / linear', () => {
     expect(options('encoding')).toEqual(['auto', 'srgb', 'linear']);
   });
@@ -18,7 +34,6 @@ describe('popup markup', () => {
   it('the detected power is part of the Status section, not the Power row', () => {
     const status = html.indexOf('<h2>Status</h2>');
     expect(html.indexOf('id="powerStatus"')).toBeGreaterThan(status);
-    expect(html).not.toContain('id="powerDetected"');
   });
 
   it('Custom is shown for hand-set peak values but cannot be picked', () => {

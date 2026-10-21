@@ -6,11 +6,13 @@ import {
   POWER_SOURCES, resetToDefaults, setProfileEnabled, setSiteDisabled, setValue as setV,
 } from '../shared/settings';
 import { detectPlatform } from '../shared/platform';
-import { PEAK_PRESETS, matchingPreset, paperWhiteHint, windowsSdrHint } from '../shared/presets';
-import { LAST_DISPLAYS_KEY, autoPeak, matchCompanionDisplay, parseRememberedDisplays } from '../shared/companion';
+import { PEAK_PRESETS, autoPeak, matchingPreset, paperWhiteHint, windowsSdrHint } from '../shared/presets';
+import { powerOfAc, resolvePower } from '../shared/power';
+import type { PagePower, PowerState } from '../shared/power';
+import { REMEMBERED_DISPLAYS_KEY, matchCompanionDisplay, parseRememberedDisplays } from '../shared/companion';
 import type { CompanionDisplay, CompanionState, CompanionStatus } from '../shared/companion';
-import type { DisplayRef, PagePower, ProfileKey, RuntimeMessage, Settings, StatusFrame } from '../shared/types';
-import { SLIDERS, describeDetectedPower, describePagePower, describeUsedPower, line, renderStatus } from './status';
+import type { DisplayRef, ProfileKey, RuntimeMessage, Settings, StatusFrame } from '../shared/types';
+import { SLIDERS, describePagePower, line, renderStatus } from './status';
 import type { SliderKey } from './status';
 
 const CHECKS = ['enabled', 'hdr', 'vsr'] as const;
@@ -44,21 +46,26 @@ let settings: Settings = mergeSettings(null);
 let activeTab: chrome.tabs.Tab | null = null;
 let host = '';
 let hasDisplayAccess = false; // optional 'system.display' permission granted
-let hasCompanionAccess = false; // optional 'nativeMessaging' permission granted
-let companionStatus: CompanionStatus = 'off';
-let companionState: CompanionState | null = null;
-let companionDetail = '';
+/** The optional companion-app link as the popup sees it. */
+const companion = {
+  access: false, // optional 'nativeMessaging' permission granted
+  status: 'off' as CompanionStatus,
+  state: null as CompanionState | null,
+  detail: '', // why it is not connected, when known
+  /** Whether this build can offer the link at all (the Firefox build has no nativeMessaging permission to request). */
+  offered: (chrome.runtime.getManifest().optional_permissions as string[] | undefined)?.includes('nativeMessaging') ?? false,
+};
+let rememberedDisplays: CompanionDisplay[] = []; // the companion's previous report, used by Auto until a live one arrives
 let pagePower: PagePower | null = null; // what the page itself uses (its Battery API differs from the popup's on http pages)
-let webCharging: boolean | null = null; // the browser's own Battery API answer (missing in Brave and Firefox)
-let lastDisplays: CompanionDisplay[] = []; // the companion's previous report, used by Auto until a live one arrives
+let batteryPower: PowerState = 'unknown'; // the popup's own Battery API answer (missing in Brave and Firefox)
 let display: DisplayRef | null = null; // { id, name } of the monitor the popup's window is on, or null
 
 const getValue = <K extends keyof Settings>(key: K): Settings[K] => getV(settings, display, key);
 /** Peak and SDR white from the companion app while 'Auto' is chosen and the monitor reports HDR, else null. */
 function autoValues(): { peakNits: number; paperWhite: number } | null {
   if (!getValue('peakAuto')) return null;
-  const hint = display ? { name: display.name, isPrimary: display.detail ? display.detail.includes('primary') : false } : null;
-  return autoPeak(matchCompanionDisplay(companionState?.displays ?? lastDisplays, hint));
+  const hint = display ? { name: display.name, isPrimary: display.isPrimary ?? false } : null;
+  return autoPeak(matchCompanionDisplay(companion.state?.displays ?? rememberedDisplays, hint));
 }
 /** What the shader will use: the companion's numbers under Auto, otherwise the stored ones. */
 const effective = (key: 'peakNits' | 'paperWhite'): number => autoValues()?.[key] ?? getValue(key);
@@ -70,6 +77,8 @@ const profileActive = (): boolean => isProfileActive(settings, display);
 // slider dragging exceeds within seconds and then silently drops the final value.
 
 const THROTTLE_MS = 80;
+/** How long the first draw waits for the companion's answer, so a stalled background does not hold the popup up. */
+const COMPANION_FIRST_ANSWER_MS = 400;
 let lastWrite = 0;
 let trailingTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -104,7 +113,7 @@ function powerNote(): string {
   const base = POWER_NOTES[settings.powerSource] ?? '';
   if (settings.powerSource !== 'auto') return base;
   const hasApi = typeof (navigator as Navigator & { getBattery?: unknown }).getBattery === 'function';
-  return hasApi || companionState ? base : 'This browser has no battery information and the companion app is not connected, so the power state is treated as on battery (the Auto upscaler goes no higher than Lite). Pick Plugged in, or connect the companion app.';
+  return hasApi || companion.state ? base : 'This browser has no battery information and the companion app is not connected, so the power state is treated as on battery (the Auto upscaler goes no higher than Lite). Pick Plugged in, or connect the companion app.';
 }
 
 const COMPANION_TEXT: Record<CompanionStatus, string> = {
@@ -114,30 +123,37 @@ const COMPANION_TEXT: Record<CompanionStatus, string> = {
   missing: 'not installed',
 };
 
-function refreshCompanion(): void {
-  $('companionStatus').textContent = COMPANION_TEXT[hasCompanionAccess ? companionStatus : 'off'];
-  $('companionBtn').textContent = hasCompanionAccess ? 'Disconnect' : 'Connect';
-  // Why it is not connected: the browser's own error, or what the background found (it is not asked when the permission is missing).
-  // The app only talks to extension IDs it was registered for, and an unpacked build's ID depends on where it was loaded from.
-  const idNote = companionStatus === 'missing' ? ` (This extension's ID is ${chrome.runtime.id}; the app must allow it: uhdr-native --register ${chrome.runtime.id})` : '';
-  $('companionDetail').textContent = !hasCompanionAccess ? '' : companionStatus === 'connected' ? '' : `${companionDetail}${idNote}`.trim();
+/** Hides the companion-app controls in a build that cannot offer the link. */
+function hideUnofferedCompanion(): void {
+  if (companion.offered) return;
+  document.querySelectorAll<HTMLElement>('[data-companion]').forEach((el) => { el.hidden = true; });
 }
 
-/** The Power lines of the Status panel (kept apart from the page's status, which is redrawn every second). */
+function refreshCompanion(): void {
+  $('companionStatus').textContent = COMPANION_TEXT[companion.access ? companion.status : 'off'];
+  $('companionBtn').textContent = companion.access ? 'Disconnect' : 'Connect';
+  // Why it is not connected: the browser's own error, or what the background found (it is not asked when the permission is missing).
+  // The app only talks to extension IDs it was registered for, and an unpacked build's ID depends on where it was loaded from.
+  const idNote = companion.status === 'missing' ? ` (This extension's ID is ${chrome.runtime.id}; the app must allow it: uhdr-native --register ${chrome.runtime.id})` : '';
+  $('companionDetail').textContent = !companion.access ? '' : companion.status === 'connected' ? '' : `${companion.detail}${idNote}`.trim();
+}
+
+/** The Power lines of the Status panel: the page's own view when there is one, otherwise what the popup can tell. */
 function refreshPowerStatus(): void {
-  const app = companionState ? companionState.ac : null;
   const root = $('powerStatus');
   root.replaceChildren();
-  // The page's own view when there is one; otherwise what the popup can tell.
-  if (pagePower) {
-    const { text, used } = describePagePower(pagePower);
-    line(root, 'Power', text);
-    if (used) line(root, 'Power used', used, 'warn');
-    return;
-  }
-  line(root, 'Power', describeDetectedPower(app, webCharging));
-  const used = describeUsedPower(settings.powerSource, app, webCharging);
+  const power = pagePower ?? resolvePower(settings.powerSource, powerOfAc(companion.state ? companion.state.ac : null), batteryPower);
+  const { text, used } = describePagePower(power);
+  line(root, 'Power', text);
   if (used) line(root, 'Power used', used, 'warn');
+}
+
+/** The note under the peak preset: where Auto's numbers come from, or why it uses the sliders. */
+function peakNoteText(): string {
+  if (!getValue('peakAuto')) return '';
+  if (!autoValues()) return 'Auto: no data from the companion app for this monitor (not connected, or the monitor is not in HDR mode), so the values below are used.';
+  if (!companion.state) return 'Auto: using the companion app\'s last report until it connects.';
+  return 'Auto: peak brightness and SDR white come from the companion app for this monitor (its fixed panel peak and the Windows SDR white level).';
 }
 
 function refreshUi(): void {
@@ -163,13 +179,7 @@ function refreshUi(): void {
   $('paperWhiteWin').textContent = windowsSdrHint(effective('paperWhite'));
   const pi = matchingPreset(effective('peakNits'), effective('paperWhite'));
   select('peakPreset').value = auto ? 'auto' : pi >= 0 ? String(PEAK_PRESETS[pi]![0]) : 'custom';
-  $('peakNote').textContent = auto
-    ? (autoValues()
-      ? (companionState
-        ? 'Auto: peak brightness and SDR white come from the companion app for this monitor (its fixed panel peak and the Windows SDR white level).'
-        : 'Auto: using the companion app\'s last report until it connects.')
-      : 'Auto: no data from the companion app for this monitor (not connected, or the monitor is not in HDR mode), so the values below are used.')
-    : '';
+  $('peakNote').textContent = peakNoteText();
   $('monitorName').textContent = display ? displayLabel(display) : (hasDisplayAccess ? 'unknown' : 'needs display access');
   // Without the permission the box stays clickable: ticking it asks for access.
   input('profileOn').disabled = !display && hasDisplayAccess;
@@ -251,21 +261,12 @@ function bind(): void {
   });
 
   select('peakPreset').addEventListener('change', () => {
-    const auto = select('peakPreset').value === 'auto';
-    setValue('peakAuto', auto);
-    if (auto) {
-      refreshUi();
-      flushSave();
-      return;
-    }
+    setValue('peakAuto', select('peakPreset').value === 'auto');
     const row = PEAK_PRESETS.find((r) => String(r[0]) === select('peakPreset').value);
-    if (!row) {
-      refreshUi();
-      flushSave();
-      return;
+    if (row) {
+      setValue('peakNits', row[0]);
+      setValue('paperWhite', row[1]);
     }
-    setValue('peakNits', row[0]);
-    setValue('paperWhite', row[1]);
     refreshUi();
     flushSave();
   });
@@ -274,17 +275,17 @@ function bind(): void {
     // chrome.permissions.request needs the click's user gesture, so it must be the first call here.
     const perm: chrome.permissions.Permissions = { permissions: ['nativeMessaging'] };
     const done = (has: boolean) => {
-      hasCompanionAccess = has;
+      companion.access = has;
       if (!has) {
         // Disconnect forgets what the app reported; Auto falls back to the sliders.
-        lastDisplays = [];
-        companionState = null;
+        rememberedDisplays = [];
+        companion.state = null;
         refreshUi();
       }
       refreshCompanion();
       void pollCompanion();
     };
-    if (hasCompanionAccess) chrome.permissions.remove(perm).then(() => done(false), () => done(true));
+    if (companion.access) chrome.permissions.remove(perm).then(() => done(false), () => done(true));
     else chrome.permissions.request(perm).then(done, () => done(false));
   });
 
@@ -362,9 +363,7 @@ function queryDisplay(windowId: number | undefined): Promise<DisplayRef | null> 
         void chrome.runtime.lastError; // no background worker / permission denied
         const d = res && res.display;
         if (!d) return resolve(null);
-        const parts: string[] = [];
-        if (d.isPrimary) parts.push('primary');
-        resolve({ id: d.id, name: d.name || '', ...(parts.length ? { detail: parts.join(', ') } : {}) });
+        resolve({ id: d.id, name: d.name || '', ...(d.isPrimary ? { detail: 'primary', isPrimary: true } : {}) });
       });
     } catch (_) {
       resolve(null);
@@ -384,7 +383,7 @@ async function updateDisplay(): Promise<void> {
   // switch from the monitor profile to the global settings mid-session.
   if (!next && display) return;
   const changed = (next ? String(next.id) : null) !== (display ? String(display.id) : null)
-    || (next && display && (next.name !== display.name || next.detail !== display.detail));
+    || (next && display && (next.name !== display.name || next.detail !== display.detail || next.isPrimary !== display.isPrimary));
   display = next;
   if (changed) refreshUi();
 }
@@ -393,11 +392,11 @@ async function pollCompanion(): Promise<void> {
   try {
     const res = await chrome.runtime.sendMessage({ type: 'uhdr-get-companion' } satisfies RuntimeMessage);
     if (res && res.type === 'uhdr-companion') {
-      if (res.state) lastDisplays = res.state.displays; // the latest report is the one to fall back to
-      const changed = JSON.stringify(res.state) !== JSON.stringify(companionState) || res.status !== companionStatus;
-      companionStatus = res.status;
-      companionState = res.state;
-      companionDetail = res.detail ?? '';
+      if (res.state) rememberedDisplays = res.state.displays; // the latest report is the one to fall back to
+      const changed = JSON.stringify(res.state) !== JSON.stringify(companion.state) || res.status !== companion.status;
+      companion.status = res.status;
+      companion.state = res.state;
+      companion.detail = res.detail ?? '';
       if (changed) refreshUi();
     }
   } catch (_) { /* no background */ }
@@ -453,7 +452,7 @@ function watchBrowserBattery(): void {
   if (typeof nav.getBattery !== 'function') return;
   nav.getBattery().then((b) => {
     const update = () => {
-      webCharging = b.charging;
+      batteryPower = b.charging ? 'plugged' : 'battery';
       refreshUi();
     };
     b.addEventListener('chargingchange', update);
@@ -464,9 +463,10 @@ function watchBrowserBattery(): void {
 async function init(): Promise<void> {
   bindTabs();
   showPlatformHelp();
-  const stored = await chrome.storage.local.get([SETTINGS_KEY, LAST_DISPLAYS_KEY]);
+  hideUnofferedCompanion();
+  const stored = await chrome.storage.local.get([SETTINGS_KEY, REMEMBERED_DISPLAYS_KEY]);
   settings = mergeSettings(stored[SETTINGS_KEY]);
-  lastDisplays = parseRememberedDisplays(stored[LAST_DISPLAYS_KEY]);
+  rememberedDisplays = parseRememberedDisplays(stored[REMEMBERED_DISPLAYS_KEY]);
 
   const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
   activeTab = tabs[0] || null;
@@ -484,12 +484,12 @@ async function init(): Promise<void> {
   }
   watchBrowserBattery();
   try {
-    hasCompanionAccess = await chrome.permissions.contains({ permissions: ['nativeMessaging'] });
+    companion.access = await chrome.permissions.contains({ permissions: ['nativeMessaging'] });
   } catch (_) {
-    hasCompanionAccess = false;
+    companion.access = false;
   }
   // The companion's numbers decide what Auto shows, so have them before the first draw (a stalled background must not hold the popup up).
-  if (hasCompanionAccess) await Promise.race([pollCompanion(), new Promise((r) => setTimeout(r, 400))]);
+  if (companion.access) await Promise.race([pollCompanion(), new Promise((r) => setTimeout(r, COMPANION_FIRST_ANSWER_MS))]);
   await updateDisplay();
 
   bind();

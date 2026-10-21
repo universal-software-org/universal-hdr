@@ -9,7 +9,7 @@ const overlay = (over: Partial<OverlayStatus> = {}): OverlayStatus => ({
 });
 const frame = (over: Partial<StatusFrame> = {}): StatusFrame => ({
   frame: 'https://example.com/', supported: true, secureContext: true, platform: 'Windows', enabled: true, display: null, profileActive: false,
-  siteDisabled: false, gpu: null, gpuError: null, hdrAvailable: true, displayHdr: true, power: { state: 'plugged', source: 'browser' }, overlays: [overlay()], failures: [], ...over,
+  siteDisabled: false, gpu: null, gpuError: null, hdrAvailable: true, displayHdr: true, power: { state: 'plugged', source: 'battery-api' }, overlays: [overlay()], failures: [], ...over,
 });
 
 describe('badgeFor', () => {

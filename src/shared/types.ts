@@ -3,13 +3,13 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 // Types shared by the content script (producer), popup (consumer) and background worker.
 import type { CompanionState, CompanionStatus } from './companion';
+import type { PagePower, PowerSource } from './power';
+
+export type { PagePower, PowerSource };
 
 export type Encoding = 'auto' | 'srgb' | 'linear';
 /** Upscaling quality: 'auto' picks from the upscale factor, the video's pixel rate and the power state; 'low' is plain EASU, 'lite' is the one-pass MicroSR kernel predictor in place of EASU, 'medium' / 'high' / 'max' run a neural net. */
 export type Preset = 'auto' | 'low' | 'lite' | 'medium' | 'high' | 'max';
-
-/** Where the power state comes from: 'auto' detects it (companion app, then the Battery API); the others force it. */
-export type PowerSource = 'auto' | 'plugged' | 'battery';
 
 export interface Settings {
   enabled: boolean;
@@ -52,6 +52,8 @@ export interface DisplayRef {
   name: string;
   /** Extra text that tells monitors apart in the UI, e.g. 'primary'. Not persisted. */
   detail?: string;
+  /** Whether it is the OS's primary monitor (used to match the companion app's entry). Not persisted. */
+  isPrimary?: boolean;
 }
 
 /** Display as resolved by the background worker. */
@@ -108,12 +110,6 @@ export interface FailureEntry {
 }
 
 /** Per-frame status returned by globalThis.__uhdrStatus() (content -> popup). */
-/** The power state this page uses, and where it comes from (the popup's own view can differ: the Battery API is missing on http pages). */
-export interface PagePower {
-  state: 'plugged' | 'battery' | 'unknown';
-  source: 'your setting' | 'companion app' | 'browser' | 'none';
-}
-
 export interface StatusFrame {
   frame: string;
   supported: boolean;
@@ -127,6 +123,7 @@ export interface StatusFrame {
   gpuError: string | null;
   hdrAvailable: boolean;
   displayHdr: boolean;
+  /** The power state this page uses; the popup's own view can differ (the Battery API is missing on http pages). */
   power: PagePower;
   overlays: OverlayStatus[];
   failures: FailureEntry[];

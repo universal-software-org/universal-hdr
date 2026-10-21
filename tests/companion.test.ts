@@ -1,9 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
 import { Companion, RETRY_MAX_MS, RETRY_MIN_MS, STABLE_MS } from '../src/background/companion';
 import type { PortLike } from '../src/background/companion';
-import { COMPANION_HOST, parseCompanion } from '../src/shared/companion';
+import { COMPANION_HOST, matchCompanionDisplay, parseCompanion, parseRememberedDisplays } from '../src/shared/companion';
+import type { CompanionDisplay } from '../src/shared/companion';
+import { autoPeak } from '../src/shared/presets';
 
-const DISPLAY = { id: '1', name: 'LG', primary: true, hdr: true, peakNits: 1000, sdrWhiteNits: 203 };
+const display = (over: Partial<CompanionDisplay> = {}): CompanionDisplay => ({ id: '1', name: 'A', primary: false, hdr: true, peakNits: 1000, sdrWhiteNits: 203, ...over });
+const DISPLAY = display({ name: 'LG', primary: true });
 
 describe('parseCompanion', () => {
   it('reads a version-1 message', () => {
@@ -35,7 +38,7 @@ function fakePort() {
   return { port, say: (m: unknown) => msg(m), drop: () => disc() };
 }
 
-function harness() {
+function harness(opts: { now?: () => number; lastError?: () => string | undefined } = {}) {
   const ports: ReturnType<typeof fakePort>[] = [];
   const timers: { fn: () => void; ms: number }[] = [];
   const onChange = vi.fn();
@@ -44,7 +47,8 @@ function harness() {
     ports.push(p);
     return p.port;
   });
-  const c = new Companion(connect, onChange, ((fn: () => void, ms: number) => { timers.push({ fn, ms }); return timers.length as never; }), () => {});
+  const schedule = (fn: () => void, ms: number) => { timers.push({ fn, ms }); return timers.length as never; };
+  const c = new Companion({ connect, onChange, schedule, cancel: () => {}, ...opts });
   return { c, ports, timers, onChange, connect };
 }
 
@@ -89,9 +93,7 @@ describe('Companion', () => {
   });
   it('a host that keeps crashing after its first message is retried with a growing delay, not every second', () => {
     let t = 0;
-    const timers: { fn: () => void; ms: number }[] = [];
-    const ports: ReturnType<typeof fakePort>[] = [];
-    const c = new Companion((_h) => { const p = fakePort(); ports.push(p); return p.port; }, () => {}, ((fn: () => void, ms: number) => { timers.push({ fn, ms }); return 1 as never; }), () => {}, () => undefined, () => t);
+    const { c, ports, timers } = harness({ now: () => t });
     c.start();
     for (let i = 0; i < 4; i++) {
       ports.at(-1)!.say({ v: 1, ac: true, displays: [] });
@@ -103,9 +105,7 @@ describe('Companion', () => {
   });
   it('the delay starts over once the link stayed up long enough', () => {
     let t = 0;
-    const timers: { fn: () => void; ms: number }[] = [];
-    const ports: ReturnType<typeof fakePort>[] = [];
-    const c = new Companion((_h) => { const p = fakePort(); ports.push(p); return p.port; }, () => {}, ((fn: () => void, ms: number) => { timers.push({ fn, ms }); return 1 as never; }), () => {}, () => undefined, () => t);
+    const { c, ports, timers } = harness({ now: () => t });
     c.start();
     ports[0]!.drop(); // never spoke: 1 s, then the delay doubles
     timers[0]!.fn();
@@ -135,9 +135,8 @@ describe('Companion', () => {
     expect(h.onChange).toHaveBeenCalledTimes(1);
   });
   it('keeps the browser\'s reason when the host cannot be started, and forgets it once the host speaks', () => {
-    const ports: ReturnType<typeof fakePort>[] = [];
     let reason: string | undefined = 'Specified native messaging host not found.';
-    const c = new Companion((_h) => { const p = fakePort(); ports.push(p); return p.port; }, () => {}, ((_fn: () => void, _ms: number) => 1 as never), () => {}, () => reason);
+    const { c, ports } = harness({ lastError: () => reason });
     c.start();
     ports[0]!.drop();
     expect(c.status).toBe('missing');
@@ -165,19 +164,14 @@ describe('Companion', () => {
   });
 });
 
-import { autoPeak, matchCompanionDisplay } from '../src/shared/companion';
-import type { CompanionDisplay } from '../src/shared/companion';
-
-const D = (over: Partial<CompanionDisplay>): CompanionDisplay => ({ id: '1', name: 'A', primary: false, hdr: true, peakNits: 1000, sdrWhiteNits: 203, ...over });
-
 describe('matchCompanionDisplay', () => {
-  const a = D({ id: 'a', name: 'LG OLED', primary: true });
-  const b = D({ id: 'b', name: 'Dell' });
+  const a = display({ id: 'a', name: 'LG OLED', primary: true });
+  const b = display({ id: 'b', name: 'Dell' });
   it('matches by name, ignoring case', () => {
     expect(matchCompanionDisplay([a, b], { name: 'dell', isPrimary: false })).toBe(b);
   });
   it('tells same-named monitors apart by the primary flag', () => {
-    const c = D({ id: 'c', name: 'LG OLED' });
+    const c = display({ id: 'c', name: 'LG OLED' });
     expect(matchCompanionDisplay([c, a], { name: 'LG OLED', isPrimary: true })).toBe(a);
     expect(matchCompanionDisplay([c, a], { name: 'LG OLED', isPrimary: false })).toBe(c);
   });
@@ -196,22 +190,20 @@ describe('matchCompanionDisplay', () => {
 
 describe('autoPeak', () => {
   it('uses the monitor numbers, clamped to the slider ranges', () => {
-    expect(autoPeak(D({ peakNits: 1234.4, sdrWhiteNits: 240.6 }))).toEqual({ peakNits: 1234, paperWhite: 241 });
-    expect(autoPeak(D({ peakNits: 9000, sdrWhiteNits: 900 }))).toEqual({ peakNits: 4000, paperWhite: 400 });
+    expect(autoPeak(display({ peakNits: 1234.4, sdrWhiteNits: 240.6 }))).toEqual({ peakNits: 1234, paperWhite: 241 });
+    expect(autoPeak(display({ peakNits: 9000, sdrWhiteNits: 900 }))).toEqual({ peakNits: 4000, paperWhite: 400 });
   });
   it('does not trust a white level at the Windows minimum and uses the reference white for the peak', () => {
-    expect(autoPeak(D({ peakNits: 702, sdrWhiteNits: 80 }))).toEqual({ peakNits: 702, paperWhite: 155 });
-    expect(autoPeak(D({ peakNits: 1000, sdrWhiteNits: 80 }))).toEqual({ peakNits: 1000, paperWhite: 203 });
-    expect(autoPeak(D({ peakNits: 100, sdrWhiteNits: 20 }))).toEqual({ peakNits: 400, paperWhite: 101 });
-    expect(autoPeak(D({ peakNits: 1000, sdrWhiteNits: 81 }))).toEqual({ peakNits: 1000, paperWhite: 81 });
+    expect(autoPeak(display({ peakNits: 702, sdrWhiteNits: 80 }))).toEqual({ peakNits: 702, paperWhite: 155 });
+    expect(autoPeak(display({ peakNits: 1000, sdrWhiteNits: 80 }))).toEqual({ peakNits: 1000, paperWhite: 203 });
+    expect(autoPeak(display({ peakNits: 100, sdrWhiteNits: 20 }))).toEqual({ peakNits: 400, paperWhite: 101 });
+    expect(autoPeak(display({ peakNits: 1000, sdrWhiteNits: 81 }))).toEqual({ peakNits: 1000, paperWhite: 81 });
   });
   it('is null when the monitor is not in HDR mode or unknown', () => {
-    expect(autoPeak(D({ hdr: false }))).toBeNull();
+    expect(autoPeak(display({ hdr: false }))).toBeNull();
     expect(autoPeak(null)).toBeNull();
   });
 });
-
-import { parseRememberedDisplays } from '../src/shared/companion';
 
 describe('parseRememberedDisplays', () => {
   it('reads back what was stored and drops anything else', () => {

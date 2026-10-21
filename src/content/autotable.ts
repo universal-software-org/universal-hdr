@@ -6,7 +6,9 @@
 import modelList from '../../shared/ai/models.json';
 
 export type Tier = 'low' | 'lite' | 'medium' | 'high' | 'max';
-export type PowerState = 'unknown' | 'plugged' | 'battery';
+import type { PowerState } from '../shared/power';
+
+export type { PowerState };
 
 export interface TierRow {
   tier: Tier;

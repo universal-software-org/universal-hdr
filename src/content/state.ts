@@ -2,10 +2,12 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 import { SETTINGS_KEY, mergeSettings, resolveSettings } from '../shared/settings';
-import { autoPeak, matchCompanionDisplay } from '../shared/companion';
+import { matchCompanionDisplay } from '../shared/companion';
+import { autoPeak } from '../shared/presets';
+import { powerOfAc, resolvePower } from '../shared/power';
 import type { CompanionDisplay, CompanionState } from '../shared/companion';
-import type { PagePower, PowerSource, Settings } from '../shared/types';
-import type { PowerState } from './aimath';
+import type { PagePower, PowerState } from '../shared/power';
+import type { Settings } from '../shared/types';
 import type { Overlay } from './overlay';
 
 export { SETTINGS_KEY };
@@ -29,15 +31,15 @@ export const state = {
   displayPrimary: null as boolean | null,
   /** The companion app's last report, or null while it is not connected. */
   companion: null as CompanionState | null,
-  /** Monitors from the companion's last report in an earlier session; Auto uses them until a live report arrives. */
-  lastDisplays: [] as CompanionDisplay[],
+  /** Displays from the companion's last report, possibly from an earlier session; Auto uses them until a live report arrives. */
+  rememberedDisplays: [] as CompanionDisplay[],
   profileActive: false,
   /** Whether the machine runs on battery: the popup's override, else the companion app, else navigator.getBattery; 'unknown' when none answers. */
   power: 'unknown' as PowerState,
   /** The Battery API's answer ('unknown' where the API is missing, as in Brave and Firefox). */
-  powerWeb: 'unknown' as PowerState,
+  powerFromBattery: 'unknown' as PowerState,
   /** The companion app's answer ('unknown' while it is not connected). */
-  powerApp: 'unknown' as PowerState,
+  powerFromApp: 'unknown' as PowerState,
 };
 
 export const overlays = new Set<Overlay>();
@@ -64,18 +66,12 @@ export function recomputeSettings(): void {
   const r = resolveSettings(state.rawStore, state.displayId);
   state.settings = r.settings;
   state.profileActive = r.profileActive;
-  state.power = effectivePower(state.settings.powerSource, state.powerApp, state.powerWeb);
+  state.power = describePower().state;
   if (state.settings.peakAuto) {
     const hint = state.displayId !== null ? { name: state.displayName, isPrimary: state.displayPrimary } : null;
-    const auto = autoPeak(matchCompanionDisplay(state.companion?.displays ?? state.lastDisplays, hint));
+    const auto = autoPeak(matchCompanionDisplay(state.companion?.displays ?? state.rememberedDisplays, hint));
     if (auto) state.settings = { ...state.settings, ...auto };
   }
-}
-
-/** The manual choice wins, then the companion app, then the Battery API. */
-export function effectivePower(source: PowerSource, app: PowerState, web: PowerState): PowerState {
-  if (source !== 'auto') return source;
-  return app !== 'unknown' ? app : web;
 }
 
 export function setDisplay(d: { id?: string | number | null; name?: unknown; isPrimary?: unknown } | null | undefined): void {
@@ -112,36 +108,31 @@ export function isActive(): boolean {
   return !!state.settings.enabled && !siteDisabled();
 }
 
-
-/** The power state this page uses and where it comes from, for the popup's Status panel. */
+/** The power state this page uses and which detector decided it. */
 export function describePower(): PagePower {
-  const s = state.settings.powerSource;
-  const source: PagePower['source'] =
-    s !== 'auto' ? 'your setting' : state.powerApp !== 'unknown' ? 'companion app' : state.powerWeb !== 'unknown' ? 'browser' : 'none';
-  return { state: state.power, source };
+  return resolvePower(state.settings.powerSource, state.powerFromApp, state.powerFromBattery);
 }
 
 /** The companion app reported (or went away: null). Its monitors also become the remembered ones, so a later loss falls back to the latest report. */
 export function applyCompanionState(s: CompanionState | null): void {
   state.companion = s;
-  if (s) state.lastDisplays = s.displays;
-  state.powerApp = s ? (s.ac ? 'plugged' : 'battery') : 'unknown';
+  if (s) state.rememberedDisplays = s.displays;
+  state.powerFromApp = powerOfAc(s ? s.ac : null);
   recomputeSettings(); // power and the monitor's peak / SDR white may have changed; callers re-render once afterwards
 }
 
-/** Disconnect: stop using remembered monitors. */
-export function forgetLastDisplays(): void {
-  state.lastDisplays = [];
+/** Disconnect: stop using the remembered displays. */
+export function forgetRememberedDisplays(): void {
+  state.rememberedDisplays = [];
   recomputeSettings();
 }
 
-/** Records what one detector reported and re-renders the overlays when the effective power state changed, so Auto can switch model. */
-export function setPowerSource(from: 'web' | 'app', value: PowerState): void {
-  if (from === 'web') state.powerWeb = value;
-  else state.powerApp = value;
-  const next = effectivePower(state.settings.powerSource, state.powerApp, state.powerWeb);
-  if (next === state.power) return;
-  state.power = next;
+/** The Battery API's answer. Re-renders the overlays when the effective power state changed, so Auto can switch model. */
+export function setBatteryPower(value: PowerState): void {
+  const before = state.power;
+  state.powerFromBattery = value;
+  recomputeSettings();
+  if (state.power === before) return;
   for (const ov of Array.from(overlays)) ov.applySettings();
 }
 
@@ -152,7 +143,7 @@ export function watchPower(): void {
   };
   if (typeof nav.getBattery !== 'function') return;
   nav.getBattery().then((b) => {
-    const update = () => setPowerSource('web', b.charging ? 'plugged' : 'battery');
+    const update = () => setBatteryPower(b.charging ? 'plugged' : 'battery');
     b.addEventListener('chargingchange', update);
     update();
   }, () => { /* stays 'unknown' */ });

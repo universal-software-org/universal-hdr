@@ -2,13 +2,13 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 import { badgeFor, sameBadge, type Badge } from '../shared/badge';
-import { LAST_DISPLAYS_KEY, parseRememberedDisplays } from '../shared/companion';
+import { REMEMBERED_DISPLAYS_KEY, parseRememberedDisplays } from '../shared/companion';
 import type { CompanionDisplay, CompanionState } from '../shared/companion';
 import type { RuntimeMessage, StatusFrame } from '../shared/types';
 import { gpuStatus } from './gpu';
 import { applyAllSettings, destroyAll, onMutations, scan } from './scanner';
 import {
-  SCAN_INTERVAL_MS, SETTINGS_KEY, applyCompanionState, forgetLastDisplays, setDisplay, setStoredSettings, state, watchPower,
+  SCAN_INTERVAL_MS, SETTINGS_KEY, applyCompanionState, forgetRememberedDisplays, setDisplay, setStoredSettings, state, watchPower,
 } from './state';
 import { buildStatus } from './status';
 
@@ -63,10 +63,10 @@ function extensionAlive(): boolean {
   }
 }
 
-function loadLastDisplays(): Promise<CompanionDisplay[]> {
+function loadRememberedDisplays(): Promise<CompanionDisplay[]> {
   return new Promise((resolve) => {
     try {
-      chrome.storage.local.get(LAST_DISPLAYS_KEY, (res) => resolve(parseRememberedDisplays(res && res[LAST_DISPLAYS_KEY])));
+      chrome.storage.local.get(REMEMBERED_DISPLAYS_KEY, (res) => resolve(parseRememberedDisplays(res && res[REMEMBERED_DISPLAYS_KEY])));
     } catch (_) {
       resolve([]);
     }
@@ -96,20 +96,21 @@ function idOf(d: { id?: string | number | null } | null | undefined): string | n
 }
 
 async function boot(): Promise<void> {
-  state.lastDisplays = await loadLastDisplays();
+  state.rememberedDisplays = await loadRememberedDisplays();
   setStoredSettings(await loadSettings());
   watchPower();
 
   try {
     chrome.storage.onChanged.addListener((changes, area) => {
-      // Disconnect removes the remembered monitors: stop using this page's copy of them.
-      const last = changes[LAST_DISPLAYS_KEY];
-      if (!stopped && area === 'local' && last && last.newValue === undefined) {
-        forgetLastDisplays();
+      if (stopped || area !== 'local') return;
+      // Disconnect removes the remembered displays: stop using this page's copy of them.
+      const remembered = changes[REMEMBERED_DISPLAYS_KEY];
+      if (remembered && remembered.newValue === undefined) {
+        forgetRememberedDisplays();
         applyAllSettings();
       }
       const change = changes[SETTINGS_KEY];
-      if (stopped || area !== 'local' || !change) return;
+      if (!change) return;
       setStoredSettings(change.newValue);
       applyAllSettings();
       reportBadge();

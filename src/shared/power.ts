@@ -1,0 +1,26 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+// Whether the machine is plugged in, and which detector says so. One rule for the page and the popup.
+
+export type PowerState = 'plugged' | 'battery' | 'unknown';
+
+/** Where the power state comes from: 'auto' detects it (companion app, then the Battery API); the others force it. */
+export type PowerSource = 'auto' | 'plugged' | 'battery';
+
+/** The power state in use and whichever detector decided it. */
+export interface PagePower {
+  state: PowerState;
+  source: 'setting' | 'app' | 'battery-api' | 'none';
+}
+
+/** The manual choice wins, then the companion app, then the Battery API. */
+export function resolvePower(source: PowerSource, fromApp: PowerState, fromBattery: PowerState): PagePower {
+  if (source !== 'auto') return { state: source, source: 'setting' };
+  if (fromApp !== 'unknown') return { state: fromApp, source: 'app' };
+  if (fromBattery !== 'unknown') return { state: fromBattery, source: 'battery-api' };
+  return { state: 'unknown', source: 'none' };
+}
+
+/** The companion app's AC flag as a power state (null: no report). */
+export const powerOfAc = (ac: boolean | null): PowerState => (ac === null ? 'unknown' : ac ? 'plugged' : 'battery');

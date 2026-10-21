@@ -11,12 +11,25 @@ export interface PortLike {
   disconnect(): void;
 }
 
+type Timer = ReturnType<typeof setTimeout>;
+
+/** What the link needs from its environment; the timers and the clock are injectable for tests. */
+export interface CompanionIo {
+  /** Opens the native port (it may throw). */
+  connect(host: string): PortLike;
+  /** Called after every change of status or state. */
+  onChange(): void;
+  /** The browser's reason for the last disconnect, when it gave one. */
+  lastError?(): string | undefined;
+  schedule?(fn: () => void, ms: number): Timer;
+  cancel?(t: Timer): void;
+  now?(): number;
+}
+
 export const RETRY_MIN_MS = 1000;
 export const RETRY_MAX_MS = 5 * 60 * 1000;
 /** The retry delay starts over only after the link stayed up this long, so a host that crashes right after its first message is not restarted every second. */
 export const STABLE_MS = 30 * 1000;
-
-type Timer = ReturnType<typeof setTimeout>;
 
 export class Companion {
   status: CompanionStatus = 'off';
@@ -30,15 +43,11 @@ export class Companion {
   /** When the first message of the current connection arrived. */
   private upSince: number | null = null;
 
-  /** `connect` opens the native port (it may throw); `onChange` is told after every change of status or state. */
-  constructor(
-    private connect: (host: string) => PortLike,
-    private onChange: () => void,
-    private schedule: (fn: () => void, ms: number) => Timer = setTimeout,
-    private cancel: (t: Timer) => void = clearTimeout,
-    private lastError: () => string | undefined = () => undefined,
-    private now: () => number = Date.now,
-  ) {}
+  constructor(private io: CompanionIo) {}
+
+  private clock(): number {
+    return (this.io.now ?? Date.now)();
+  }
 
   start(): void {
     if (this.port || this.timer !== undefined) return;
@@ -46,7 +55,7 @@ export class Companion {
   }
 
   stop(): void {
-    if (this.timer !== undefined) this.cancel(this.timer);
+    if (this.timer !== undefined) (this.io.cancel ?? clearTimeout)(this.timer);
     this.timer = undefined;
     const port = this.port;
     this.port = null;
@@ -63,7 +72,7 @@ export class Companion {
     this.upSince = null;
     let port: PortLike;
     try {
-      port = this.connect(COMPANION_HOST);
+      port = this.io.connect(COMPANION_HOST);
     } catch (e) {
       this.error = e instanceof Error ? e.message : String(e);
       this.retry('missing');
@@ -76,15 +85,15 @@ export class Companion {
       const parsed = parseCompanion(raw);
       if (!parsed) return; // another protocol version or garbage: keep the last good state
       this.gotMessage = true;
-      this.upSince ??= this.now();
+      this.upSince ??= this.clock();
       this.error = '';
       this.set('connected', parsed);
     });
     port.onDisconnect.addListener(() => {
       if (this.port !== port) return;
       this.port = null;
-      this.error = this.lastError() ?? '';
-      if (this.upSince !== null && this.now() - this.upSince >= STABLE_MS) this.delay = RETRY_MIN_MS;
+      this.error = this.io.lastError?.() ?? '';
+      if (this.upSince !== null && this.clock() - this.upSince >= STABLE_MS) this.delay = RETRY_MIN_MS;
       this.upSince = null;
       // Disconnected before it ever spoke: Chrome does that when the host is not registered or cannot start.
       this.retry(this.gotMessage ? 'connecting' : 'missing');
@@ -93,7 +102,7 @@ export class Companion {
 
   private retry(status: CompanionStatus): void {
     this.set(status, null); // a dead host's last answer is stale
-    this.timer = this.schedule(() => this.open(), this.delay);
+    this.timer = this.io.schedule ? this.io.schedule(() => this.open(), this.delay) : setTimeout(() => this.open(), this.delay);
     this.delay = Math.min(this.delay * 2, RETRY_MAX_MS);
   }
 
@@ -101,6 +110,6 @@ export class Companion {
     const same = status === this.status && JSON.stringify(state) === JSON.stringify(this.state);
     this.status = status;
     this.state = state;
-    if (!same) this.onChange();
+    if (!same) this.io.onChange();
   }
 }

@@ -34,25 +34,10 @@ The preset rows add each preset's gain over HDR (one run) to HDR's +5.9 W (anoth
 Auto picks a lighter upscaler on battery (Lite at most). The state comes from, in order:
 
 1. The **Power** setting in the popup, when it is set to Plugged in or On battery.
-2. The optional companion app, when connected (below).
+2. The optional companion app, when connected ([companion.md](companion.md)).
 3. `navigator.getBattery()`. Brave and Firefox remove it, so there Auto cannot tell without 1 or 2. An unknown state is treated like battery (Lite at most, the battery weighting): a laptop that cannot be told from a desktop should not run the heavy networks, and a desktop user picks Plugged in. The GPU adapter request is unchanged for an unknown state (high-performance), because a low-power request would send a desktop with an integrated GPU to the weaker one.
 
-### Companion app protocol
-
-The extension asks for the optional `nativeMessaging` permission from the popup's Connect button and opens the host `com.universalhdr.companion`. The host sends a JSON message on connect and whenever something changes:
-
-```json
-{ "v": 1, "ac": true,
-  "displays": [{ "id": "1", "name": "LG ULTRAGEAR", "primary": true, "hdr": true, "peakNits": 1000, "sdrWhiteNits": 203 }] }
-```
-
-- `ac`: true when plugged in.
-- `displays`: one entry per monitor. `peakNits` is its real peak luminance and `sdrWhiteNits` the OS's SDR white level; `hdr` is whether the OS is currently showing HDR on it.
-- Messages with another `v` are ignored. A host that disconnects before sending anything shows as "not installed" in the popup, and the extension retries with a growing delay (up to 5 minutes).
-
-The app only answers extension IDs it was registered for. The sideload build (`npm run package:sideload`, which carries a fixed key) has a fixed ID, and that is the one allowed by default. A plain `npm run build` loaded unpacked gets an ID derived from its folder, a store build gets the store's ID: allow those with `uhdr-native --register <extension-id>` or the extra-ID field next to the Register button in the app. When the app refuses a connection, the popup's Companion app line shows the extension's own ID and this command.
-
-With **Display peak preset** set to Auto, the matched monitor's `peakNits` and `sdrWhiteNits` replace the Peak and SDR white sliders (kept inside their ranges). A `sdrWhiteNits` at Windows' minimum of 80 is not trusted, because some laptops never move it off 80: the ITU reference white for the peak (about 155 nits at 702) is used instead. The monitor is matched by name, then by being primary, then by being the only one. The page's Status panel shows the power state that page actually uses and where it comes from (your setting, the companion app, the browser), because the popup's own Battery API can differ from the page's (it is missing on `http://` pages). The extension remembers the monitors from the app's last report and Auto starts from them, so a page or popup does not first show the stored values; a live report replaces them. Power is never remembered, and Disconnect forgets the monitors. If the app has never connected or the monitor is not in HDR mode, the slider values are used.
+The wire format, registration and what is stored are in [companion.md](companion.md).
 
 ## Tried, did not help
 

@@ -55,3 +55,25 @@ export function paperWhiteHint(paperWhite: number, peak: number, shadowGamma: nu
     ? `${mid}, ${room} (ITU reference for ${Math.round(peak)} nits peak)`
     : `${mid}, ${room} (custom; ITU reference for ${Math.round(peak)} nits peak is ${ref})`;
 }
+
+export const PEAK_RANGE = { min: 400, max: 4000 } as const;
+export const PAPER_WHITE_RANGE = { min: 80, max: 400 } as const;
+
+/** The lowest SDR white level Windows reports (its SDR content brightness slider at 0). Keep in sync with universal-hdr-native `settings::WINDOWS_MIN_SDR_WHITE`. */
+export const WINDOWS_MIN_SDR_WHITE = 80;
+/** A reported level this close to the minimum counts as the minimum (it is a float and may carry rounding). */
+const MIN_SDR_WHITE_TOLERANCE = 0.5;
+
+/**
+ * Peak and SDR white to use for a monitor that reports HDR, kept inside the sliders' ranges; null when it is not showing HDR.
+ * A white level at Windows' minimum is not trusted: on laptops whose brightness keys drive the backlight and not that setting it never
+ * moves off 80, and 80 nits of paper white would be dim, so the reference white for the peak is used instead.
+ * Keep in sync with universal-hdr-native `settings::auto_values`.
+ */
+export function autoPeak(d: { hdr: boolean; peakNits: number; sdrWhiteNits: number } | null): { peakNits: number; paperWhite: number } | null {
+  if (!d || !d.hdr) return null;
+  const clamp = (v: number, r: { min: number; max: number }) => Math.min(r.max, Math.max(r.min, Math.round(v)));
+  const peakNits = clamp(d.peakNits, PEAK_RANGE);
+  const white = d.sdrWhiteNits <= WINDOWS_MIN_SDR_WHITE + MIN_SDR_WHITE_TOLERANCE ? referencePaperWhite(peakNits) : d.sdrWhiteNits;
+  return { peakNits, paperWhite: clamp(white, PAPER_WHITE_RANGE) };
+}

@@ -97,7 +97,7 @@ is computed from the model's shape in `models.json`. On battery the choice is Lo
 minimum efficiency (`LAMBDA`). In practice big or fast sources and large upscales drop to Low or Lite, small and slow ones get Medium or High. A running tier is kept a little past
 its limit while the scale stays the same, and a resize or fullscreen change starts fresh. `node scripts/auto-map.mjs` prints what Auto picks for each source size, frame rate, scale and power state.
 The Overlay's Upscaler line in the popup status shows what Auto chose and why. The efficiencies are judgement calls informed by the power measurements in `docs/power.md`. There is no automatic
-downgrade for a GPU that cannot keep up yet. GPU power measurements per preset and per stage are in [`docs/power.md`](docs/power.md).
+downgrade for a GPU that cannot keep up yet. GPU power measurements per preset and per stage are in [`docs/power.md`](docs/power.md); the optional companion app is described in [`docs/companion.md`](docs/companion.md).
 Models are named by architecture, `C<ReLU layers>F<channels>` (an `R-` prefix means the net predicts a correction added to a bicubic upscale of the luma); the layer layout is in `shared/ai/README.md`. ArtCNN is MIT, see `shared/ai/LICENSE-ArtCNN`. The weights
 are embedded by `scripts/build-ext.mjs`. Models of one shape (channels, ReLU layers, residual) share their shader passes and pipelines;
 switching between them only rewrites the weights buffer. The shader section is generated from `models.json`: edit

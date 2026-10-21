@@ -108,12 +108,12 @@
       </select>
     </div>
     <p class="hint" id="powerNote"></p>
-    <div class="row">
+    <div class="row" data-companion>
       <span>Companion app: <span class="val" id="companionStatus">off</span></span>
       <button type="button" id="companionBtn">Connect</button>
     </div>
-    <p class="hint" id="companionDetail"></p>
-    <p class="hint">The optional companion app tells the extension what the browser cannot: whether the PC is plugged in, and each monitor's real peak brightness and SDR white level. Connecting asks the browser for permission to talk to it. Without it, the Power setting relies on the browser's own battery information (if it has any) and Peak brightness uses the sliders.</p>
+    <p class="hint" id="companionDetail" data-companion></p>
+    <p class="hint" data-companion>The optional companion app tells the extension what the browser cannot: whether the PC is plugged in, and each monitor's real peak brightness and SDR white level. Connecting asks the browser for permission to talk to it. Without it, the Power setting relies on the browser's own battery information (if it has any) and Peak brightness uses the sliders.</p>
   </section>
 
   <section>
@@ -142,7 +142,7 @@
     <div class="row">
       <label class="name" for="peakPreset">Display peak preset</label>
       <select id="peakPreset">
-        <option value="auto">Auto (from companion app)</option>
+        <option value="auto" data-companion>Auto (from companion app)</option>
         <option value="custom" hidden disabled>Custom</option>
         <option value="400">400 nits (SDR white 101)</option>
         <option value="600">600 nits (138)</option>

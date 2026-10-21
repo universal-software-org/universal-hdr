@@ -117,7 +117,7 @@ export function currentPower(): PagePower {
 export function applyCompanionState(s: CompanionState | null): void {
   state.companion = s;
   if (s) state.rememberedDisplays = s.displays;
-  state.powerFromApp = powerOfAc(s ? s.ac : null);
+  state.powerFromApp = powerOfAc(s?.ac ?? null);
   recomputeSettings(); // power and the monitor's peak / SDR white may have changed; callers re-render once afterwards
 }
 
@@ -136,7 +136,7 @@ export function setBatteryPower(value: PowerState): void {
   for (const ov of Array.from(overlays)) ov.applySettings();
 }
 
-/** Starts following the battery state; every overlay re-renders on a change so Auto can switch model. */
+/** Starts following the Battery API. */
 export function watchPower(): void {
-  followBattery((value) => setBatteryPower(value));
+  followBattery(setBatteryPower);
 }

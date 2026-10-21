@@ -56,12 +56,13 @@ export function paperWhiteHint(paperWhite: number, peak: number, shadowGamma: nu
     : `${mid}, ${room} (custom; ITU reference for ${Math.round(peak)} nits peak is ${ref})`;
 }
 
+/** The sliders' ranges (popup.html); keep in sync with universal-hdr-native `PEAK_NITS` / `PAPER_WHITE`. */
 export const PEAK_RANGE = { min: 400, max: 4000 } as const;
 export const PAPER_WHITE_RANGE = { min: 80, max: 400 } as const;
 
 /** The lowest SDR white level Windows reports (its SDR content brightness slider at 0). Keep in sync with universal-hdr-native `settings::WINDOWS_MIN_SDR_WHITE`. */
 export const WINDOWS_MIN_SDR_WHITE = 80;
-/** A reported level this close to the minimum counts as the minimum (it is a float and may carry rounding). */
+/** A reported level this close to the minimum counts as the minimum (it is a float and may carry rounding). Same value as universal-hdr-native `MIN_SDR_WHITE_TOLERANCE`. */
 const MIN_SDR_WHITE_TOLERANCE = 0.5;
 
 /**

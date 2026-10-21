@@ -7,7 +7,7 @@ import {
 } from '../shared/settings';
 import { detectPlatform } from '../shared/platform';
 import { PEAK_PRESETS, autoPeak, matchingPreset, paperWhiteHint, windowsSdrHint } from '../shared/presets';
-import { followBattery, powerOfAc, resolvePower } from '../shared/power';
+import { followBattery, hasBatteryApi, powerOfAc, resolvePower } from '../shared/power';
 import type { PagePower, PowerState } from '../shared/power';
 import { REMEMBERED_DISPLAYS_KEY, matchCompanionDisplay, parseRememberedDisplays } from '../shared/companion';
 import type { CompanionDisplay, CompanionState, CompanionStatus } from '../shared/companion';
@@ -113,8 +113,7 @@ function paperWhiteText(): string {
 function powerNote(): string {
   const base = POWER_NOTES[settings.powerSource] ?? '';
   if (settings.powerSource !== 'auto') return base;
-  const hasApi = typeof (navigator as Navigator & { getBattery?: unknown }).getBattery === 'function';
-  return hasApi || companion.state ? base : 'This browser has no battery information and the companion app is not connected, so the power state is treated as on battery (the Auto upscaler goes no higher than Lite). Pick Plugged in, or connect the companion app.';
+  return hasBatteryApi() || companion.state ? base : 'This browser has no battery information and the companion app is not connected, so the power state is treated as on battery (the Auto upscaler goes no higher than Lite). Pick Plugged in, or connect the companion app.';
 }
 
 const COMPANION_TEXT: Record<CompanionStatus, string> = {
@@ -143,7 +142,7 @@ function refreshCompanion(): void {
 function refreshPowerStatus(): void {
   const root = $('powerStatus');
   root.replaceChildren();
-  const power = pagePower ?? resolvePower(settings.powerSource, powerOfAc(companion.state ? companion.state.ac : null), batteryPower);
+  const power = pagePower ?? resolvePower(settings.powerSource, powerOfAc(companion.state?.ac ?? null), batteryPower);
   const { text, used } = describePagePower(power);
   line(root, 'Power', text);
   if (used) line(root, 'Power used', used, 'warn');

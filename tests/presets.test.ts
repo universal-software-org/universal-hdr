@@ -59,6 +59,9 @@ describe('autoPeak', () => {
     expect(autoPeak(monitor({ peakNits: 702, sdrWhiteNits: 80 }))).toEqual({ peakNits: 702, paperWhite: 155 });
     expect(autoPeak(monitor({ peakNits: 1000, sdrWhiteNits: 80 }))).toEqual({ peakNits: 1000, paperWhite: 203 });
     expect(autoPeak(monitor({ peakNits: 100, sdrWhiteNits: 20 }))).toEqual({ peakNits: 400, paperWhite: 101 });
+    // EDID peaks are fractional (code 122 is 702.501): the reference white comes from the whole-nit peak, like universal-hdr-native
+    expect(autoPeak(monitor({ peakNits: 702.501, sdrWhiteNits: 80 }))).toEqual({ peakNits: 703, paperWhite: 156 });
+    expect(autoPeak(monitor({ peakNits: 1181.46, sdrWhiteNits: 80 }))).toEqual({ peakNits: 1181, paperWhite: 230 });
     expect(autoPeak(monitor({ peakNits: 1000, sdrWhiteNits: 81 }))).toEqual({ peakNits: 1000, paperWhite: 81 });
   });
   it('is null when the monitor is not in HDR mode or unknown', () => {

@@ -90,14 +90,20 @@ const companion = new Companion({
   },
   lastError: () => chrome.runtime.lastError?.message,
 });
+/** The note is part of what the popup shows but not of the link's own state, so a change of it alone is announced here. */
+function setCompanionNote(note: string): void {
+  if (note === companionNote) return;
+  companionNote = note;
+  broadcastCompanion();
+}
 function syncCompanion(): void {
   chrome.permissions.contains({ permissions: ['nativeMessaging'] }).then((has) => {
     const api = typeof chrome.runtime.connectNative === 'function';
-    companionNote = !has ? 'the extension does not have the nativeMessaging permission' : !api ? 'the browser does not offer native messaging here' : '';
+    setCompanionNote(!has ? 'the extension does not have the nativeMessaging permission' : !api ? 'the browser does not offer native messaging here' : '');
     if (has && api) companion.start();
     else companion.stop();
   }, (e) => {
-    companionNote = `could not read the permission: ${e instanceof Error ? e.message : String(e)}`;
+    setCompanionNote(`could not read the permission: ${e instanceof Error ? e.message : String(e)}`);
     companion.stop();
   });
 }

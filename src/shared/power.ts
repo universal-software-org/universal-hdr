@@ -25,13 +25,18 @@ export function resolvePower(source: PowerSource, fromApp: PowerState, fromBatte
 /** The companion app's AC flag as a power state (null: no report). */
 export const powerOfAc = (ac: boolean | null): PowerState => (ac === null ? 'unknown' : ac ? 'plugged' : 'battery');
 
-/** Follows the browser's Battery API, calling `onChange` now and on every plug/unplug. Does nothing where the API is missing (Brave, Firefox). */
+/** Whether the browser has the Battery API (Brave and Firefox do not). */
+export function hasBatteryApi(): boolean {
+  return typeof (navigator as Navigator & { getBattery?: unknown }).getBattery === 'function';
+}
+
+/** Follows the Battery API, calling `onChange` once the battery is read and on every plug/unplug. Does nothing where the API is missing. */
 export function followBattery(onChange: (state: PowerState) => void): void {
   const nav = navigator as Navigator & {
     getBattery?: () => Promise<{ charging: boolean; addEventListener(type: 'chargingchange', cb: () => void): void }>;
   };
-  if (typeof nav.getBattery !== 'function') return;
-  nav.getBattery().then((b) => {
+  if (!hasBatteryApi()) return;
+  nav.getBattery!().then((b) => {
     const update = () => onChange(b.charging ? 'plugged' : 'battery');
     b.addEventListener('chargingchange', update);
     update();

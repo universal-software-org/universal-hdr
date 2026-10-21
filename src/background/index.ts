@@ -7,6 +7,7 @@
 // MV3 service worker is woken for them.
 import type { ResolvedDisplay, RuntimeMessage } from '../shared/types';
 import { TabBadges } from './badge';
+import { Companion } from './companion';
 import { safeResolve } from './display';
 
 const DEBOUNCE_MS = 250;
@@ -56,7 +57,36 @@ chrome.tabs.onUpdated.addListener((tabId, change) => {
   if (change.status === 'loading') badges.forget(tabId); // a navigation: the old frames are gone, the new ones report again
 });
 
+// Optional companion app (nativeMessaging is an optional permission, so connectNative may be absent until the popup asks for it).
+function companionMessage(): RuntimeMessage {
+  return { type: 'uhdr-companion', state: companion.state, status: companion.status };
+}
+const companion = new Companion(
+  (host) => chrome.runtime.connectNative(host),
+  () => {
+    void chrome.tabs.query({}).then((tabs) => {
+      for (const tab of tabs) {
+        if (tab.id !== undefined) chrome.tabs.sendMessage(tab.id, companionMessage()).catch(() => {});
+      }
+    }, () => {});
+    chrome.runtime.sendMessage(companionMessage()).catch(() => {}); // an open popup
+  },
+);
+function syncCompanion(): void {
+  chrome.permissions.contains({ permissions: ['nativeMessaging'] }).then((has) => {
+    if (has && typeof chrome.runtime.connectNative === 'function') companion.start();
+    else companion.stop();
+  }, () => companion.stop());
+}
+syncCompanion();
+chrome.permissions.onAdded.addListener((p) => { if (p.permissions?.includes('nativeMessaging')) syncCompanion(); });
+chrome.permissions.onRemoved.addListener((p) => { if (p.permissions?.includes('nativeMessaging')) syncCompanion(); });
+
 chrome.runtime.onMessage.addListener((msg: RuntimeMessage | null | undefined, sender, sendResponse) => {
+  if (msg && msg.type === 'uhdr-get-companion') {
+    sendResponse(companionMessage());
+    return false;
+  }
   if (msg && msg.type === 'uhdr-badge') {
     if (sender.tab?.id !== undefined) badges.report(sender.tab.id, sender.frameId ?? 0, msg.badge);
     return false;

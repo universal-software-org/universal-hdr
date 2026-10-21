@@ -1,7 +1,7 @@
 // This Source Code Form is subject to the terms of the Mozilla Public
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
-import type { DisplayRef, Profile, ProfileKey, Settings } from './types';
+import type { DisplayRef, PowerSource, Profile, ProfileKey, Settings } from './types';
 
 export const SETTINGS_KEY = 'uhdr';
 
@@ -11,6 +11,7 @@ export const DEFAULTS: Readonly<Settings> = Object.freeze({
   vsr: true,
   paperWhite: 203,
   peakNits: 1000,
+  peakAuto: false,
   hdrStrength: 1.0,
   saturation: 1.0,
   blackFloor: 0,
@@ -20,14 +21,17 @@ export const DEFAULTS: Readonly<Settings> = Object.freeze({
   cleanup: 0.4,
   encoding: 'auto',
   preset: 'auto',
+  powerSource: 'auto',
   disabledSites: [],
   profiles: {},
 });
 
 export const PROFILE_KEYS: readonly ProfileKey[] = [
-  'paperWhite', 'peakNits', 'hdrStrength', 'saturation', 'blackFloor',
+  'paperWhite', 'peakNits', 'peakAuto', 'hdrStrength', 'saturation', 'blackFloor',
   'shadowGamma', 'sharpness', 'adaptive', 'cleanup', 'hdr', 'vsr', 'encoding', 'preset',
 ];
+
+export const POWER_SOURCES: readonly PowerSource[] = ['auto', 'plugged', 'battery'];
 
 type Id = string | number | null | undefined;
 
@@ -35,6 +39,7 @@ type Id = string | number | null | undefined;
 export function mergeSettings(raw: unknown): Settings {
   const stored = raw && typeof raw === 'object' ? (raw as Partial<Settings>) : {};
   const s: Settings = { ...DEFAULTS, ...stored };
+  if (!POWER_SOURCES.includes(s.powerSource)) s.powerSource = 'auto';
   if (!Array.isArray(s.disabledSites)) s.disabledSites = [];
   else if (s.disabledSites === DEFAULTS.disabledSites) s.disabledSites = [];
   if (!s.profiles || typeof s.profiles !== 'object' || Array.isArray(s.profiles)) s.profiles = {};

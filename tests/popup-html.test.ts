@@ -21,7 +21,7 @@ describe('popup markup', () => {
   });
 
   it('every select id used by the popup script exists exactly once', () => {
-    for (const id of ['encoding', 'preset', 'peakPreset']) {
+    for (const id of ['encoding', 'preset', 'peakPreset', 'powerSource']) {
       expect(html.match(new RegExp(`<select id="${id}"`, 'g'))?.length, id).toBe(1);
     }
   });
@@ -34,7 +34,12 @@ describe('popup markup', () => {
     expect(html).not.toMatch(/id="tabSettings"[^>]*hidden/);
     // the settings controls and the status panel live in the Settings tab, before the About panel
     const about = html.indexOf('id="tabAbout"');
-    for (const id of ['enabled', 'hdr', 'vsr', 'status', 'reset']) expect(html.indexOf(`id="${id}"`), id).toBeLessThan(about);
+    for (const id of ['enabled', 'powerSource', 'companionBtn', 'hdr', 'vsr', 'status', 'reset']) expect(html.indexOf(`id="${id}"`), id).toBeLessThan(about);
+  });
+
+  it('the power and companion-app settings sit in the general section at the top, before the HDR section', () => {
+    const hdr = html.indexOf('id="hdrSection"');
+    for (const id of ['powerSource', 'companionBtn']) expect(html.indexOf(`id="${id}"`), id).toBeLessThan(hdr);
   });
 
   it('the HDR and Super Resolution switches sit in a .switch row of their own section (they stay usable when the section dims)', () => {

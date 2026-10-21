@@ -12,6 +12,7 @@ const OLD_DEFAULTS = {
   vsr: true,
   paperWhite: 203,
   peakNits: 1000,
+  peakAuto: false,
   hdrStrength: 1.0,
   saturation: 1.0,
   blackFloor: 0,
@@ -21,12 +22,13 @@ const OLD_DEFAULTS = {
   cleanup: 0.4,
   encoding: 'auto',
   preset: 'auto',
+  powerSource: 'auto',
   disabledSites: [],
   profiles: {},
 };
 
 const OLD_PROFILE_KEYS = [
-  'paperWhite', 'peakNits', 'hdrStrength', 'saturation', 'blackFloor',
+  'paperWhite', 'peakNits', 'peakAuto', 'hdrStrength', 'saturation', 'blackFloor',
   'shadowGamma', 'sharpness', 'adaptive', 'cleanup', 'hdr', 'vsr', 'encoding', 'preset',
 ];
 
@@ -41,6 +43,10 @@ describe('constants', () => {
 });
 
 describe('mergeSettings', () => {
+  it('repairs an unknown powerSource to auto and keeps a valid one', () => {
+    expect(mergeSettings({ powerSource: 'solar' }).powerSource).toBe('auto');
+    expect(mergeSettings({ powerSource: 'battery' }).powerSource).toBe('battery');
+  });
   it.each([undefined, null, 5, 'str', true])('returns defaults for non-object %s', (raw) => {
     expect(mergeSettings(raw)).toEqual(OLD_DEFAULTS);
   });

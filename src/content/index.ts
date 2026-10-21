@@ -2,11 +2,12 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 import { badgeFor, sameBadge, type Badge } from '../shared/badge';
+import type { CompanionState } from '../shared/companion';
 import type { RuntimeMessage, StatusFrame } from '../shared/types';
 import { gpuStatus } from './gpu';
 import { applyAllSettings, destroyAll, onMutations, scan } from './scanner';
 import {
-  SCAN_INTERVAL_MS, SETTINGS_KEY, setDisplay, setStoredSettings, state, watchPower,
+  SCAN_INTERVAL_MS, SETTINGS_KEY, recomputeSettings, setDisplay, setPowerSource, setStoredSettings, state, watchPower,
 } from './state';
 import { buildStatus } from './status';
 
@@ -73,6 +74,14 @@ function loadSettings(): Promise<unknown> {
   });
 }
 
+/** The companion app's AC/battery answer feeds the power state (see effectivePower in state.ts). */
+function applyCompanion(s: CompanionState | null): void {
+  state.companion = s;
+  recomputeSettings(); // the monitor's peak and SDR white may have changed
+  setPowerSource('app', s ? (s.ac ? 'plugged' : 'battery') : 'unknown');
+  applyAllSettings();
+}
+
 function idOf(d: { id?: string | number | null } | null | undefined): string | null {
   return d && d.id !== undefined && d.id !== null ? String(d.id) : null;
 }
@@ -97,7 +106,12 @@ async function boot(): Promise<void> {
   // Everything falls back to the global profile if it is missing or unreachable.
   try {
     chrome.runtime.onMessage.addListener((msg: RuntimeMessage | null | undefined) => {
-      if (stopped || !msg || msg.type !== 'uhdr-display') return;
+      if (stopped || !msg) return;
+      if (msg.type === 'uhdr-companion') {
+        applyCompanion(msg.state);
+        return;
+      }
+      if (msg.type !== 'uhdr-display') return;
       if (idOf(msg.display) === state.displayId) return;
       setDisplay(msg.display);
       applyAllSettings();
@@ -110,6 +124,13 @@ async function boot(): Promise<void> {
       if (idOf(res.display) === state.displayId) return;
       setDisplay(res.display);
       applyAllSettings();
+    });
+  } catch (_) { /* extension context invalidated */ }
+
+  try {
+    chrome.runtime.sendMessage({ type: 'uhdr-get-companion' } satisfies RuntimeMessage, (res: Extract<RuntimeMessage, { type: 'uhdr-companion' }> | undefined) => {
+      void chrome.runtime.lastError;
+      if (!stopped && res && res.type === 'uhdr-companion') applyCompanion(res.state);
     });
   } catch (_) { /* extension context invalidated */ }
 

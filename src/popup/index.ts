@@ -3,10 +3,12 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 import {
   SETTINGS_KEY, displayLabel, getValue as getV, deleteProfile, isProfileActive, listProfiles, mergeSettings,
-  resetToDefaults, setProfileEnabled, setSiteDisabled, setValue as setV,
+  POWER_SOURCES, resetToDefaults, setProfileEnabled, setSiteDisabled, setValue as setV,
 } from '../shared/settings';
 import { detectPlatform } from '../shared/platform';
 import { PEAK_PRESETS, matchingPreset, paperWhiteHint, windowsSdrHint } from '../shared/presets';
+import { autoPeak, matchCompanionDisplay } from '../shared/companion';
+import type { CompanionState, CompanionStatus } from '../shared/companion';
 import type { DisplayRef, ProfileKey, RuntimeMessage, Settings, StatusFrame } from '../shared/types';
 import { SLIDERS, line, renderStatus } from './status';
 import type { SliderKey } from './status';
@@ -21,6 +23,11 @@ const PRESET_NOTES: Record<string, string> = {
   medium: 'A very small neural network. Light on the GPU and the battery; helps most on text, screen content and news at modest upscales.',
   high: 'About three times the work of Medium: a clear step up on text, screen content and clean footage.',
   max: 'The largest network (ArtCNN, the sharpening version). Best quality on text, screen content and modest upscales, but the heaviest: it may stutter on weaker GPUs.',
+};
+const POWER_NOTES: Record<string, string> = {
+  auto: 'Auto picks a lighter upscaler on battery.',
+  plugged: 'Auto treats the machine as plugged in.',
+  battery: 'Auto never goes above Lite.',
 };
 const SLIDER_IDS = Object.keys(SLIDERS) as SliderKey[];
 
@@ -37,9 +44,20 @@ let settings: Settings = mergeSettings(null);
 let activeTab: chrome.tabs.Tab | null = null;
 let host = '';
 let hasDisplayAccess = false; // optional 'system.display' permission granted
+let hasCompanionAccess = false; // optional 'nativeMessaging' permission granted
+let companionStatus: CompanionStatus = 'off';
+let companionState: CompanionState | null = null;
 let display: DisplayRef | null = null; // { id, name } of the monitor the popup's window is on, or null
 
 const getValue = <K extends keyof Settings>(key: K): Settings[K] => getV(settings, display, key);
+/** Peak and SDR white from the companion app while 'Auto' is chosen and the monitor reports HDR, else null. */
+function autoValues(): { peakNits: number; paperWhite: number } | null {
+  if (!getValue('peakAuto')) return null;
+  const hint = display ? { name: display.name, isPrimary: display.detail ? display.detail.includes('primary') : false } : null;
+  return autoPeak(matchCompanionDisplay(companionState?.displays ?? [], hint));
+}
+/** What the shader will use: the companion's numbers under Auto, otherwise the stored ones. */
+const effective = (key: 'peakNits' | 'paperWhite'): number => autoValues()?.[key] ?? getValue(key);
 const setValue = (key: ProfileKey | 'enabled', v: unknown): void => setV(settings, display, key, v);
 const profileActive = (): boolean => isProfileActive(settings, display);
 
@@ -74,25 +92,54 @@ function flushSave(): void {
 // --- UI binding -----------------------------------------------------------------
 
 function paperWhiteText(): string {
-  const pw = getValue('paperWhite');
-  return paperWhiteHint(pw, getValue('peakNits'), getValue('shadowGamma'));
+  return paperWhiteHint(effective('paperWhite'), effective('peakNits'), getValue('shadowGamma'));
+}
+
+/** The Battery API is missing in Brave and Firefox; without it (and the companion app) Auto-detect cannot tell. */
+function powerNote(): string {
+  const base = POWER_NOTES[settings.powerSource] ?? '';
+  if (settings.powerSource !== 'auto') return base;
+  const hasApi = typeof (navigator as Navigator & { getBattery?: unknown }).getBattery === 'function';
+  return hasApi ? base : `${base} This browser does not expose the battery state, so pick one here.`;
+}
+
+const COMPANION_TEXT: Record<CompanionStatus, string> = {
+  off: 'off',
+  connecting: 'connecting...',
+  connected: 'connected',
+  missing: 'not installed',
+};
+
+function refreshCompanion(): void {
+  $('companionStatus').textContent = COMPANION_TEXT[hasCompanionAccess ? companionStatus : 'off'];
+  $('companionBtn').textContent = hasCompanionAccess ? 'Disconnect' : 'Connect';
 }
 
 function refreshUi(): void {
+  refreshCompanion();
   for (const id of CHECKS) input(id).checked = !!getValue(id);
   for (const id of SLIDER_IDS) {
-    input(id).value = String(getValue(id));
-    $(`${id}Val`).textContent = SLIDERS[id](getValue(id));
+    const v = id === 'peakNits' || id === 'paperWhite' ? effective(id) : getValue(id);
+    input(id).value = String(v);
+    $(`${id}Val`).textContent = SLIDERS[id](v);
   }
+  const auto = !!getValue('peakAuto');
+  input('peakNits').disabled = auto;
+  input('paperWhite').disabled = auto;
   const enc = getValue('encoding');
   select('encoding').value = ENCODINGS.includes(enc) ? enc : 'auto';
   const preset = getValue('preset');
   select('preset').value = PRESETS.includes(preset) ? preset : 'auto';
   $('presetNote').textContent = PRESET_NOTES[select('preset').value] ?? '';
+  select('powerSource').value = settings.powerSource;
+  $('powerNote').textContent = powerNote();
   $('paperWhiteHint').textContent = paperWhiteText();
-  $('paperWhiteWin').textContent = windowsSdrHint(getValue('paperWhite'));
-  const pi = matchingPreset(getValue('peakNits'), getValue('paperWhite'));
-  select('peakPreset').value = pi >= 0 ? String(PEAK_PRESETS[pi]![0]) : 'custom';
+  $('paperWhiteWin').textContent = windowsSdrHint(effective('paperWhite'));
+  const pi = matchingPreset(effective('peakNits'), effective('paperWhite'));
+  select('peakPreset').value = auto ? 'auto' : pi >= 0 ? String(PEAK_PRESETS[pi]![0]) : 'custom';
+  $('peakNote').textContent = auto
+    ? (autoValues() ? 'Using the companion app: this monitor reports HDR.' : 'The companion app is not reporting HDR for this monitor, so the values below are used.')
+    : '';
   $('monitorName').textContent = display ? displayLabel(display) : (hasDisplayAccess ? 'unknown' : 'needs display access');
   // Without the permission the box stays clickable: ticking it asks for access.
   input('profileOn').disabled = !display && hasDisplayAccess;
@@ -175,10 +222,40 @@ function bind(): void {
   });
 
   select('peakPreset').addEventListener('change', () => {
+    const auto = select('peakPreset').value === 'auto';
+    setValue('peakAuto', auto);
+    if (auto) {
+      refreshUi();
+      flushSave();
+      return;
+    }
     const row = PEAK_PRESETS.find((r) => String(r[0]) === select('peakPreset').value);
-    if (!row) return;
+    if (!row) {
+      refreshUi();
+      flushSave();
+      return;
+    }
     setValue('peakNits', row[0]);
     setValue('paperWhite', row[1]);
+    refreshUi();
+    flushSave();
+  });
+
+  $('companionBtn').addEventListener('click', () => {
+    // chrome.permissions.request needs the click's user gesture, so it must be the first call here.
+    const perm: chrome.permissions.Permissions = { permissions: ['nativeMessaging'] };
+    const done = (has: boolean) => {
+      hasCompanionAccess = has;
+      refreshCompanion();
+      void pollCompanion();
+    };
+    if (hasCompanionAccess) chrome.permissions.remove(perm).then(() => done(false), () => done(true));
+    else chrome.permissions.request(perm).then(done, () => done(false));
+  });
+
+  select('powerSource').addEventListener('change', () => {
+    const v = select('powerSource').value;
+    settings.powerSource = POWER_SOURCES.find((p) => p === v) ?? 'auto'; // global, never per monitor
     refreshUi();
     flushSave();
   });
@@ -271,6 +348,19 @@ async function updateDisplay(): Promise<void> {
   if (changed) refreshUi();
 }
 
+async function pollCompanion(): Promise<void> {
+  try {
+    const res = await chrome.runtime.sendMessage({ type: 'uhdr-get-companion' } satisfies RuntimeMessage);
+    if (res && res.type === 'uhdr-companion') {
+      const changed = JSON.stringify(res.state) !== JSON.stringify(companionState) || res.status !== companionStatus;
+      companionStatus = res.status;
+      companionState = res.state;
+      if (changed) refreshUi();
+    }
+  } catch (_) { /* no background */ }
+  refreshCompanion();
+}
+
 async function requestDisplayAccess(): Promise<void> {
   let granted = false;
   try {
@@ -332,6 +422,11 @@ async function init(): Promise<void> {
   } catch (_) {
     hasDisplayAccess = false;
   }
+  try {
+    hasCompanionAccess = await chrome.permissions.contains({ permissions: ['nativeMessaging'] });
+  } catch (_) {
+    hasCompanionAccess = false;
+  }
   await updateDisplay();
 
   bind();
@@ -340,6 +435,7 @@ async function init(): Promise<void> {
   setInterval(() => {
     void pollStatus();
     void updateDisplay();
+    void pollCompanion();
   }, 1000);
 }
 

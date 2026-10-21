@@ -1,0 +1,156 @@
+import { describe, expect, it, vi } from 'vitest';
+import { Companion, RETRY_MAX_MS, RETRY_MIN_MS } from '../src/background/companion';
+import type { PortLike } from '../src/background/companion';
+import { COMPANION_HOST, parseCompanion } from '../src/shared/companion';
+
+const DISPLAY = { id: '1', name: 'LG', primary: true, hdr: true, peakNits: 1000, sdrWhiteNits: 203 };
+
+describe('parseCompanion', () => {
+  it('reads a version-1 message', () => {
+    expect(parseCompanion({ v: 1, ac: false, displays: [DISPLAY] })).toEqual({ ac: false, displays: [DISPLAY] });
+  });
+  it('rejects other versions, missing ac and non-objects', () => {
+    expect(parseCompanion({ v: 2, ac: true })).toBeNull();
+    expect(parseCompanion({ v: 1 })).toBeNull();
+    expect(parseCompanion(null)).toBeNull();
+    expect(parseCompanion('x')).toBeNull();
+  });
+  it('drops bad displays and keeps the good ones', () => {
+    const s = parseCompanion({ v: 1, ac: true, displays: [DISPLAY, { id: 'x' }, { ...DISPLAY, peakNits: 0 }, null] });
+    expect(s?.displays).toEqual([DISPLAY]);
+  });
+  it('treats a missing display list as none', () => {
+    expect(parseCompanion({ v: 1, ac: true })).toEqual({ ac: true, displays: [] });
+  });
+});
+
+function fakePort() {
+  let msg: (m: unknown) => void = () => {};
+  let disc: () => void = () => {};
+  const port: PortLike = {
+    onMessage: { addListener: (cb) => { msg = cb; } },
+    onDisconnect: { addListener: (cb) => { disc = cb; } },
+    disconnect: vi.fn(),
+  };
+  return { port, say: (m: unknown) => msg(m), drop: () => disc() };
+}
+
+function harness() {
+  const ports: ReturnType<typeof fakePort>[] = [];
+  const timers: { fn: () => void; ms: number }[] = [];
+  const onChange = vi.fn();
+  const connect = vi.fn((_host: string) => {
+    const p = fakePort();
+    ports.push(p);
+    return p.port;
+  });
+  const c = new Companion(connect, onChange, ((fn: () => void, ms: number) => { timers.push({ fn, ms }); return timers.length as never; }), () => {});
+  return { c, ports, timers, onChange, connect };
+}
+
+describe('Companion', () => {
+  it('connects to the host and reports the first message', () => {
+    const h = harness();
+    h.c.start();
+    expect(h.connect).toHaveBeenCalledWith(COMPANION_HOST);
+    expect(h.c.status).toBe('connecting');
+    h.ports[0]!.say({ v: 1, ac: true, displays: [] });
+    expect(h.c.status).toBe('connected');
+    expect(h.c.state).toEqual({ ac: true, displays: [] });
+  });
+  it('ignores garbage and keeps the last good state', () => {
+    const h = harness();
+    h.c.start();
+    h.ports[0]!.say({ v: 1, ac: false, displays: [] });
+    h.ports[0]!.say({ v: 9 });
+    expect(h.c.state?.ac).toBe(false);
+  });
+  it('a disconnect before any message means the host is missing, and retries with a growing delay', () => {
+    const h = harness();
+    h.c.start();
+    h.ports[0]!.drop();
+    expect(h.c.status).toBe('missing');
+    expect(h.timers[0]!.ms).toBe(RETRY_MIN_MS);
+    h.timers[0]!.fn();
+    h.ports[1]!.drop();
+    expect(h.timers[1]!.ms).toBe(RETRY_MIN_MS * 2);
+    for (let i = 0; i < 20; i++) { h.timers.at(-1)!.fn(); h.ports.at(-1)!.drop(); }
+    expect(h.timers.at(-1)!.ms).toBe(RETRY_MAX_MS);
+  });
+  it('a disconnect after it spoke clears the stale state and reconnects', () => {
+    const h = harness();
+    h.c.start();
+    h.ports[0]!.say({ v: 1, ac: true, displays: [] });
+    h.ports[0]!.drop();
+    expect(h.c.status).toBe('connecting');
+    expect(h.c.state).toBeNull();
+    h.timers[0]!.fn();
+    expect(h.connect).toHaveBeenCalledTimes(2);
+  });
+  it('a throwing connect counts as missing', () => {
+    const h = harness();
+    h.connect.mockImplementationOnce(() => { throw new Error('no'); });
+    h.c.start();
+    expect(h.c.status).toBe('missing');
+  });
+  it('stop disconnects, clears state and tells listeners', () => {
+    const h = harness();
+    h.c.start();
+    h.ports[0]!.say({ v: 1, ac: true, displays: [] });
+    h.onChange.mockClear();
+    h.c.stop();
+    expect(h.ports[0]!.port.disconnect).toHaveBeenCalled();
+    expect(h.c.status).toBe('off');
+    expect(h.c.state).toBeNull();
+    expect(h.onChange).toHaveBeenCalledTimes(1);
+  });
+  it('does not notify when nothing changed', () => {
+    const h = harness();
+    h.c.start();
+    h.ports[0]!.say({ v: 1, ac: true, displays: [] });
+    h.onChange.mockClear();
+    h.ports[0]!.say({ v: 1, ac: true, displays: [] });
+    expect(h.onChange).not.toHaveBeenCalled();
+  });
+});
+
+import { autoPeak, matchCompanionDisplay } from '../src/shared/companion';
+import type { CompanionDisplay } from '../src/shared/companion';
+
+const D = (over: Partial<CompanionDisplay>): CompanionDisplay => ({ id: '1', name: 'A', primary: false, hdr: true, peakNits: 1000, sdrWhiteNits: 203, ...over });
+
+describe('matchCompanionDisplay', () => {
+  const a = D({ id: 'a', name: 'LG OLED', primary: true });
+  const b = D({ id: 'b', name: 'Dell' });
+  it('matches by name, ignoring case', () => {
+    expect(matchCompanionDisplay([a, b], { name: 'dell', isPrimary: false })).toBe(b);
+  });
+  it('tells same-named monitors apart by the primary flag', () => {
+    const c = D({ id: 'c', name: 'LG OLED' });
+    expect(matchCompanionDisplay([c, a], { name: 'LG OLED', isPrimary: true })).toBe(a);
+    expect(matchCompanionDisplay([c, a], { name: 'LG OLED', isPrimary: false })).toBe(c);
+  });
+  it('falls back to the primary monitor, then to the only monitor', () => {
+    expect(matchCompanionDisplay([a, b], { name: '', isPrimary: true })).toBe(a);
+    expect(matchCompanionDisplay([b], { name: 'x', isPrimary: false })).toBe(b);
+  });
+  it('gives up when it cannot tell two monitors apart', () => {
+    expect(matchCompanionDisplay([a, b], { name: 'unknown', isPrimary: false })).toBeNull();
+  });
+  it('without any hint uses the primary monitor', () => {
+    expect(matchCompanionDisplay([b, a], null)).toBe(a);
+    expect(matchCompanionDisplay([], null)).toBeNull();
+  });
+});
+
+describe('autoPeak', () => {
+  it('uses the monitor numbers, clamped to the slider ranges', () => {
+    expect(autoPeak(D({ peakNits: 1234.4, sdrWhiteNits: 240.6 }))).toEqual({ peakNits: 1234, paperWhite: 241 });
+    expect(autoPeak(D({ peakNits: 100, sdrWhiteNits: 20 }))).toEqual({ peakNits: 400, paperWhite: 80 });
+    expect(autoPeak(D({ peakNits: 9000, sdrWhiteNits: 900 }))).toEqual({ peakNits: 4000, paperWhite: 400 });
+  });
+  it('is null when the monitor is not in HDR mode or unknown', () => {
+    expect(autoPeak(D({ hdr: false }))).toBeNull();
+    expect(autoPeak(null)).toBeNull();
+  });
+});

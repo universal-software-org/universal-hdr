@@ -2,10 +2,14 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 // Types shared by the content script (producer), popup (consumer) and background worker.
+import type { CompanionState, CompanionStatus } from './companion';
 
 export type Encoding = 'auto' | 'srgb' | 'linear';
 /** Upscaling quality: 'auto' picks from the upscale factor, the video's pixel rate and the power state; 'low' is plain EASU, 'lite' is the one-pass MicroSR kernel predictor in place of EASU, 'medium' / 'high' / 'max' run a neural net. */
 export type Preset = 'auto' | 'low' | 'lite' | 'medium' | 'high' | 'max';
+
+/** Where the power state comes from: 'auto' detects it (companion app, then the Battery API); the others force it. */
+export type PowerSource = 'auto' | 'plugged' | 'battery';
 
 export interface Settings {
   enabled: boolean;
@@ -13,6 +17,8 @@ export interface Settings {
   vsr: boolean;
   paperWhite: number;
   peakNits: number;
+  /** Take peak and SDR white from the companion app (when connected and the monitor shows HDR) instead of peakNits / paperWhite. */
+  peakAuto: boolean;
   hdrStrength: number;
   saturation: number;
   blackFloor: number;
@@ -22,12 +28,13 @@ export interface Settings {
   cleanup: number;
   encoding: Encoding;
   preset: Preset;
+  powerSource: PowerSource;
   disabledSites: string[];
   profiles: Record<string, Profile>;
 }
 
 export type ProfileKey =
-  | 'paperWhite' | 'peakNits' | 'hdrStrength' | 'saturation' | 'blackFloor'
+  | 'paperWhite' | 'peakNits' | 'peakAuto' | 'hdrStrength' | 'saturation' | 'blackFloor'
   | 'shadowGamma' | 'sharpness' | 'adaptive' | 'cleanup' | 'hdr' | 'vsr' | 'encoding' | 'preset';
 
 export type ProfileValues = Partial<Pick<Settings, ProfileKey>>;
@@ -56,6 +63,8 @@ export interface ResolvedDisplay {
 }
 
 export type RuntimeMessage =
+  | { type: 'uhdr-get-companion' }
+  | { type: 'uhdr-companion'; state: CompanionState | null; status: CompanionStatus }
   | { type: 'uhdr-get-display'; windowId?: number }
   | { type: 'uhdr-display'; display: ResolvedDisplay | DisplayRef | null }
   | { type: 'uhdr-badge'; badge: { kind: 'hdr' | 'sdr' | 'bypass' | 'off' | 'error'; text: string } | null };

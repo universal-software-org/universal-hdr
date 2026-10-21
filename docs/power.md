@@ -29,6 +29,29 @@ Watts over the extension being off (plain `<video>`).
 
 The preset rows add each preset's gain over HDR (one run) to HDR's +5.9 W (another run), so they carry about 1 to 2 W of error. The cost does not grow smoothly with network size: a light network can stay at the GPU's idle clocks, while a heavier one pushes it to boost clocks, which is why Medium is much cheaper than High.
 
+## Knowing whether the machine is on battery
+
+Auto picks a lighter upscaler on battery (Lite at most). The state comes from, in order:
+
+1. The **Power** setting in the popup, when it is set to Plugged in or On battery.
+2. The optional companion app, when connected (below).
+3. `navigator.getBattery()`. Brave and Firefox remove it, so there Auto cannot tell without 1 or 2; it then uses a middle weighting.
+
+### Companion app protocol
+
+The extension asks for the optional `nativeMessaging` permission from the popup's Connect button and opens the host `com.universalhdr.companion`. The host sends a JSON message on connect and whenever something changes:
+
+```json
+{ "v": 1, "ac": true,
+  "displays": [{ "id": "1", "name": "LG ULTRAGEAR", "primary": true, "hdr": true, "peakNits": 1000, "sdrWhiteNits": 203 }] }
+```
+
+- `ac`: true when plugged in.
+- `displays`: one entry per monitor. `peakNits` is its real peak luminance and `sdrWhiteNits` the OS's SDR white level; `hdr` is whether the OS is currently showing HDR on it.
+- Messages with another `v` are ignored. A host that disconnects before sending anything shows as "not installed" in the popup, and the extension retries with a growing delay (up to 5 minutes).
+
+With **Display peak preset** set to Auto, the matched monitor's `peakNits` and `sdrWhiteNits` replace the Peak and SDR white sliders (kept inside their ranges). The monitor is matched by name, then by being primary, then by being the only one. If the app is not connected or the monitor is not in HDR mode, the slider values are used.
+
 ## Tried, did not help
 
 - **Compute-shader network (fused layers):** tried as a prototype for Medium (all four layers in one dispatch per 16x16 tile, features kept in workgroup memory as packed fp16, output identical to the four-pass version). It was slightly slower (1.06 ms against 0.89 ms per 1080p frame) and took minutes to compile with FXC: the network is limited by arithmetic, not memory traffic, and tiling recomputes the overlapping borders (about 1.4x the work). Not pursued. Power of the network alone tracks its GPU time (measured with the passes run at 30 fps outside the browser), so only less work per frame helps: a smaller network, fewer frames, or faster math.

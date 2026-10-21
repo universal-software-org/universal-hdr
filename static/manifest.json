@@ -5,7 +5,7 @@
   "description": "SDR-to-HDR inverse tone mapping and AI/FSR super resolution for any HTML5 video, powered by WebGPU.",
   "minimum_chrome_version": "120",
   "permissions": ["storage", "scripting"],
-  "optional_permissions": ["system.display"],
+  "optional_permissions": ["system.display", "nativeMessaging"],
   "host_permissions": ["<all_urls>"],
   "background": {
     "service_worker": "background.js"

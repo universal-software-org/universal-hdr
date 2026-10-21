@@ -50,6 +50,7 @@
     border-radius: 6px; padding: 3px 6px; font: inherit;
     min-width: 0; max-width: 170px; text-overflow: ellipsis;
   }
+  #companionBtn { width: auto; flex: 0 0 auto; padding: 3px 10px; }
   .hint { color: var(--muted); font-size: 11px; margin: 6px 0 0; }
   details.help { margin-top: 8px; }
   #profileList .row { margin: 4px 0; }
@@ -98,6 +99,20 @@
       <label class="name" for="siteOff" id="siteLabel">Disable on this site</label>
       <input type="checkbox" id="siteOff">
     </div>
+    <div class="row">
+      <label class="name" for="powerSource">Power</label>
+      <select id="powerSource">
+        <option value="auto">Auto-detect</option>
+        <option value="plugged">Plugged in</option>
+        <option value="battery">On battery</option>
+      </select>
+    </div>
+    <p class="hint" id="powerNote"></p>
+    <div class="row">
+      <span>Companion app: <span class="val" id="companionStatus">off</span></span>
+      <button type="button" id="companionBtn">Connect</button>
+    </div>
+    <p class="hint">The optional companion app reports whether the machine is plugged in, which browsers such as Brave hide from extensions. Connecting asks the browser for permission to talk to it.</p>
   </section>
 
   <section>
@@ -126,6 +141,7 @@
     <div class="row">
       <label class="name" for="peakPreset">Display peak preset</label>
       <select id="peakPreset">
+        <option value="auto">Auto (from companion app)</option>
         <option value="custom">Custom</option>
         <option value="400">400 nits (SDR white 101)</option>
         <option value="600">600 nits (138)</option>
@@ -135,6 +151,7 @@
         <option value="2000">2000 nits (343)</option>
       </select>
     </div>
+    <p class="hint" id="peakNote"></p>
     <div class="slider-row">
       <label for="paperWhite">SDR white (set equal to OS)</label><span class="val" id="paperWhiteVal"></span>
       <input type="range" id="paperWhite" min="80" max="400" step="1">

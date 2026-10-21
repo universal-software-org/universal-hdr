@@ -2,7 +2,9 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 import { SETTINGS_KEY, mergeSettings, resolveSettings } from '../shared/settings';
-import type { Settings } from '../shared/types';
+import { autoPeak, matchCompanionDisplay } from '../shared/companion';
+import type { CompanionState } from '../shared/companion';
+import type { PowerSource, Settings } from '../shared/types';
 import type { PowerState } from './aimath';
 import type { Overlay } from './overlay';
 
@@ -24,9 +26,16 @@ export const state = {
   rawStore: mergeSettings(null) as Settings, // as stored
   displayId: null as string | null,
   displayName: '',
+  displayPrimary: null as boolean | null,
+  /** The companion app's last report, or null while it is not connected. */
+  companion: null as CompanionState | null,
   profileActive: false,
-  /** Whether the machine runs on battery (navigator.getBattery); 'unknown' when the API is missing or has not answered yet. */
+  /** Whether the machine runs on battery: the popup's override, else the companion app, else navigator.getBattery; 'unknown' when none answers. */
   power: 'unknown' as PowerState,
+  /** The Battery API's answer ('unknown' where the API is missing, as in Brave and Firefox). */
+  powerWeb: 'unknown' as PowerState,
+  /** The companion app's answer ('unknown' while it is not connected). */
+  powerApp: 'unknown' as PowerState,
 };
 
 export const overlays = new Set<Overlay>();
@@ -53,15 +62,29 @@ export function recomputeSettings(): void {
   const r = resolveSettings(state.rawStore, state.displayId);
   state.settings = r.settings;
   state.profileActive = r.profileActive;
+  state.power = effectivePower(state.settings.powerSource, state.powerApp, state.powerWeb);
+  if (state.settings.peakAuto) {
+    const hint = state.displayId !== null ? { name: state.displayName, isPrimary: state.displayPrimary } : null;
+    const auto = autoPeak(matchCompanionDisplay(state.companion?.displays ?? [], hint));
+    if (auto) state.settings = { ...state.settings, ...auto };
+  }
 }
 
-export function setDisplay(d: { id?: string | number | null; name?: unknown } | null | undefined): void {
+/** The manual choice wins, then the companion app, then the Battery API. */
+export function effectivePower(source: PowerSource, app: PowerState, web: PowerState): PowerState {
+  if (source !== 'auto') return source;
+  return app !== 'unknown' ? app : web;
+}
+
+export function setDisplay(d: { id?: string | number | null; name?: unknown; isPrimary?: unknown } | null | undefined): void {
   if (d && d.id !== undefined && d.id !== null) {
     state.displayId = String(d.id);
     state.displayName = typeof d.name === 'string' ? d.name : '';
+    state.displayPrimary = typeof d.isPrimary === 'boolean' ? d.isPrimary : null;
   } else {
     state.displayId = null;
     state.displayName = '';
+    state.displayPrimary = null;
   }
   recomputeSettings();
 }
@@ -88,6 +111,16 @@ export function isActive(): boolean {
 }
 
 
+/** Records what one detector reported and re-renders the overlays when the effective power state changed, so Auto can switch model. */
+export function setPowerSource(from: 'web' | 'app', value: PowerState): void {
+  if (from === 'web') state.powerWeb = value;
+  else state.powerApp = value;
+  const next = effectivePower(state.settings.powerSource, state.powerApp, state.powerWeb);
+  if (next === state.power) return;
+  state.power = next;
+  for (const ov of Array.from(overlays)) ov.applySettings();
+}
+
 /** Starts following the battery state; every overlay re-renders on a change so Auto can switch model. No-op where the API is missing. */
 export function watchPower(): void {
   const nav = navigator as Navigator & {
@@ -95,12 +128,7 @@ export function watchPower(): void {
   };
   if (typeof nav.getBattery !== 'function') return;
   nav.getBattery().then((b) => {
-    const update = () => {
-      const next: PowerState = b.charging ? 'plugged' : 'battery';
-      if (next === state.power) return;
-      state.power = next;
-      for (const ov of Array.from(overlays)) ov.applySettings();
-    };
+    const update = () => setPowerSource('web', b.charging ? 'plugged' : 'battery');
     b.addEventListener('chargingchange', update);
     update();
   }, () => { /* stays 'unknown' */ });

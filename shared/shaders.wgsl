@@ -7,7 +7,8 @@
 // Compute (cs_hist, cs_stats, optional): intermediate -> share of flat, near-white, not strongly coloured cells -> smoothed scene stats used by Adaptive HDR.
 // Optional AI upscaler (fs_ai_* + fs_easu_ai): a small CNN (see shared/ai/models.json) on luma at source resolution -> 2x luma, which fs_easu_ai
 // resamples to the destination and swaps in for the luma of the EASU/Lanczos result (chroma is kept).
-// Pass B (fs_final): intermediate -> de-band -> RCAS -> dither -> black floor -> linearize -> Oklab grade + inverse tone map -> canvas (scRGB linear).
+// Pass B (fs_final): intermediate -> de-band -> RCAS -> dither -> black floor -> tone_tail (linearize, Oklab grade + inverse tone map) -> canvas (scRGB linear).
+// tone_tail comes from the host prelude: the desktop host runs grade_and_tonemap directly, the web host uses a 3D LUT of tone_color.
 
 struct Params {
   // u0, v0, u1, v1: normalized crop of the source video that is shown.
@@ -1805,10 +1806,9 @@ fn gamut_fit(lab: vec3<f32>) -> vec3<f32> {
 // Adaptive HDR (0 = off, no scene analysis) eases the whole expansion by up to 50% when a large share of the picture is flat,
 // near-white and not strongly coloured (white or cream pages, slides, UI), so those do not all jump to peak brightness. Natural bright scenes are not eased. It never
 // expands more than the fixed curve.
-fn grade_and_tonemap(lin: vec3<f32>, hdrActive: bool) -> vec3<f32> {
-  let sat = P.tone.w;
+// Luma gain of the grade + inverse tone map for a pixel of linear luma y (shadow gamma, then the highlight expansion).
+fn tone_ratio(y: f32, hdrActive: bool) -> f32 {
   let strength = P.tone.z;
-  let y = dot(lin, vec3<f32>(0.2126, 0.7152, 0.0722));
   let ys = pow(max(y, 0.0), P.grade.y);
   var yo = ys;
   if (hdrActive) {
@@ -1820,15 +1820,37 @@ fn grade_and_tonemap(lin: vec3<f32>, hdrActive: bool) -> vec3<f32> {
     let yc = max(ys, 1e-6);
     yo = ys * (1.0 + strength * easing * (a1 * pow(yc, 2.8000000000235) + (maxHeadroom - 1.0 - a1) * pow(yc, 12.0000000000403)));
   }
-  let ratio = yo / max(y, 1e-5);
-  let k = pow(max(ratio, 1e-5), 1.0 / 3.0);
-  var chroma = sat;
+  return yo / max(y, 1e-5);
+}
+
+// Oklab chroma factor: the saturation setting, plus a highlight chroma boost while HDR is active.
+fn tone_chroma(y: f32, hdrActive: bool) -> f32 {
+  var chroma = P.tone.w;
   if (hdrActive) {
-    chroma = chroma + 0.18 * smoothstep(0.4, 1.0, y) * strength;
+    chroma = chroma + 0.18 * smoothstep(0.4, 1.0, y) * P.tone.z;
   }
+  return chroma;
+}
+
+fn grade_and_tonemap(lin: vec3<f32>, hdrActive: bool) -> vec3<f32> {
+  let y = dot(lin, vec3<f32>(0.2126, 0.7152, 0.0722));
+  let ratio = tone_ratio(y, hdrActive);
+  let k = pow(max(ratio, 1e-5), 1.0 / 3.0);
+  let chroma = tone_chroma(y, hdrActive);
   var lab = linear_to_oklab(lin);
   lab = vec3<f32>(lab.x * k, lab.y * k * chroma, lab.z * k * chroma);
   return gamut_fit(lab);
+}
+
+// The chroma-adjusted, gamut-fitted colour before the luma gain: grade_and_tonemap(lin) = max(tone_ratio, 1e-5) * tone_color(lin).
+// Scaling Oklab by k scales linear RGB by k^3 = ratio and leaves the sign test (and so the chroma bisection) of gamut_fit unchanged.
+// tone_color depends only on the colour, the saturation, the strength and the HDR flag (not on the scene adaptation, headroom or shadow gamma),
+// so the web host tabulates it in a 3D LUT that is rebuilt only when those change (prelude_web.wgsl).
+fn tone_color(lin: vec3<f32>, hdrActive: bool) -> vec3<f32> {
+  let y = dot(lin, vec3<f32>(0.2126, 0.7152, 0.0722));
+  let chroma = tone_chroma(y, hdrActive);
+  let lab = linear_to_oklab(lin);
+  return gamut_fit(vec3<f32>(lab.x, lab.y * chroma, lab.z * chroma));
 }
 
 @fragment
@@ -1910,9 +1932,8 @@ fn fs_final(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
   let bf = P.grade.x;
   col = max((col - vec3<f32>(bf)) / (1.0 - bf), vec3<f32>(0.0));
 
-  let lin = srgb_to_linear(col);
   let hdrActive = P.flags.y > 0.5 && P.flags.z > 0.5;
-  var outc = grade_and_tonemap(lin, hdrActive);
+  var outc = tone_tail(col, hdrActive);
   if (!hdrActive) {
     outc = min(outc, vec3<f32>(1.0));
   }

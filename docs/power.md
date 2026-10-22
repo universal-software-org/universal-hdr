@@ -1,33 +1,116 @@
-# GPU power use
+# Power use
 
-What the extension costs in GPU power, and how to measure it. All numbers are from one desktop machine with an HDR display (Windows Chrome under WSL), so treat them as relative costs, not absolute ones.
+What the extension costs in power, how to measure it, and what was tried to cut it. Numbers come from a desktop machine with a discrete GPU and an Intel laptop with an integrated GPU and an NPU (Windows Chrome under WSL). Treat them as relative costs, not absolute ones.
 
-## Method
+## Summary
 
-- `tools/power-auto/run.mjs` builds the extension, starts one Chrome with a throwaway profile, loads the extension over the DevTools protocol, plays a looping 1080p30 clip and switches the settings through the extension's storage for each label. It samples `nvidia-smi` once a second (8 s warm-up, 25-30 s sampling per label).
-- `tools/power-test.mjs` does the same by hand: you set each preset and press Enter.
-- `--gpu intel` samples an Intel SoC instead of `nvidia-smi`: the Windows Energy Meter counters (package power with its graphics and CPU parts). Windows must run Chrome on that GPU (Settings, Display, Graphics, chrome.exe, Power saving).
-- Test clip: a generated ffmpeg test pattern (`testsrc2`), shown at 2721 px wide (1080p at 1.4x). It is cheap to decode, so absolute watts differ from real footage; compare rows within one table only.
-- The baseline drifts by 1 to 2 W between sessions, so every figure below is a delta against a baseline from the same run. Standard deviations were under 0.7 W except where noted.
+- **Cost:** on the desktop GPU the SDR to HDR step costs about +4 W over a plain `<video>`, and the upscaler tiers add +1 W (Low) to +20 W (Max) on top. Full table in [What each feature costs](#what-each-feature-costs).
+- **Where the SDR to HDR cost sits:** in the two full-size passes running at all (about +0.8 W even with trivial shaders), not in any one piece of shader math. The HDR conversion itself is about +0.4 W. No single final-pass stage saves more than 0.3 W, which is within noise.
+- **Tone map as a 3D LUT:** shipped for the web host only. It cut the final pass by 40% in GPU time but power by only about 0.3 W. The desktop host (`shared/prelude_texture.wgsl`) still evaluates the grade directly, so a host built on the shared shaders gets no power change from it.
+- **Canvas:** presenting a bare canvas cost about nothing on the second desktop setup, for every canvas format Chrome offered. Only `rgba16float` can carry HDR there.
+- **NPU offload:** not worth building. On an Intel laptop the NPU used about 40% less power than the vendor runtime's GPU backend, but our own WebGPU shaders were about as efficient as the NPU on Medium and more efficient on High, before a browser NPU path adds copies and a frame of delay. Not measured: Apple's Neural Engine and older Intel parts.
+- **Other ideas:** fp16 shader math and fused compute shaders did not help; fusing the upscale and final pass would save at most about 0.4 to 0.8 W (not built).
+
+## How to measure
+
+Run on a quiet machine, on AC power, with the display at a fixed brightness.
+
+- **Extension runs:** `tools/power-auto/run.mjs` builds the extension, starts one Chrome with a throwaway profile, loads the extension over the DevTools protocol, plays a looping 1080p30 clip and switches settings through the extension's storage for each label (8 s warm-up, 25 to 30 s sampling). `tools/power-test.mjs` does the same by hand.
+- **Labels:** `disabled` (plain `<video>`), `passthru` (canvas and the two passes, no HDR conversion), `hdr` (SDR to HDR, no upscaler), and a preset name. Measuring SDR to HDR and VSR separately keeps each change credited to the right part.
+- **Power source (`--gpu`):** an `nvidia-smi` index, `intel` (Windows Energy Meter: package power, which includes the NPU; Windows must run Chrome on that GPU under Settings, Display, Graphics, chrome.exe, Power saving), or `mac` (macOS `powermetrics`, CPU + GPU + Neural Engine, needs `sudo -n`). Use `CHROME_ARGS` to pass extra Chrome switches.
+- **Compare totals, not one device.** Moving work to another unit can look like a saving on the unit that lost it, and a GPU-only counter cannot see CPU or NPU work. For desktops add a wall or USB-C meter, for laptops the battery discharge rate.
+- **Noise:** the baseline drifts by 1 to 2 W between sessions, so every figure is a delta against a baseline from the same run. `--repeats N` runs every label N times with the order reversed every other round, reports each delta over the first label of the same round, and says `above noise` or `within noise` (more than two standard errors, at least 3 rounds). A single run is not a result.
+- **Equal quality:** `--db label=dB,...` adds W per dB from `tools/vsr-harness.mjs` gains, so an offload is compared with the path it replaces at the same quality.
+- **GPU time per stage:** set `localStorage['uhdr-timing']` on the page (start Chrome with `--enable-webgpu-developer-features` for sub-millisecond stages, otherwise timestamps are rounded to 100 us). The content script logs the clean-up, upscale + analysis and final pass times every 120 frames. Power should fall with GPU time; if it does not, the work moved rather than shrank.
+- **Test clip:** a generated ffmpeg test pattern (`testsrc2`) shown at 2721 px wide (1080p at 1.4x). It is cheap to decode, so absolute watts differ from real footage; compare rows within one table only.
 
 ## What each feature costs
 
-Watts over the extension being off (plain `<video>`).
+Watts over the extension being off (plain `<video>`), desktop discrete GPU, 1080p30 shown at 1.4x, four alternated rounds.
 
 | Feature | Cost | Notes |
 |---|---|---|
-| Canvas on screen, cleared (float HDR canvas + Chrome compositing) | +2.1 W | The canvas replaces the video's hardware overlay plane. Unavoidable for any canvas-based design. |
+| Canvas on screen, cleared | about 0 to +2 W | +2.1 W in the first run, about 0 W (within noise) on a second setup, for every canvas format Chrome offered. It depends on the machine and display, for example whether the plain video gets a hardware overlay plane. |
 | Importing the video frame | about +0 W | |
-| Upscale pass + final pass | +2.6 W | Two full-size `rgba16float` passes (1.5 W and 1.7 W alone). |
-| **Canvas path in total** | **+4.7 W** | |
-| SDR to HDR conversion | about +1 W more (about +5.9 W in total) | Includes the default clean-up and adaptive stages. |
-| Low (plain EASU) | about +6.5 W in total | +0.6 W over HDR. |
-| Lite (one pass in place of EASU) | about +7.3 W in total | +1.4 W over HDR. Low's figure plus the +0.8 W Lite measured over Low in a separate Chrome run (RTX 3090, same clip at 1.4x: Low +1.3 W, Lite +2.0 W, Medium +4.5 W over off), so less certain. Its cost grows with the output size (2x to 4K is about twice the 1.4x cost), unlike Medium's, which is fixed by the source size. |
-| Medium | about +10.8 W in total | +4.9 W over HDR. |
-| High | about +14.1 W in total | +8.2 W over HDR. |
-| Max | about +25.8 W in total | +19.9 W over HDR. |
+| Upscale pass + final pass (`passthru`) | +3.2 W | Two full-size `rgba16float` passes. |
+| SDR to HDR (`hdr`) | +3.8 W | Includes the default clean-up and adaptive stages; the conversion itself is about +0.4 W over `passthru`. |
+| Low (plain EASU) | about +4.4 W | +0.6 W over `hdr`. |
+| Lite (one pass in place of EASU) | about +5.2 W | +1.4 W over `hdr`. Less certain; its cost grows with the output size (2x to 4K is about twice the 1.4x cost), unlike Medium's, which is fixed by the source size. |
+| Medium | +8.8 W | +5.0 W over `hdr`. |
+| High | about +12.0 W | +8.2 W over `hdr`. |
+| Max | about +23.7 W | +19.9 W over `hdr`. |
 
-The preset rows add each preset's gain over HDR (one run) to HDR's +5.9 W (another run), so they carry about 1 to 2 W of error. The cost does not grow smoothly with network size: a light network can stay at the GPU's idle clocks, while a heavier one pushes it to boost clocks, which is why Medium is much cheaper than High.
+Totals marked "about" are `hdr` plus the tier's increment over `hdr`, which was measured in separate runs (and agreed within 0.1 W for Medium), so they carry about 1 to 2 W of error. The cost does not grow smoothly with network size: a light network can stay at the GPU's idle clocks, while a heavier one pushes it to boost clocks, which is why Medium is much cheaper than High.
+
+On the Intel laptop (integrated GPU, package power, 3 alternated rounds) `hdr` was +1.8 W, Medium +4.2 W and High +7.2 W over the extension off, so the upscaler networks alone cost about +2.4 W (Medium) and +5.4 W (High) there.
+
+## Where the final pass spends its time
+
+GPU time of the final pass from the per-stage timer (desktop GPU, test clip at 2721 px wide, mean of two runs of six samples). Each row removes one stage from the build with the tone-map LUT:
+
+| Variant | Final pass |
+|---|---|
+| Tone map evaluated per pixel (before the LUT) | 1.09 ms |
+| Tone map from the LUT (current) | 0.65 ms |
+| Without the wide-ring de-band gather (20 taps on bright pixels) | 0.43 ms |
+| Without any de-band | 0.41 ms |
+| Without RCAS | 0.63 ms |
+| Without dither | 0.64 ms |
+| Without the tone map (LUT lookup and luma gain removed) | 0.55 ms |
+
+Measured as power instead (`hdr` over the extension off, five alternated rounds each, sd 0.3 to 0.6 W; a separate session whose totals ran lower than the table above, so compare within this set only): current build +2.0 W, without the wide-ring gather +1.8 W, without any de-band +1.7 W, without RCAS +1.9 W, without the tone map +1.8 W. No single stage is distinguishable from noise.
+
+In the same kind of session `passthru` was +1.9 W; with both passes reduced to one texture read it was +0.8 W, with only the final pass trivial +0.8 W and with only the upscale pass trivial +1.5 W. So the cost is the full-size passes running at all (about a 0.8 W floor), and the HDR conversion on top of `passthru` is only about +0.4 W.
+
+Power does not follow GPU time linearly: about 2 W per ms when whole passes are removed, about 0.7 W per ms for the LUT, probably because of GPU clock states. At 30 fps the final pass is on the GPU for about 2% of the time, so trimming stages is not worth the quality cost. The structural options left are fusing the upscale and final pass (saves the intermediate texture round trip, at most about 0.4 to 0.8 W by these numbers) or doing less work per frame.
+
+### Tone-map LUT
+
+The tone map is the luma gain times a colour term that does not depend on the per-frame scene adaptation, so the web host tabulates the colour term in a 65^3 `rgba16float` table (about 2.2 MB per overlay), rebuilt only when saturation, strength or the HDR flag change. The desktop host still evaluates the grade directly. Error against the exact math (`tools/lut-harness.mjs`), relative to the brightest channel: mean 0.07%, p99 0.5%, p99.9 3.6%, and up to about 18% on fully saturated colours at the gamut edge. The effect on power was about -0.3 W (`hdr` +2.4 W to +2.1 W, six alternated rounds each).
+
+## NPU and Neural Engine gate
+
+Before building a WebNN backend, check that a dedicated unit really beats the GPU on total power with our own networks. `tools/npu-check/` runs the same weights outside the browser:
+
+1. `export_onnx.py` rebuilds the ONNX graph of a model in `shared/ai/models.json` from its shader blob (checked against `scripts/ai_ref.py` to about 1e-7 for all three models; needs `numpy` and `onnx`).
+2. `bench.py` runs it on one backend (OpenVINO `ov:CPU|GPU|NPU[:f16|f32]`, ONNX Runtime `ort:CPU|CUDA|TensorRT|DML|CoreML-ANE|CoreML-GPU|CoreML-ALL`) paced at video rate, and reports fps, latency, late frames and the PSNR of its output against the fp32 CPU output (the quality cost of fp16 or int8 units).
+3. `run.mjs` runs the backends in alternated rounds against an idle baseline while sampling power, prints the same paired-delta table as the extension runs, and compares each backend with `--ref` in total power. The verdict also requires no more late frames than the reference.
+
+```
+node tools/npu-check/run.mjs --gpu intel --labels idle,ov:GPU,ov:NPU --model c2f12 --rounds 5 --python python
+node tools/npu-check/run.mjs --gpu mac --labels idle,ort:CoreML-GPU,ort:CoreML-ANE --model c2f12 --rounds 5
+```
+
+Notes:
+
+- **Sampler:** use `--gpu intel` or `--gpu mac`, not `nvidia-smi`, which shows no power at all for a CPU backend. The NPU is not reachable from WSL: run the Python side with a Windows interpreter (`--python`, `--bench`).
+- **Overhead:** `--model null` runs a network with no compute and the same frame sizes, to measure the harness's own cost (frame copies, runtime, Python) so it can be subtracted.
+- **Residual bicubic:** use `--bench-args --no-resize`. That op takes about 400 ms per 1080p frame on the NPU and would stay on the GPU resample in a real design.
+
+Result on an Intel laptop (integrated GPU and NPU), OpenVINO, 1080p luma to 2x at 30 fps, package power over idle, five alternated rounds each (sd 0.1 to 0.2 W). "Network alone" is the run minus the null run (about +3.2 W on the GPU and +3.1 W on the NPU):
+
+| Network | Vendor-runtime GPU, network alone | NPU, network alone | Our WebGPU shaders (over `hdr`, 3 rounds) |
+|---|---|---|---|
+| c1f8 (Medium) | +3.8 W | +2.3 W | +2.4 W |
+| c2f12 (High) | +11.4 W | +6.9 W | +5.4 W |
+
+The NPU used about 40% less power than the vendor runtime's GPU backend at the same quality (PSNR against fp32 within 0.7 dB), but our own shaders are about as efficient as the NPU on Medium and more efficient on High. At High the NPU also fell just short of 30 fps (27.4 against 28.7 for the GPU). So the NPU did not beat the shaders it would replace, and that is before a browser path adds its own copies and a frame of delay.
+
+Not measured: older Intel parts with a less efficient integrated GPU, and the Apple Neural Engine (run `--gpu mac` with `ort:CoreML-ANE`). The shader numbers have fewer rounds than the NPU numbers.
+
+## Tried, did not help
+
+- **Compute-shader network (fused layers):** a prototype for Medium (all four layers in one dispatch per 16x16 tile, features in workgroup memory as packed fp16, output identical to the four-pass version). It was slightly slower (1.06 ms against 0.89 ms per 1080p frame) and took minutes to compile: the network is limited by arithmetic, not memory traffic, and tiling recomputes the overlapping borders (about 1.4x the work). Power of the network alone tracks its GPU time (measured with the passes run at 30 fps outside the browser), so only less work per frame helps: a smaller network, fewer frames, or faster math.
+- **fp16 network (`shader-f16`):** built and measured on an Intel integrated GPU (layer passes in half precision, weights packed two halves per word, feature maps still `rgba16float`, output within 0.001 of the reference). Package power over `hdr` with the upscaler off, three paired runs with the order alternated:
+
+  | Tier | fp32 | fp16 | Graphics power, fp32 to fp16 |
+  |---|---|---|---|
+  | Medium | +2.0 to +2.3 W | +1.8 to +2.4 W | 3.0 to 3.0 W |
+  | High | +5.7 to +5.9 W | +5.0 to +5.7 W | 6.6 to 6.0 W |
+  | Max | +14.2 W | +14.3 W | 15.1 to 15.1 W |
+
+  Only High moved, by about 0.5 W (about 9% of its graphics power), close to the 0.5 to 1.3 W noise of a run. It also needs a second shader module (about 130 KB more in the content script), and the Max pipelines took 7.5 s to build with fp16 against 0.9 s. Dropped. Untested on AMD and Apple GPUs, where fp16 may help more.
+- **Fusing the upscale and final pass:** not built. The two passes cost about +2.6 W together in an early run, so fusing would save about 1 W at best, and only with adaptive HDR and the network off.
 
 ## Knowing whether the machine is on battery
 
@@ -39,25 +122,9 @@ Auto picks a lighter upscaler on battery (Lite at most). The state comes from, i
 
 The wire format, registration and what is stored are in [companion.md](companion.md).
 
-## Tried, did not help
-
-- **Compute-shader network (fused layers):** tried as a prototype for Medium (all four layers in one dispatch per 16x16 tile, features kept in workgroup memory as packed fp16, output identical to the four-pass version). It was slightly slower (1.06 ms against 0.89 ms per 1080p frame) and took minutes to compile with FXC: the network is limited by arithmetic, not memory traffic, and tiling recomputes the overlapping borders (about 1.4x the work). Not pursued. Power of the network alone tracks its GPU time (measured with the passes run at 30 fps outside the browser), so only less work per frame helps: a smaller network, fewer frames, or faster math.
-- **fp16 network (`shader-f16`):** built and measured on an Intel integrated GPU (the WGSL layer passes in half precision, weights packed two halves per word, feature maps still `rgba16float`; output within 0.001 of the reference). Package power over HDR with the upscaler off, three paired runs with the order alternated:
-
-  | Tier | fp32 | fp16 | Graphics power, fp32 to fp16 |
-  |---|---|---|---|
-  | Medium | +2.0 to +2.3 W | +1.8 to +2.4 W | 3.0 to 3.0 W |
-  | High | +5.7 to +5.9 W | +5.0 to +5.7 W | 6.6 to 6.0 W |
-  | Max | +14.2 W | +14.3 W | 15.1 to 15.1 W |
-
-  Only High moved, by about 0.5 W (about 9% of its graphics power), close to the 0.5 to 1.3 W noise of a run. It also needs a second shader module (about 130 KB more in the content script), and the Max pipelines took 7.5 s to build with fp16 against 0.9 s. Dropped. Untested on AMD and Apple GPUs, where fp16 may help more.
-
-## Not done
-
-- **Fusing the upscale and final pass:** the two passes cost +2.6 W together, so fusing would save about 1 W at best, and only with adaptive HDR and the network off.
-
 ## Caveats
 
-- One machine, one display, one synthetic clip. Real footage, other GPUs (especially laptops and Apple silicon) and other resolutions will differ.
-- Power is read from `nvidia-smi` and covers the whole GPU, including Chrome's own compositing and anything else running.
-- Auto picks by dB per extra GPU work (`src/content/autotable.ts`): the gain of each tier over EASU at 1.4x, 2x and 3x, its cost computed from the model shape, and one minimum efficiency per power state (`LAMBDA`). The efficiencies are judgement calls informed by these numbers (power is roughly 28 GMAC/s per W on the RTX 3090 and 90 on the Arc), not tuned across many clips. `node scripts/auto-map.mjs` prints what it picks for each source size, frame rate, scale and power state.
+- **High idle floor:** the desktop GPU idled at about 98 W (it stayed in its top performance state with full memory clock; the cause was not found, and it sits on a x4 PCIe link, probably an external dock). The extension's costs are measured on top of that state, and a card that idles lower may pay more when the extension first wakes it. Totals differed by 1 to 2 W between sessions (for example `hdr` +3.8 W against +2.0 W), so quote deltas from one run only. The Intel laptop numbers come from package counters.
+- One or two machines, one display each, one synthetic clip. Real footage, other GPUs (especially laptops and Apple silicon) and other resolutions will differ.
+- Power from `nvidia-smi` covers the whole GPU, including Chrome's own compositing and anything else running.
+- Auto picks by dB per extra GPU work (`src/content/autotable.ts`): the gain of each tier over EASU at 1.4x, 2x and 3x, its cost computed from the model shape, and one minimum efficiency per power state (`LAMBDA`). The efficiencies are judgement calls informed by these numbers (power is roughly 28 GMAC/s per W on the desktop discrete GPU and 90 on an Intel integrated GPU), not tuned across many clips. `node scripts/auto-map.mjs` prints what it picks for each source size, frame rate, scale and power state.

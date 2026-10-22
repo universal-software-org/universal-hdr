@@ -8,6 +8,7 @@ import { createAiGpu } from './ai';
 import type { AiGpu } from './ai';
 import { aiShape } from './aimath';
 import type { AiModel, MicroModel } from './aimath';
+import { GpuTimer, timingRequested } from './gputimer';
 import { createMicroGpu } from './micro';
 import type { MicroGpu } from './micro';
 import { state } from './state';
@@ -16,6 +17,8 @@ import { MAX_GPU_ERROR_LOGS, overlays } from './state';
 export interface GpuState {
   adapter: GPUAdapter;
   device: GPUDevice;
+  /** Per-stage GPU timing, only when the page opted in (`gputimer.ts`) and the adapter supports `timestamp-query`. */
+  timer: GpuTimer | null;
   module: GPUShaderModule;
   /** Canvas format the final pass renders to: rgba16float where supported (HDR), else the preferred 8-bit format (Firefox: SDR only). */
   canvasFormat: GPUTextureFormat;
@@ -29,12 +32,15 @@ export interface GpuState {
   layoutFinal: GPUBindGroupLayout;
   layoutClean: GPUBindGroupLayout;
   layoutCompute: GPUBindGroupLayout;
+  /** Tone-map LUT build (`cs_tone_lut`): the uniforms and the storage texture the table is written to. */
+  layoutToneLut: GPUBindGroupLayout;
   sampler: GPUSampler;
   easuPipeline: GPURenderPipeline;
   finalPipeline: GPURenderPipeline;
   cleanPipeline: GPURenderPipeline;
   histPipeline: GPUComputePipeline;
   statsPipeline: GPUComputePipeline;
+  toneLutPipeline: GPUComputePipeline;
 }
 
 // GPU singleton (one per frame)
@@ -71,7 +77,8 @@ async function createGPU(): Promise<GpuState> {
       }
     : { vendor: '', architecture: '', device: '', description: '' };
 
-  const device = await adapter.requestDevice();
+  const wantTiming = timingRequested() && adapter.features.has('timestamp-query');
+  const device = await adapter.requestDevice(wantTiming ? { requiredFeatures: ['timestamp-query'] } : undefined);
   let errorLogs = 0;
   device.addEventListener('uncapturederror', (ev) => {
     if (errorLogs >= MAX_GPU_ERROR_LOGS) return;
@@ -128,8 +135,17 @@ async function createGPU(): Promise<GpuState> {
     label: 'uhdr-final-layout',
     entries: [
       { binding: 0, visibility: FRAGMENT, buffer: { type: 'uniform' } },
+      { binding: 1, visibility: FRAGMENT, sampler: { type: 'filtering' } },
       { binding: 3, visibility: FRAGMENT, texture: { sampleType: 'unfilterable-float', viewDimension: '2d' } },
       { binding: 4, visibility: FRAGMENT, buffer: { type: 'read-only-storage' } },
+      { binding: 10, visibility: FRAGMENT, texture: { sampleType: 'float', viewDimension: '3d' } },
+    ],
+  });
+  const layoutToneLut = device.createBindGroupLayout({
+    label: 'uhdr-tonelut-layout',
+    entries: [
+      { binding: 0, visibility: COMPUTE, buffer: { type: 'uniform' } },
+      { binding: 11, visibility: COMPUTE, storageTexture: { access: 'write-only', format: 'rgba16float', viewDimension: '3d' } },
     ],
   });
 
@@ -140,7 +156,7 @@ async function createGPU(): Promise<GpuState> {
     addressModeV: 'clamp-to-edge',
   });
 
-  const [easuPipeline, finalPipeline, cleanPipeline, histPipeline, statsPipeline] = await Promise.all([
+  const [easuPipeline, finalPipeline, cleanPipeline, histPipeline, statsPipeline, toneLutPipeline] = await Promise.all([
     device.createRenderPipelineAsync({
       label: 'uhdr-easu',
       layout: device.createPipelineLayout({ bindGroupLayouts: [layoutEasu] }),
@@ -172,11 +188,16 @@ async function createGPU(): Promise<GpuState> {
       layout: device.createPipelineLayout({ bindGroupLayouts: [layoutCompute] }),
       compute: { module, entryPoint: 'cs_stats' },
     }),
+    device.createComputePipelineAsync({
+      label: 'uhdr-tonelut',
+      layout: device.createPipelineLayout({ bindGroupLayouts: [layoutToneLut] }),
+      compute: { module, entryPoint: 'cs_tone_lut' },
+    }),
   ]);
 
   const g: GpuState = {
-    adapter, device, module, canvasFormat, ai: new Map(), aiPending: new Set(), micro: new Map(), microPending: new Set(), layoutEasu, layoutFinal, layoutClean, layoutCompute, sampler,
-    easuPipeline, finalPipeline, cleanPipeline, histPipeline, statsPipeline,
+    adapter, device, timer: wantTiming ? new GpuTimer(device) : null, module, canvasFormat, ai: new Map(), aiPending: new Set(), micro: new Map(), microPending: new Set(), layoutEasu, layoutFinal, layoutClean, layoutCompute, layoutToneLut, sampler,
+    easuPipeline, finalPipeline, cleanPipeline, histPipeline, statsPipeline, toneLutPipeline,
   };
 
   void device.lost.then((lostInfo) => {

@@ -18,6 +18,8 @@ import { UNIFORM_FLOATS, U, packUniforms, resolveSrgbEncoding } from './uniforms
 import type { Layout } from './uniforms';
 
 const CLEAR_BLACK = { r: 0, g: 0, b: 0, a: 1 };
+/** Nodes per side of the tone-map LUT (the error against the exact math is measured by tools/lut-harness.mjs). */
+const TONE_LUT_SIZE = 65;
 
 export class Overlay {
   readonly video: HTMLVideoElement;
@@ -36,6 +38,10 @@ export class Overlay {
   statsBuffer: GPUBuffer | null = null;
   dummyTex: GPUTexture | null = null; // 1x1 stand-in for cleanTex when clean-up is off
   dummyView: GPUTextureView | null = null;
+  toneLut: GPUTexture | null = null; // tone-map LUT (cs_tone_lut), rebuilt when toneLutKey changes
+  toneLutView: GPUTextureView | null = null;
+  toneLutBg: GPUBindGroup | null = null;
+  toneLutKey = '';
   cleanTex: [GPUTexture | null, GPUTexture | null] = [null, null]; // ping-pong source-resolution textures
   cleanView: [GPUTextureView | null, GPUTextureView | null] = [null, null];
   cleanW = 0;
@@ -225,6 +231,23 @@ export class Overlay {
       usage: GPUTextureUsage.TEXTURE_BINDING,
     });
     this.dummyView = this.dummyTex.createView();
+    this.toneLut = device.createTexture({
+      label: 'uhdr-tonelut',
+      size: [TONE_LUT_SIZE, TONE_LUT_SIZE, TONE_LUT_SIZE],
+      dimension: '3d',
+      format: 'rgba16float',
+      usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.STORAGE_BINDING,
+    });
+    this.toneLutView = this.toneLut.createView();
+    this.toneLutBg = device.createBindGroup({
+      label: 'uhdr-tonelut-bg',
+      layout: g.layoutToneLut,
+      entries: [
+        { binding: 0, resource: { buffer: this.uniformBuffer } },
+        { binding: 11, resource: this.toneLutView },
+      ],
+    });
+    this.toneLutKey = '';
     this.releaseClean();
     this.aiTex.release();
     this.midTexture = null;
@@ -527,6 +550,9 @@ export class Overlay {
     this.statsBuffer = null;
     this.dummyTex = null;
     this.dummyView = null;
+    this.toneLut = null;
+    this.toneLutView = null;
+    this.toneLutBg = null;
     this.cleanTex = [null, null];
     this.cleanView = [null, null];
     this.cleanW = 0;
@@ -573,6 +599,7 @@ export class Overlay {
       if (this.histBuffer) this.histBuffer.destroy();
       if (this.statsBuffer) this.statsBuffer.destroy();
       if (this.dummyTex) this.dummyTex.destroy();
+      if (this.toneLut) this.toneLut.destroy();
     } catch (_) { /* ignore */ }
     this.releaseClean();
     this.aiTex.release();
@@ -580,6 +607,9 @@ export class Overlay {
     this.statsBuffer = null;
     this.dummyTex = null;
     this.dummyView = null;
+    this.toneLut = null;
+    this.toneLutView = null;
+    this.toneLutBg = null;
     this.bindGroupCompute = null;
     this.midTexture = null;
     this.midView = null;
@@ -695,8 +725,9 @@ export class Overlay {
     const uniformBuffer = this.uniformBuffer;
     const statsBuffer = this.statsBuffer;
     const histBuffer = this.histBuffer;
+    const toneLutView = this.toneLutView;
     // Invariant (all created together in initGPU). The old code threw from createBindGroup here.
-    if (!uniformBuffer || !statsBuffer || !histBuffer) throw new Error('GPU buffers missing');
+    if (!uniformBuffer || !statsBuffer || !histBuffer || !toneLutView) throw new Error('GPU buffers missing');
     if (this.midTexture) {
       try { this.midTexture.destroy(); } catch (_) { /* ignore */ }
     }
@@ -714,8 +745,10 @@ export class Overlay {
       layout: g.layoutFinal,
       entries: [
         { binding: 0, resource: { buffer: uniformBuffer } },
+        { binding: 1, resource: g.sampler },
         { binding: 3, resource: this.midView },
         { binding: 4, resource: { buffer: statsBuffer } },
+        { binding: 10, resource: toneLutView },
       ],
     });
     this.bindGroupCompute = g.device.createBindGroup({
@@ -876,6 +909,7 @@ export class Overlay {
     }
 
     const encoder = device.createCommandEncoder({ label: 'uhdr-frame' });
+    const timer = g.timer && g.timer.free ? g.timer : null;
 
     if (L.w <= 0 || L.h <= 0) {
       const clear = encoder.beginRenderPass({
@@ -956,6 +990,7 @@ export class Overlay {
       });
       const pass0 = encoder.beginRenderPass({
         colorAttachments: [{ view: curView, loadOp: 'clear', storeOp: 'store', clearValue: CLEAR_BLACK }],
+        ...(timer ? { timestampWrites: timer.writes('clean') } : {}),
       });
       pass0.setPipeline(g.cleanPipeline);
       pass0.setBindGroup(0, bindGroupClean);
@@ -1026,6 +1061,18 @@ export class Overlay {
       passA.end();
     }
 
+    // Tone-map LUT: rebuilt only when what it depends on changes (saturation, strength, HDR flag), not with the per-frame scene adaptation.
+    const toneKey = `${u[U.SATURATION]}|${u[U.HDR_STRENGTH]}|${(u[U.HDR] as number) > 0.5 && (u[U.HDR_AVAILABLE] as number) > 0.5}`;
+    if (this.toneLutBg && toneKey !== this.toneLutKey) {
+      const lp = encoder.beginComputePass({ label: 'uhdr-tonelut' });
+      lp.setPipeline(g.toneLutPipeline);
+      lp.setBindGroup(0, this.toneLutBg);
+      const groups = Math.ceil(TONE_LUT_SIZE / 4);
+      lp.dispatchWorkgroups(groups, groups, groups);
+      lp.end();
+      this.toneLutKey = toneKey;
+    }
+
     if (adaptActive) {
       const cp = encoder.beginComputePass({ label: 'uhdr-analyze' });
       cp.setBindGroup(0, bindGroupCompute);
@@ -1038,13 +1085,16 @@ export class Overlay {
 
     const passB = encoder.beginRenderPass({
       colorAttachments: [{ view: canvasView, loadOp: 'clear', storeOp: 'store', clearValue: CLEAR_BLACK }],
+      ...(timer ? { timestampWrites: timer.writes('final') } : {}),
     });
     passB.setPipeline(g.finalPipeline);
     passB.setBindGroup(0, bindGroupFinal);
     passB.draw(3);
     passB.end();
 
+    timer?.resolve(encoder);
     device.queue.submit([encoder.finish()]);
+    timer?.read(cleanActive);
 
     if (cleanActive) {
       this.cleanIdx = prevIdx; // this frame's output becomes next frame's prev

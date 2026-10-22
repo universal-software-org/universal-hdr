@@ -31,3 +31,8 @@ fn ext_sample(uv: vec2<f32>) -> vec3<f32> {
   return src_decode(textureSampleLevel(srcTex, samp, clamp(uv, h, vec2<f32>(1.0) - h), 0.0).rgb);
 }
 
+
+// Gamma-encoded colour (after the black floor) -> linear tone-mapped colour. This host evaluates the grade directly.
+fn tone_tail(col: vec3<f32>, hdrActive: bool) -> vec3<f32> {
+  return grade_and_tonemap(srgb_to_linear(col), hdrActive);
+}

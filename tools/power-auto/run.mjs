@@ -7,20 +7,24 @@
 //
 // Usage: node tools/power-auto/run.mjs [--clip file.mp4] [--dst-width 2721] [--seconds 30] [--warmup 8] [--labels off,low,medium,high,max]
 //        labels also: disabled (extension off), passthru (canvas, no HDR), hdr (= off)
-//        [--csv out.csv] [--gpu 0]
-// --gpu: the nvidia-smi GPU index, or `intel` to read the Windows Energy Meter (RAPL) counters of an Intel SoC instead (package power with its
+//        [--csv out.csv] [--gpu 0] [--repeats 3] [--db low=2.1,medium=3.4]
+// --repeats N: run all labels N times, the order reversed every other round, and report each label's delta over the first label of the same
+//        round with a within-noise check (an offload is only credited with a saving above that noise). Default 1 (the plain table).
+// --db: quality gain of a label over the first one in dB (from tools/vsr-harness.mjs); adds a W per dB column to the repeats table.
+// --gpu: the nvidia-smi GPU index, `mac` for macOS powermetrics (needs `sudo -n`; combined CPU + GPU + ANE power), or `intel` to read the Windows Energy Meter (RAPL) counters of an Intel SoC instead (package power with its
 //        graphics and CPU parts; Windows then has to run Chrome on that GPU: Settings > Display > Graphics > chrome.exe > Power saving).
 // --clip: a 1080p SDR clip (default: a generated ffmpeg test pattern, which is cheap to decode but fine for comparing presets).
 // --ext: a built extension folder to test instead of building the working tree (to compare against an older build).
 // --dst-width: on-screen video width in device pixels (default 2721 = 1080p at 1.4x). Needs a display at least that big for a fair result.
 // Env: CHROME = path to chrome.exe (default: /mnt/c/Program Files/Google/Chrome/Application/chrome.exe).
+//      CHROME_ARGS = extra Chrome switches, space separated (e.g. `--force_low_power_gpu` to run on the integrated GPU for --gpu intel).
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { collect, printTable, sampleOnce, sleep, stopSamplers, summarize, writeCsv } from '../power-lib.mjs';
+import { collect, printRepeatTable, printTable, sampleOnce, sleep, stopSamplers, summarize, writeCsv } from '../power-lib.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const arg = (name, dflt) => {
@@ -33,10 +37,12 @@ const dstWidth = Number(arg('dst-width', 2721));
 const labels = arg('labels', 'off,low,medium,high,max').split(',').map((s) => s.trim()).filter(Boolean);
 const csvPath = arg('csv', '');
 const gpu = arg('gpu', '0');
+const repeats = Number(arg('repeats', 1));
+const dbGain = Object.fromEntries(arg('db', '').split(',').filter(Boolean).map((kv) => { const [k, v] = kv.split('='); return [k, Number(v)]; }));
 const chrome = process.env.CHROME || '/mnt/c/Program Files/Google/Chrome/Application/chrome.exe';
 const HTTP_PORT = 8766;
 const CDP_PORT = 9223;
-if (!(seconds > 0) || !(warmup >= 0) || !(dstWidth > 0) || !labels.length) throw new Error('bad arguments (see the header of this file)');
+if (!(seconds > 0) || !(warmup >= 0) || !(dstWidth > 0) || !labels.length || !(repeats >= 1)) throw new Error('bad arguments (see the header of this file)');
 sampleOnce(gpu); // fail early if nvidia-smi is missing
 
 const winTemp = execFileSync('cmd.exe', ['/c', 'echo %TEMP%'], { encoding: 'utf8' }).trim();
@@ -80,6 +86,7 @@ const server = http.createServer((req, res) => {
 const child = spawn(chrome, [
   `--user-data-dir=${profile}`, `--remote-debugging-port=${CDP_PORT}`, `--remote-allow-origins=*`,
   '--enable-unsafe-extension-debugging', // lets the DevTools protocol load the unpacked extension (--load-extension is ignored by current Chrome)
+  ...(process.env.CHROME_ARGS || '').split(' ').filter(Boolean),
   '--no-first-run', '--no-default-browser-check', '--autoplay-policy=no-user-gesture-required', '--start-maximized',
   'about:blank', // the clip page is opened after the extension is loaded, so the content script is injected
 ], { stdio: 'ignore' });
@@ -159,18 +166,26 @@ try {
   console.log('Chrome and the extension are up; letting the video start...');
   await sleep(6000);
 
-  const results = [];
   const all = [];
-  for (const label of labels) {
-    await set(LABELS[label] ?? (label.startsWith('x:') ? { enabled: true, hdr: false, vsr: false, cleanup: 0, dbgSkip: label.slice(2) } : { enabled: true, hdr: true, vsr: true, preset: label }));
-    console.log(`"${label}": warming up ${warmup}s, sampling ${seconds}s`);
-    await sleep(2000); // the content script applies the change on storage.onChanged
-    await collect(warmup, gpu);
-    const rows = await collect(seconds, gpu);
-    for (const r of rows) all.push({ label, ...r });
-    results.push(summarize(label, rows));
+  const rounds = [];
+  for (let round = 0; round < repeats; round++) {
+    // The baseline stays first (deltas are against it); the others run in reverse on odd rounds so a slow thermal or clock drift does not favour one label.
+    const order = round % 2 ? [labels[0], ...labels.slice(1).reverse()] : labels;
+    const results = [];
+    for (const label of order) {
+      await set(LABELS[label] ?? (label.startsWith('x:') ? { enabled: true, hdr: false, vsr: false, cleanup: 0, dbgSkip: label.slice(2) } : { enabled: true, hdr: true, vsr: true, preset: label }));
+      console.log(`${repeats > 1 ? `round ${round + 1}/${repeats} ` : ''}"${label}": warming up ${warmup}s, sampling ${seconds}s`);
+      await sleep(2000); // the content script applies the change on storage.onChanged
+      await collect(warmup, gpu);
+      const rows = await collect(seconds, gpu);
+      for (const r of rows) all.push({ label, round, ...r });
+      results.push(summarize(label, rows));
+    }
+    rounds.push(labels.map((l) => results.find((r) => r.label === l)));
   }
-  printTable(results);
+  const results = rounds[0];
+  if (repeats > 1) printRepeatTable(rounds, dbGain);
+  else printTable(results);
   if (results.length > 1 && Math.max(...results.slice(1).map((r) => Math.abs(r.watts - results[0].watts))) < 1) {
     console.log('\nWarning: no preset differed from the first by 1 W. The extension may not have applied the settings (is the video visible and playing?).');
   }

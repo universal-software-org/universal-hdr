@@ -78,4 +78,14 @@ describe('popup markup', () => {
     }
     expect(html).toMatch(/section\.off > :not\(h2\):not\(\.switch\)/);
   });
+
+  it('follows the OS theme: a light palette by default, a dark one under prefers-color-scheme, and no hard-coded colours outside them', () => {
+    const vars = (css: string) => [...css.matchAll(/--([a-z]+):\s*#[0-9a-f]{6}/g)].map((m) => m[1]).sort();
+    const light = /:root\s*\{([^}]*)\}/.exec(html)![1]!;
+    const dark = /@media \(prefers-color-scheme: dark\)\s*\{\s*:root\s*\{([^}]*)\}/.exec(html)?.[1] ?? '';
+    expect(light).toContain('color-scheme: light dark');
+    expect(vars(dark)).toEqual(vars(light));
+    const rest = html.slice(0, html.indexOf('<body>')).replace(/:root\s*\{[^}]*\}/g, '');
+    expect(rest).not.toMatch(/#[0-9a-f]{3,8}\b/i);
+  });
 });

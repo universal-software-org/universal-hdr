@@ -6,15 +6,31 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <style>
   :root {
-    --bg: #14161a;
-    --panel: #1c1f25;
-    --line: #2a2e36;
-    --text: #e6e8ec;
-    --muted: #8b919c;
-    --accent: #5aa2ff;
-    --warn: #ffb454;
-    --bad: #ff6b6b;
-    --good: #5fd38d;
+    color-scheme: light dark;
+    --bg: #f5f6f8;
+    --panel: #ffffff;
+    --line: #d8dbe1;
+    --field: #eef0f4;
+    --text: #1c1f25;
+    --muted: #5d6470;
+    --accent: #1a6fe0;
+    --warn: #9a5b00;
+    --bad: #c8312e;
+    --good: #1a7f4b;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #14161a;
+      --panel: #1c1f25;
+      --line: #2a2e36;
+      --field: #262a33;
+      --text: #e6e8ec;
+      --muted: #8b919c;
+      --accent: #5aa2ff;
+      --warn: #ffb454;
+      --bad: #ff6b6b;
+      --good: #5fd38d;
+    }
   }
   * { box-sizing: border-box; }
   html, body { margin: 0; padding: 0; }
@@ -41,12 +57,12 @@
   .val { color: var(--accent); font-variant-numeric: tabular-nums; }
   input[type=checkbox] { width: 16px; height: 16px; accent-color: var(--accent); margin: 0; }
   button {
-    background: #262a33; color: var(--text); border: 1px solid var(--line);
+    background: var(--field); color: var(--text); border: 1px solid var(--line);
     border-radius: 6px; padding: 6px 10px; cursor: pointer; font: inherit; width: 100%;
   }
   button:hover { border-color: var(--accent); }
   select {
-    background: #262a33; color: var(--text); border: 1px solid var(--line);
+    background: var(--field); color: var(--text); border: 1px solid var(--line);
     border-radius: 6px; padding: 3px 6px; font: inherit;
     min-width: 0; max-width: 170px; text-overflow: ellipsis;
   }

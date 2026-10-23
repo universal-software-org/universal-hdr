@@ -6,6 +6,7 @@ import type { OverlayStatus } from '../shared/types';
 import { AiTextures } from './ai';
 import { MICRO_MODEL, aiModel, aiShape, aiWanted, resolvePreset, upscalerStatus } from './aimath';
 import type { Resolved, Tier } from './aimath';
+import { FramePump } from './framepump';
 import { ensureAi, ensureMicro, getGPU } from './gpu';
 import type { GpuState } from './gpu';
 import { microPass } from './micro';
@@ -74,7 +75,7 @@ export class Overlay {
   toneModeOk = false;
   encodeSrgb = false;
 
-  rvfcId = 0;
+  readonly pump: FramePump;
   hdrProbeFails = 0;
   lastFrameStamp = performance.now(); // when onFrame last ran (the watchdog re-arms the callback if it stops)
   frames = 0;
@@ -110,6 +111,7 @@ export class Overlay {
 
   constructor(video: HTMLVideoElement) {
     this.video = video;
+    this.pump = new FramePump(video, () => this.onFrame(), () => this.visible);
     this.canvas = document.createElement('canvas');
     this.canvas.setAttribute('data-uhdr', '1');
   }
@@ -152,7 +154,7 @@ export class Overlay {
       this.updateControlsMode();
       this.updateLayout();
       this.writeUniforms();
-      this.rvfcId = video.requestVideoFrameCallback(this.onFrame);
+      this.pump.arm();
       this.renderOnce();
     } catch (err) {
       if (this.destroyed) return;
@@ -422,7 +424,13 @@ export class Overlay {
       if (!last) return;
       const was = this.visible;
       this.visible = last.isIntersecting;
-      if (this.visible && !was) this.renderOnce();
+      if (!this.visible && was) {
+        this.pump.cancel(); // see FramePump: nothing may stay pending on an offscreen video
+      } else if (this.visible && !was) {
+        this.pump.arm();
+        this.lastFrameStamp = performance.now(); // give the callback time to resume before the watchdog looks
+        this.renderOnce();
+      }
     });
     this.intersectionObserver.observe(video);
 
@@ -582,10 +590,7 @@ export class Overlay {
     if (this.destroyed) return;
     this.destroyed = true;
     const video = this.video;
-    try {
-      if (this.rvfcId && typeof video.cancelVideoFrameCallback === 'function') video.cancelVideoFrameCallback(this.rvfcId);
-    } catch (_) { /* ignore */ }
-    this.rvfcId = 0;
+    this.pump.cancel();
     this.detachObservers();
     this.restoreVideo();
     try {
@@ -771,11 +776,7 @@ export class Overlay {
    */
   rearmFrameCallback(): void {
     if (this.destroyed || this.starting) return;
-    const video = this.video;
-    try {
-      if (this.rvfcId && typeof video.cancelVideoFrameCallback === 'function') video.cancelVideoFrameCallback(this.rvfcId);
-    } catch (_) { /* ignore */ }
-    this.rvfcId = video.requestVideoFrameCallback(this.onFrame);
+    this.pump.arm();
   }
 
   /** The source changed (a new video loads into this element): start from clean per-video state and make sure frames keep coming. */
@@ -809,7 +810,8 @@ export class Overlay {
    * redrawn, so a stalled overlay recovers by itself instead of needing the extension toggled.
    */
   watchdog(): void {
-    if (this.destroyed || this.starting || this.suspended || document.hidden) return;
+    // Offscreen (scrolled away) the browser stops delivering frame callbacks on purpose, so silence there is not a stall: leave the page alone.
+    if (this.destroyed || this.starting || this.suspended || document.hidden || !this.visible) return;
     const video = this.video;
     if (video.paused || video.ended || video.readyState < 2 || !video.videoWidth) return;
     if (performance.now() - this.lastFrameStamp < FRAME_STALL_MS) return;
@@ -821,10 +823,9 @@ export class Overlay {
     this.resync();
   }
 
-  onFrame = (): void => {
+  onFrame(): void {
     if (this.destroyed) return;
-    const video = this.video;
-    this.rvfcId = video.requestVideoFrameCallback(this.onFrame);
+    this.pump.next(); // no-op offscreen: the visibility observer restarts it
     this.frames += 1;
     const now = performance.now();
     this.lastFrameStamp = now;
@@ -843,7 +844,7 @@ export class Overlay {
       this.ensurePlaced();
     }
     this.render();
-  };
+  }
 
   renderOnce(): void {
     if (this.destroyed || this.starting) return;

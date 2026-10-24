@@ -34,44 +34,34 @@ export function describePagePower(p: PagePower): { text: string; used: string | 
   return { text: `${POWER_WORDS[p.state]} (${POWER_SOURCE_WORDS[p.source]})`, used: null };
 }
 
-export function line(parent: Element, key: string, value: string, cls?: string): HTMLElement {
-  const doc = parent.ownerDocument;
-  const d = doc.createElement('div');
-  d.className = 'status-line';
-  const k = doc.createElement('span');
-  k.className = 'k';
-  k.textContent = `${key}: `;
-  const v = doc.createElement('span');
-  if (cls) v.className = cls;
-  v.textContent = value;
-  d.append(k, v);
-  parent.appendChild(d);
-  return d;
+/** One `Key: value` line of the Status panel; `cls` colours the value. */
+export interface StatusLine {
+  key: string;
+  value: string;
+  cls?: 'ok' | 'warn' | 'bad';
 }
 
-export function renderStatus(frames: StatusFrame[], root: HTMLElement): void {
-  const doc = root.ownerDocument;
-  root.replaceChildren();
+/** A line of its own, or a group of lines about one video or one fallback (drawn as a separated item). */
+export type StatusBlock = StatusLine | StatusLine[];
 
+const ln = (key: string, value: string, cls?: StatusLine['cls']): StatusLine => (cls ? { key, value, cls } : { key, value });
+
+/** The Status panel for the frames of the active tab (the top frame first). */
+export function statusBlocks(frames: StatusFrame[]): StatusBlock[] {
+  const out: StatusBlock[] = [];
   const [firstFrame] = frames;
-  if (!firstFrame) {
-    line(root, 'Page', 'extension not active on this page', 'warn');
-    return;
-  }
+  if (!firstFrame) return [ln('Page', 'extension not active on this page', 'warn')];
 
   const first = frames.find((f) => f.gpu) || firstFrame;
   const unsupported = frames.every((f) => !f.supported);
-  if (unsupported) {
-    line(root, 'WebGPU', firstFrame.gpuError || 'not available', 'bad');
-    return;
-  }
+  if (unsupported) return [ln('WebGPU', firstFrame.gpuError || 'not available', 'bad')];
 
   const gpu = first.gpu;
   if (gpu) {
     const name = [gpu.vendor, gpu.architecture || gpu.device, gpu.description].filter(Boolean).join(' / ');
-    line(root, 'GPU', name || 'WebGPU active (adapter details hidden by the browser)');
+    out.push(ln('GPU', name || 'WebGPU active (adapter details hidden by the browser)'));
   } else {
-    line(root, 'GPU', 'not initialised yet (no video eligible)', 'warn');
+    out.push(ln('GPU', 'not initialised yet (no video eligible)', 'warn'));
   }
 
   const displayHdr = frames.some((f) => f.displayHdr);
@@ -79,36 +69,32 @@ export function renderStatus(frames: StatusFrame[], root: HTMLElement): void {
   const hdrAvail = frames.some((f) => f.hdrAvailable && f.overlays.length);
   const platform = parsePlatform(first.platform);
   const note = platformNote(platform);
-  line(root, 'Platform', note ? `${platform} - ${note}` : platform, note ? 'warn' : undefined);
-  if (!displayHdr) line(root, 'Display HDR', 'off - HDR is disabled for this display in the OS, SDR output only', 'warn');
-  else line(root, 'Display HDR', 'on', 'ok');
+  out.push(ln('Platform', note ? `${platform} - ${note}` : platform, note ? 'warn' : undefined));
+  if (!displayHdr) out.push(ln('Display HDR', 'off - HDR is disabled for this display in the OS, SDR output only', 'warn'));
+  else out.push(ln('Display HDR', 'on', 'ok'));
   if (frames.some((f) => f.overlays.length)) {
-    line(root, 'Extended tone mapping', tone ? 'available' : 'unavailable', tone ? 'ok' : 'warn');
-    line(root, 'HDR output', hdrAvail ? 'active' : 'inactive (SDR clamp)', hdrAvail ? 'ok' : 'warn');
+    out.push(ln('Extended tone mapping', tone ? 'available' : 'unavailable', tone ? 'ok' : 'warn'));
+    out.push(ln('HDR output', hdrAvail ? 'active' : 'inactive (SDR clamp)', hdrAvail ? 'ok' : 'warn'));
   }
 
   const siteOff = frames.some((f) => f.siteDisabled);
   const enabled = frames.every((f) => f.enabled);
-  if (!enabled) line(root, 'State', 'disabled', 'warn');
-  else if (siteOff) line(root, 'State', 'disabled on this site', 'warn');
+  if (!enabled) out.push(ln('State', 'disabled', 'warn'));
+  else if (siteOff) out.push(ln('State', 'disabled on this site', 'warn'));
 
   let count = 0;
   for (const f of frames) {
     for (const o of f.overlays) {
       count += 1;
-      const item = doc.createElement('div');
-      item.className = 'overlay-item';
-      line(item, `Video ${count}`, `${o.srcW}x${o.srcH} \u2192 ${o.w}x${o.h}`);
-      line(item, 'FPS', String(o.fps));
-      line(item, 'State', o.state);
-      if (o.upscaler) line(item, 'Upscaler', o.upscaler);
-      if (o.upscalerNote) line(item, 'Upscaler note', o.upscalerNote, o.upscalerNote.startsWith('AI unavailable') ? 'bad' : 'warn');
-      if (o.sourceHdr) line(item, 'Source', `native HDR (${(o.sourceTransfer || 'hdr').toUpperCase()}) - overlay bypassed, played natively`, 'ok');
-      if (o.colorSpace) line(item, 'Canvas', `${o.colorSpace}, ${o.encoding} output`);
-      root.appendChild(item);
+      const item = [ln(`Video ${count}`, `${o.srcW}x${o.srcH} \u2192 ${o.w}x${o.h}`), ln('FPS', String(o.fps)), ln('State', o.state)];
+      if (o.upscaler) item.push(ln('Upscaler', o.upscaler));
+      if (o.upscalerNote) item.push(ln('Upscaler note', o.upscalerNote, o.upscalerNote.startsWith('AI unavailable') ? 'bad' : 'warn'));
+      if (o.sourceHdr) item.push(ln('Source', `native HDR (${(o.sourceTransfer || 'hdr').toUpperCase()}) - overlay bypassed, played natively`, 'ok'));
+      if (o.colorSpace) item.push(ln('Canvas', `${o.colorSpace}, ${o.encoding} output`));
+      out.push(item);
     }
   }
-  if (count === 0 && enabled && !siteOff) line(root, 'Videos', 'none processed', 'warn');
+  if (count === 0 && enabled && !siteOff) out.push(ln('Videos', 'none processed', 'warn'));
 
   const seen = new Set<string>();
   for (const f of frames) {
@@ -116,11 +102,14 @@ export function renderStatus(frames: StatusFrame[], root: HTMLElement): void {
       const key = `${fail.src}|${fail.reason}`;
       if (seen.has(key)) continue;
       seen.add(key);
-      const item = doc.createElement('div');
-      item.className = 'overlay-item';
-      line(item, 'Fallback', fail.reason, 'bad');
-      line(item, 'Source', fail.src);
-      root.appendChild(item);
+      out.push([ln('Fallback', fail.reason, 'bad'), ln('Source', fail.src)]);
     }
   }
+  return out;
+}
+
+/** The Power lines of the Status panel: what is used and which detector decided it, plus a warning line when nothing detected it. */
+export function powerLines(p: PagePower): StatusLine[] {
+  const { text, used } = describePagePower(p);
+  return used ? [ln('Power', text), ln('Power used', used, 'warn')] : [ln('Power', text)];
 }

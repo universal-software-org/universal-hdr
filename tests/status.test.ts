@@ -1,6 +1,9 @@
 // @vitest-environment happy-dom
-import { beforeEach, describe, expect, it } from 'vitest';
-import { SLIDERS, describePagePower, line, renderStatus } from '../src/popup/status';
+import { h, render } from 'preact';
+import { describe, expect, it } from 'vitest';
+import { SLIDERS, describePagePower, powerLines, statusBlocks } from '../src/popup/status';
+import type { StatusBlock, StatusLine } from '../src/popup/status';
+import { Line, StatusLines } from '../src/popup/view';
 import type { OverlayStatus, StatusFrame } from '../src/shared/types';
 
 function overlay(over: Partial<OverlayStatus> = {}): OverlayStatus {
@@ -24,26 +27,21 @@ function frame(over: Partial<StatusFrame> = {}): StatusFrame {
 }
 
 interface Row { key: string; value: string; cls: string }
-let root: HTMLElement;
+let blocks: StatusBlock[] = [];
+const show = (frames: StatusFrame[]): void => {
+  blocks = statusBlocks(frames);
+};
 
-beforeEach(() => {
-  document.body.innerHTML = '<div id="status"><div class="status-line">stale</div></div>';
-  root = document.getElementById('status') as HTMLElement;
-});
-
-function rows(scope: ParentNode = root): Row[] {
-  return Array.from(scope.querySelectorAll('.status-line')).map((d) => {
-    const [k, v] = Array.from(d.children) as HTMLElement[];
-    return { key: (k?.textContent ?? '').replace(/: $/, ''), value: v?.textContent ?? '', cls: v?.className ?? '' };
-  });
+const row = (l: StatusLine): Row => ({ key: l.key, value: l.value, cls: l.cls ?? '' });
+/** Every line, or the lines of one item. */
+function rows(scope?: StatusLine[]): Row[] {
+  return (scope ?? blocks.flatMap((b) => (Array.isArray(b) ? b : [b]))).map(row);
 }
-const find = (key: string, scope: ParentNode = root): Row | undefined => rows(scope).find((r) => r.key === key);
-const items = (): HTMLElement[] => Array.from(root.querySelectorAll<HTMLElement>('.overlay-item'));
-/** Rows that are direct children of root (not inside an overlay-item). */
-const topRows = (): Row[] => Array.from(root.children).filter((c) => c.classList.contains('status-line')).map((c) => {
-  const [k, v] = Array.from(c.children) as HTMLElement[];
-  return { key: (k?.textContent ?? '').replace(/: $/, ''), value: v?.textContent ?? '', cls: v?.className ?? '' };
-});
+const find = (key: string, scope?: StatusLine[]): Row | undefined => rows(scope).find((r) => r.key === key);
+/** The per-video and fallback groups. */
+const items = (): StatusLine[][] => blocks.filter((b): b is StatusLine[] => Array.isArray(b));
+/** Lines of their own (not inside an item). */
+const topRows = (): Row[] => blocks.filter((b): b is StatusLine => !Array.isArray(b)).map(row);
 
 describe('SLIDERS formatters', () => {
   it('has exactly the nine slider keys', () => {
@@ -75,47 +73,51 @@ describe('SLIDERS formatters', () => {
   });
 });
 
-describe('line()', () => {
-  it('builds .status-line > span.k + span with optional class and appends to parent', () => {
-    const el = line(root, 'Key', 'Val', 'ok');
+describe('Line', () => {
+  const draw = (l: StatusLine): HTMLElement => {
+    const root = document.createElement('div');
+    render(h(Line, { line: l }), root);
+    return root.firstElementChild as HTMLElement;
+  };
+  it('draws .status-line > span.k + span with the optional class', () => {
+    const el = draw({ key: 'Key', value: 'Val', cls: 'ok' });
     expect(el.className).toBe('status-line');
-    expect(el.parentElement).toBe(root);
     expect(el.children[0]?.className).toBe('k');
     expect(el.children[0]?.textContent).toBe('Key: ');
     expect(el.children[1]?.className).toBe('ok');
     expect(el.children[1]?.textContent).toBe('Val');
   });
   it('omits the class when none is given', () => {
-    expect(line(root, 'a', 'b').children[1]?.hasAttribute('class')).toBe(false);
+    expect(draw({ key: 'a', value: 'b' }).children[1]?.hasAttribute('class')).toBe(false);
   });
-  it('uses textContent (no HTML injection)', () => {
-    line(root, 'x', '<img src=x onerror=1>');
-    expect(root.querySelector('img')).toBeNull();
+  it('draws text, never HTML', () => {
+    expect(draw({ key: 'x', value: '<img src=x onerror=1>' }).querySelector('img')).toBeNull();
+  });
+  it('groups draw as .overlay-item after the lines before them', () => {
+    const root = document.createElement('div');
+    render(h(StatusLines, { blocks: [{ key: 'GPU', value: 'x' }, [{ key: 'Video 1', value: 'y' }]] }), root);
+    expect(Array.from(root.children).map((c) => c.className)).toEqual(['status-line', 'overlay-item']);
+    expect(root.querySelector('.overlay-item .status-line .k')?.textContent).toBe('Video 1: ');
   });
 });
 
-describe('renderStatus', () => {
-  it('replaces previous content', () => {
-    renderStatus([frame()], root);
-    expect(root.textContent).not.toContain('stale');
-  });
-
+describe('statusBlocks', () => {
   it('no frames', () => {
-    renderStatus([], root);
+    show([]);
     expect(rows()).toEqual([{ key: 'Page', value: 'extension not active on this page', cls: 'warn' }]);
   });
 
   describe('unsupported WebGPU', () => {
     it('shows the first frame gpuError and stops', () => {
-      renderStatus([frame({ supported: false, gpuError: 'WebGPU requires a secure context (HTTPS)' }), frame({ supported: false, gpuError: 'other' })], root);
+      show([frame({ supported: false, gpuError: 'WebGPU requires a secure context (HTTPS)' }), frame({ supported: false, gpuError: 'other' })]);
       expect(rows()).toEqual([{ key: 'WebGPU', value: 'WebGPU requires a secure context (HTTPS)', cls: 'bad' }]);
     });
     it("falls back to 'not available'", () => {
-      renderStatus([frame({ supported: false, gpuError: null })], root);
+      show([frame({ supported: false, gpuError: null })]);
       expect(rows()).toEqual([{ key: 'WebGPU', value: 'not available', cls: 'bad' }]);
     });
     it('is not triggered when any frame is supported', () => {
-      renderStatus([frame({ supported: false }), frame()], root);
+      show([frame({ supported: false }), frame()]);
       expect(find('WebGPU')).toBeUndefined();
       expect(find('GPU')).toBeDefined();
     });
@@ -123,90 +125,90 @@ describe('renderStatus', () => {
 
   describe('GPU line', () => {
     it('joins vendor / architecture / description', () => {
-      renderStatus([frame()], root);
+      show([frame()]);
       expect(find('GPU')).toEqual({ key: 'GPU', value: 'nvidia / ada / RTX', cls: '' });
     });
     it('uses device when architecture is empty', () => {
-      renderStatus([frame({ gpu: { vendor: 'amd', architecture: '', device: 'navi', description: '' } })], root);
+      show([frame({ gpu: { vendor: 'amd', architecture: '', device: 'navi', description: '' } })]);
       expect(find('GPU')?.value).toBe('amd / navi');
     });
     it("hidden-adapter message when all fields are empty", () => {
-      renderStatus([frame({ gpu: { vendor: '', architecture: '', device: '', description: '' } })], root);
+      show([frame({ gpu: { vendor: '', architecture: '', device: '', description: '' } })]);
       expect(find('GPU')?.value).toBe('WebGPU active (adapter details hidden by the browser)');
     });
     it('not initialised when no frame has a gpu', () => {
-      renderStatus([frame({ gpu: null, overlays: [] })], root);
+      show([frame({ gpu: null, overlays: [] })]);
       expect(find('GPU')).toEqual({ key: 'GPU', value: 'not initialised yet (no video eligible)', cls: 'warn' });
     });
     it('prefers the first frame that has a gpu', () => {
-      renderStatus([frame({ gpu: null, overlays: [] }), frame({ gpu: { vendor: 'intel', architecture: '', device: '', description: '' } })], root);
+      show([frame({ gpu: null, overlays: [] }), frame({ gpu: { vendor: 'intel', architecture: '', device: '', description: '' } })]);
       expect(find('GPU')?.value).toBe('intel');
     });
   });
 
   describe('display HDR / tone mapping / output', () => {
     it('display HDR on', () => {
-      renderStatus([frame()], root);
+      show([frame()]);
       expect(find('Display HDR')).toEqual({ key: 'Display HDR', value: 'on', cls: 'ok' });
     });
     it('display HDR off', () => {
-      renderStatus([frame({ displayHdr: false })], root);
+      show([frame({ displayHdr: false })]);
       expect(find('Display HDR')).toEqual({ key: 'Display HDR', value: 'off - HDR is disabled for this display in the OS, SDR output only', cls: 'warn' });
     });
     it('display HDR is on if any frame reports it', () => {
-      renderStatus([frame({ displayHdr: false }), frame({ displayHdr: true })], root);
+      show([frame({ displayHdr: false }), frame({ displayHdr: true })]);
       expect(find('Display HDR')?.value).toBe('on');
     });
     it('tone mapping + HDR output lines when overlays exist', () => {
-      renderStatus([frame()], root);
+      show([frame()]);
       expect(find('Extended tone mapping')).toEqual({ key: 'Extended tone mapping', value: 'available', cls: 'ok' });
       expect(find('HDR output')).toEqual({ key: 'HDR output', value: 'active', cls: 'ok' });
     });
     it('tone mapping unavailable / HDR output inactive', () => {
-      renderStatus([frame({ hdrAvailable: false, overlays: [overlay({ toneMapping: false })] })], root);
+      show([frame({ hdrAvailable: false, overlays: [overlay({ toneMapping: false })] })]);
       expect(find('Extended tone mapping')).toEqual({ key: 'Extended tone mapping', value: 'unavailable', cls: 'warn' });
       expect(find('HDR output')).toEqual({ key: 'HDR output', value: 'inactive (SDR clamp)', cls: 'warn' });
     });
     it('no tone/HDR-output lines without overlays', () => {
-      renderStatus([frame({ overlays: [] })], root);
+      show([frame({ overlays: [] })]);
       expect(find('Extended tone mapping')).toBeUndefined();
       expect(find('HDR output')).toBeUndefined();
     });
     it('HDR output needs hdrAvailable AND overlays on the same frame', () => {
-      renderStatus([frame({ hdrAvailable: true, overlays: [] }), frame({ hdrAvailable: false })], root);
+      show([frame({ hdrAvailable: true, overlays: [] }), frame({ hdrAvailable: false })]);
       expect(find('HDR output')?.value).toBe('inactive (SDR clamp)');
     });
   });
 
   describe('State line', () => {
     it('absent when enabled and site allowed', () => {
-      renderStatus([frame()], root);
+      show([frame()]);
       expect(topRows().find((r) => r.key === 'State')).toBeUndefined();
     });
     it('disabled', () => {
-      renderStatus([frame({ enabled: false, overlays: [] })], root);
+      show([frame({ enabled: false, overlays: [] })]);
       expect(topRows().find((r) => r.key === 'State')).toEqual({ key: 'State', value: 'disabled', cls: 'warn' });
     });
     it('disabled on this site', () => {
-      renderStatus([frame({ siteDisabled: true, overlays: [] })], root);
+      show([frame({ siteDisabled: true, overlays: [] })]);
       expect(topRows().find((r) => r.key === 'State')).toEqual({ key: 'State', value: 'disabled on this site', cls: 'warn' });
     });
     it('"disabled" wins over site-disabled; any non-enabled frame counts', () => {
-      renderStatus([frame(), frame({ enabled: false, siteDisabled: true })], root);
+      show([frame(), frame({ enabled: false, siteDisabled: true })]);
       expect(topRows().find((r) => r.key === 'State')?.value).toBe('disabled');
     });
     it('site-disabled if any frame is', () => {
-      renderStatus([frame(), frame({ siteDisabled: true })], root);
+      show([frame(), frame({ siteDisabled: true })]);
       expect(topRows().find((r) => r.key === 'State')?.value).toBe('disabled on this site');
     });
   });
 
   describe('per-video items', () => {
     it('Video / FPS / State / Upscaler / Canvas lines', () => {
-      renderStatus([frame()], root);
+      show([frame()]);
       const [it0] = items();
       expect(it0).toBeDefined();
-      expect(rows(it0 as HTMLElement)).toEqual([
+      expect(rows(it0)).toEqual([
         { key: 'Video 1', value: '1280x720 → 1920x1080', cls: '' },
         { key: 'FPS', value: '30', cls: '' },
         { key: 'State', value: 'running', cls: '' },
@@ -215,83 +217,83 @@ describe('renderStatus', () => {
       ]);
     });
     it('Upscaler line shows Lanczos3', () => {
-      renderStatus([frame({ overlays: [overlay({ upscaler: 'Lanczos3' })] })], root);
+      show([frame({ overlays: [overlay({ upscaler: 'Lanczos3' })] })]);
       expect(find('Upscaler')?.value).toBe('Lanczos3');
     });
     it('Upscaler note shows why AI is not running', () => {
-      renderStatus([frame({ overlays: [overlay({ upscalerNote: 'AI unavailable, using EASU: boom' })] })], root);
+      show([frame({ overlays: [overlay({ upscalerNote: 'AI unavailable, using EASU: boom' })] })]);
       expect(find('Upscaler note')).toMatchObject({ value: 'AI unavailable, using EASU: boom', cls: 'bad' });
-      renderStatus([frame({ overlays: [overlay({ upscalerNote: 'AI only runs when upscaled' })] })], root);
+      show([frame({ overlays: [overlay({ upscalerNote: 'AI only runs when upscaled' })] })]);
       expect(find('Upscaler note')?.cls).toBe('warn');
     });
     it('Upscaler line omitted when empty', () => {
-      renderStatus([frame({ overlays: [overlay({ upscaler: '' })] })], root);
+      show([frame({ overlays: [overlay({ upscaler: '' })] })]);
       expect(find('Upscaler')).toBeUndefined();
     });
     it('Canvas line omitted when colorSpace empty', () => {
-      renderStatus([frame({ overlays: [overlay({ colorSpace: '' })] })], root);
+      show([frame({ overlays: [overlay({ colorSpace: '' })] })]);
       expect(find('Canvas')).toBeUndefined();
     });
     it('native HDR source line (class ok), transfer uppercased', () => {
-      renderStatus([frame({ overlays: [overlay({ sourceHdr: true, sourceTransfer: 'pq' })] })], root);
+      show([frame({ overlays: [overlay({ sourceHdr: true, sourceTransfer: 'pq' })] })]);
       expect(find('Source')).toEqual({ key: 'Source', value: 'native HDR (PQ) - overlay bypassed, played natively', cls: 'ok' });
     });
     it('native HDR with HLG and with missing transfer', () => {
-      renderStatus([frame({ overlays: [overlay({ sourceHdr: true, sourceTransfer: 'hlg' })] })], root);
+      show([frame({ overlays: [overlay({ sourceHdr: true, sourceTransfer: 'hlg' })] })]);
       expect(find('Source')?.value).toBe('native HDR (HLG) - overlay bypassed, played natively');
-      renderStatus([frame({ overlays: [overlay({ sourceHdr: true, sourceTransfer: null })] })], root);
+      show([frame({ overlays: [overlay({ sourceHdr: true, sourceTransfer: null })] })]);
       expect(find('Source')?.value).toBe('native HDR (HDR) - overlay bypassed, played natively');
     });
     it('no Source line for SDR sources', () => {
-      renderStatus([frame()], root);
+      show([frame()]);
       expect(find('Source')).toBeUndefined();
     });
     it('numbers videos across frames', () => {
-      renderStatus([frame({ overlays: [overlay(), overlay()] }), frame({ overlays: [overlay({ srcW: 640, srcH: 360, w: 800, h: 450 })] })], root);
+      show([frame({ overlays: [overlay(), overlay()] }), frame({ overlays: [overlay({ srcW: 640, srcH: 360, w: 800, h: 450 })] })]);
       expect(items()).toHaveLength(3);
-      expect(rows(items()[2] as HTMLElement)[0]).toEqual({ key: 'Video 3', value: '640x360 → 800x450', cls: '' });
+      expect(rows(items()[2])[0]).toEqual({ key: 'Video 3', value: '640x360 → 800x450', cls: '' });
     });
     it('paused fps 0 renders as "0"', () => {
-      renderStatus([frame({ overlays: [overlay({ fps: 0, state: 'paused' })] })], root);
+      show([frame({ overlays: [overlay({ fps: 0, state: 'paused' })] })]);
       expect(find('FPS')?.value).toBe('0');
-      expect(find('State', items()[0] as HTMLElement)?.value).toBe('paused');
+      expect(find('State', items()[0])?.value).toBe('paused');
     });
     it('Videos: none processed when enabled, allowed and zero overlays', () => {
-      renderStatus([frame({ overlays: [] })], root);
+      show([frame({ overlays: [] })]);
       expect(topRows().find((r) => r.key === 'Videos')).toEqual({ key: 'Videos', value: 'none processed', cls: 'warn' });
     });
     it('no "none processed" when disabled or site-disabled', () => {
-      renderStatus([frame({ overlays: [], enabled: false })], root);
+      show([frame({ overlays: [], enabled: false })]);
       expect(find('Videos')).toBeUndefined();
-      renderStatus([frame({ overlays: [], siteDisabled: true })], root);
+      show([frame({ overlays: [], siteDisabled: true })]);
       expect(find('Videos')).toBeUndefined();
     });
   });
 
   describe('fallback failures', () => {
     it('renders Fallback (bad) and Source per failure', () => {
-      renderStatus([frame({ overlays: [], failures: [{ src: 'https://v/1.mp4', reason: 'DRM-protected (EME)' }] })], root);
+      show([frame({ overlays: [], failures: [{ src: 'https://v/1.mp4', reason: 'DRM-protected (EME)' }] })]);
       const fb = items().find((i) => find('Fallback', i));
       expect(fb).toBeDefined();
-      expect(rows(fb as HTMLElement)).toEqual([
+      expect(rows(fb)).toEqual([
         { key: 'Fallback', value: 'DRM-protected (EME)', cls: 'bad' },
         { key: 'Source', value: 'https://v/1.mp4', cls: '' },
       ]);
     });
     it('dedupes identical src|reason across frames', () => {
       const f = { src: 'a', reason: 'r' };
-      renderStatus([frame({ overlays: [], failures: [f, f] }), frame({ overlays: [], failures: [{ ...f }] })], root);
-      expect(root.querySelectorAll('.overlay-item')).toHaveLength(1);
+      show([frame({ overlays: [], failures: [f, f] }), frame({ overlays: [], failures: [{ ...f }] })]);
+      expect(items()).toHaveLength(1);
     });
     it('keeps failures that differ in src or reason', () => {
-      renderStatus([frame({ overlays: [], failures: [{ src: 'a', reason: 'r' }, { src: 'a', reason: 's' }, { src: 'b', reason: 'r' }] })], root);
-      expect(root.querySelectorAll('.overlay-item')).toHaveLength(3);
+      show([frame({ overlays: [], failures: [{ src: 'a', reason: 'r' }, { src: 'a', reason: 's' }, { src: 'b', reason: 'r' }] })]);
+      expect(items()).toHaveLength(3);
     });
     it('failures render after videos', () => {
-      renderStatus([frame({ failures: [{ src: 'a', reason: 'r' }] })], root);
-      const kids = Array.from(root.querySelectorAll('.overlay-item'));
-      expect(find('Video 1', kids[0] as HTMLElement)).toBeDefined();
-      expect(find('Fallback', kids[1] as HTMLElement)).toBeDefined();
+      show([frame({ failures: [{ src: 'a', reason: 'r' }] })]);
+      const kids = items();
+      expect(find('Video 1', kids[0])).toBeDefined();
+      expect(find('Fallback', kids[1])).toBeDefined();
     });
   });
 });
@@ -304,5 +306,12 @@ describe('describePagePower', () => {
   });
   it('says what happens when nothing detected the power state', () => {
     expect(describePagePower({ state: 'unknown', source: 'none' })).toEqual({ text: 'not detected', used: 'treated as on battery (nothing detected)' });
+  });
+  it('powerLines adds the warning line only when nothing detected the state', () => {
+    expect(powerLines({ state: 'plugged', source: 'app' })).toEqual([{ key: 'Power', value: 'plugged in (companion app)' }]);
+    expect(powerLines({ state: 'unknown', source: 'none' })).toEqual([
+      { key: 'Power', value: 'not detected' },
+      { key: 'Power used', value: 'treated as on battery (nothing detected)', cls: 'warn' },
+    ]);
   });
 });

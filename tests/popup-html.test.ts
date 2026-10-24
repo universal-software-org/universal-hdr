@@ -1,82 +1,169 @@
+// @vitest-environment happy-dom
 import { readFileSync } from 'node:fs';
-import { describe, expect, it } from 'vitest';
+import path from 'node:path';
+import { h, render } from 'preact';
+import { describe, expect, it, vi } from 'vitest';
 import { PAPER_WHITE_RANGE, PEAK_RANGE } from '../src/shared/presets';
+import { PopupView } from '../src/popup/view';
+import type { PopupActions, PopupModel } from '../src/popup/view';
 
-const html = readFileSync(new URL('../src/entrypoints/popup/index.html', import.meta.url), 'utf8');
+/** The page shell: the styles live here, the markup comes from view.tsx. */
+// A path, not a URL: happy-dom replaces the global URL, which readFileSync does not take.
+const html = readFileSync(path.join(import.meta.dirname, '../src/entrypoints/popup/index.html'), 'utf8');
 
-/** The option values of <select id="..."> in the popup markup. */
-function options(id: string): string[] {
-  const m = new RegExp(`<select id="${id}">([\\s\\S]*?)</select>`).exec(html);
-  if (!m) throw new Error(`select #${id} not found`);
-  return [...m[1]!.matchAll(/<option value="([^"]*)"/g)].map((x) => x[1]!);
+function model(over: Partial<PopupModel> = {}): PopupModel {
+  return {
+    tab: 'Settings', version: '1.0.0', platform: 'windows',
+    companionOffered: true, companionStatus: 'off', companionConnected: false, companionDetail: '',
+    powerSource: 'auto', powerNote: '', monitorName: 'unknown', profileId: '-', profileOn: false, profileOnDisabled: false, profiles: [],
+    siteLabel: 'Disable on this site', siteOff: false, siteOffDisabled: true,
+    checks: { enabled: true, hdr: true, vsr: true },
+    sliders: { paperWhite: 203, peakNits: 1000, hdrStrength: 1, saturation: 1, blackFloor: 0, shadowGamma: 1, sharpness: 0.5, adaptive: 0.6, cleanup: 0.4 },
+    peakAuto: false, peakPreset: '1000', peakNote: '', paperWhiteHint: '', paperWhiteWin: '',
+    encoding: 'auto', preset: 'auto', presetNote: '', status: [], power: [], saveMsg: '',
+    ...over,
+  };
 }
+
+function actions(): PopupActions {
+  const f = () => vi.fn();
+  return {
+    tab: f(), check: f(), slide: f(), slideEnd: f(), encoding: f(), peakPreset: f(), companion: f(), powerSource: f(), preset: f(),
+    profileOn: f(), siteOff: f(), deleteProfile: f(), reset: f(),
+  };
+}
+
+function draw(over: Partial<PopupModel> = {}, on: PopupActions = actions()): HTMLElement {
+  const root = document.createElement('div');
+  render(h(PopupView, { m: model(over), on }), root);
+  return root;
+}
+
+const byId = (root: ParentNode, id: string): HTMLElement | null => root.querySelector(`#${id}`);
+const options = (root: ParentNode, id: string): string[] => Array.from(root.querySelectorAll(`select#${id} option`)).map((o) => o.getAttribute('value') ?? '');
+/** `a` comes before `b` in the document. */
+const before = (a: Element | null, b: Element | null): boolean => !!a && !!b && !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
 
 describe('popup markup', () => {
   it('the sliders\' ranges are the ones Auto clamps to', () => {
-    const range = (id: string) => {
-      const m = new RegExp(`<input type="range" id="${id}" min="([^"]+)" max="([^"]+)"`).exec(html);
-      if (!m) throw new Error(`slider #${id} not found`);
-      return { min: Number(m[1]), max: Number(m[2]) };
-    };
+    const root = draw();
+    const range = (id: string) => ({ min: Number(byId(root, id)?.getAttribute('min')), max: Number(byId(root, id)?.getAttribute('max')) });
     expect(range('peakNits')).toEqual(PEAK_RANGE);
     expect(range('paperWhite')).toEqual(PAPER_WHITE_RANGE);
   });
 
-  it('every companion-app control is marked, so a build without the link can hide them all', () => {
-    const row = /<div class="row" data-companion>[\s\S]*?<\/div>/.exec(html)?.[0] ?? '';
-    for (const id of ['companionBtn', 'companionStatus']) expect(row, id).toContain(`id="${id}"`);
-    expect(html).toMatch(/<p class="hint" id="companionDetail" data-companion>/);
-    expect(html).toMatch(/<option value="auto" data-companion>/);
+  it('a build without the companion app shows none of its controls, and hides its Auto peak option', () => {
+    const on = draw({ companionOffered: true });
+    for (const id of ['companionBtn', 'companionStatus', 'companionDetail']) expect(byId(on, id), id).not.toBeNull();
+    const off = draw({ companionOffered: false });
+    for (const id of ['companionBtn', 'companionStatus', 'companionDetail']) expect(byId(off, id), id).toBeNull();
+    expect((off.querySelector('#peakPreset option[value="auto"]') as HTMLOptionElement).hidden).toBe(true);
+    expect((on.querySelector('#peakPreset option[value="auto"]') as HTMLOptionElement).hidden).toBe(false);
   });
 
   it('Output encoding offers auto / srgb / linear', () => {
-    expect(options('encoding')).toEqual(['auto', 'srgb', 'linear']);
+    expect(options(draw(), 'encoding')).toEqual(['auto', 'srgb', 'linear']);
   });
 
   it('the detected power is part of the Status section, not the Power row', () => {
-    const status = html.indexOf('<h2>Status</h2>');
-    expect(html.indexOf('id="powerStatus"')).toBeGreaterThan(status);
+    const root = draw();
+    const status = Array.from(root.querySelectorAll('h2')).find((e) => e.textContent === 'Status') ?? null;
+    expect(before(status, byId(root, 'powerStatus'))).toBe(true);
   });
 
   it('Custom is shown for hand-set peak values but cannot be picked', () => {
-    expect(html).toMatch(/<option value="custom" hidden disabled>/);
-    expect(options('peakPreset')[0]).toBe('auto');
+    const root = draw();
+    const custom = root.querySelector('#peakPreset option[value="custom"]') as HTMLOptionElement;
+    expect(custom.hidden && custom.disabled).toBe(true);
+    expect(options(root, 'peakPreset')[0]).toBe('auto');
+    expect(options(root, 'peakPreset').slice(2)).toEqual(['400', '600', '800', '1000', '1500', '2000']);
+    expect(root.querySelector('#peakPreset option[value="400"]')?.textContent).toBe('400 nits (SDR white 101)');
   });
 
   it('Upscaler offers the five presets, Low being plain EASU', () => {
-    expect(options('preset')).toEqual(['auto', 'low', 'lite', 'medium', 'high', 'max']);
-    expect(html).toMatch(/<option value="low">Low \(EASU/);
+    const root = draw();
+    expect(options(root, 'preset')).toEqual(['auto', 'low', 'lite', 'medium', 'high', 'max']);
+    expect(root.querySelector('#preset option[value="low"]')?.textContent).toMatch(/^Low \(EASU/);
   });
 
-  it('every select id used by the popup script exists exactly once', () => {
-    for (const id of ['encoding', 'preset', 'peakPreset', 'powerSource']) {
-      expect(html.match(new RegExp(`<select id="${id}"`, 'g'))?.length, id).toBe(1);
-    }
+  it('every id is used exactly once', () => {
+    const ids = Array.from(draw().querySelectorAll('[id]')).map((e) => e.id);
+    expect(ids.filter((id, i) => ids.indexOf(id) !== i)).toEqual([]);
+    for (const id of ['encoding', 'preset', 'peakPreset', 'powerSource']) expect(ids, id).toContain(id);
   });
 
   it('has a Settings tab and an About tab, with the About panel hidden at first', () => {
-    for (const id of ['tabBtnSettings', 'tabBtnAbout', 'tabSettings', 'tabAbout', 'aboutVersion']) {
-      expect(html.match(new RegExp(`id="${id}"`, 'g'))?.length, id).toBe(1);
-    }
-    expect(html).toMatch(/id="tabAbout"[^>]*hidden/);
-    expect(html).not.toMatch(/id="tabSettings"[^>]*hidden/);
-    // the settings controls and the status panel live in the Settings tab, before the About panel
-    const about = html.indexOf('id="tabAbout"');
-    for (const id of ['enabled', 'powerSource', 'companionBtn', 'hdr', 'vsr', 'status', 'reset']) expect(html.indexOf(`id="${id}"`), id).toBeLessThan(about);
+    const root = draw();
+    for (const id of ['tabBtnSettings', 'tabBtnAbout', 'tabSettings', 'tabAbout', 'aboutVersion']) expect(byId(root, id), id).not.toBeNull();
+    expect(byId(root, 'tabAbout')?.hidden).toBe(true);
+    expect(byId(root, 'tabSettings')?.hidden).toBe(false);
+    expect(byId(root, 'tabBtnSettings')?.getAttribute('aria-selected')).toBe('true');
+    // the settings controls and the status panel live in the Settings tab
+    for (const id of ['enabled', 'powerSource', 'companionBtn', 'hdr', 'vsr', 'status', 'reset']) expect(byId(root, 'tabSettings')?.contains(byId(root, id)), id).toBe(true);
+    const about = draw({ tab: 'About' });
+    expect(byId(about, 'tabAbout')?.hidden).toBe(false);
+    expect(byId(about, 'tabSettings')?.hidden).toBe(true);
+    expect(byId(about, 'aboutVersion')?.textContent).toBe('v1.0.0');
   });
 
   it('the power and companion-app settings sit in the general section at the top, before the HDR section', () => {
-    const hdr = html.indexOf('id="hdrSection"');
-    for (const id of ['powerSource', 'companionBtn']) expect(html.indexOf(`id="${id}"`), id).toBeLessThan(hdr);
+    const root = draw();
+    for (const id of ['powerSource', 'companionBtn']) expect(before(byId(root, id), byId(root, 'hdrSection')), id).toBe(true);
   });
 
   it('the HDR and Super Resolution switches sit in a .switch row of their own section (they stay usable when the section dims)', () => {
-    for (const [sec, id] of [['hdrSection', 'hdr'], ['vsrSection', 'vsr']]) {
-      const start = html.indexOf(`id="${sec}"`);
-      const row = html.slice(start).match(/<div class="row switch">[\s\S]*?<\/div>/)?.[0] ?? '';
-      expect(row, sec).toContain(`id="${id}"`);
+    const root = draw({ checks: { enabled: true, hdr: false, vsr: false } });
+    for (const [sec, id] of [['hdrSection', 'hdr'], ['vsrSection', 'vsr']] as const) {
+      expect(byId(root, id)?.closest('.row.switch')?.closest('section')?.id, sec).toBe(sec);
+      expect(byId(root, sec)?.classList.contains('off'), sec).toBe(true);
     }
+    expect(byId(draw({ checks: { enabled: false, hdr: true, vsr: true } }), 'hdrSection')?.className).toBe('disabled');
+    expect(byId(draw(), 'hdrSection')?.hasAttribute('class')).toBe(false);
     expect(html).toMatch(/section\.off > :not\(h2\):not\(\.switch\)/);
+  });
+
+  it('shows the help text of the current platform only', () => {
+    const text = (platform: PopupModel['platform']) => draw({ platform }).textContent ?? '';
+    expect(text('windows')).toContain('Windows: SDR white');
+    expect(text('windows')).not.toContain('macOS: SDR white');
+    expect(text('mac')).toContain('macOS: SDR white');
+    expect(byId(draw({ platform: 'mac' }), 'paperWhiteWin')).toBeNull();
+  });
+
+  it('reports what the user changes', () => {
+    const on = actions();
+    const root = draw({}, on);
+    const fire = (id: string, type: string, set?: (el: HTMLInputElement) => void) => {
+      const el = byId(root, id) as HTMLInputElement;
+      set?.(el);
+      el.dispatchEvent(new Event(type, { bubbles: true }));
+    };
+    fire('hdr', 'change', (el) => { el.checked = false; });
+    expect(on.check).toHaveBeenCalledWith('hdr', false);
+    fire('sharpness', 'input', (el) => { el.value = '0.25'; });
+    expect(on.slide).toHaveBeenCalledWith('sharpness', 0.25);
+    fire('sharpness', 'change');
+    expect(on.slideEnd).toHaveBeenCalled();
+    fire('preset', 'change', (el) => { el.value = 'max'; });
+    expect(on.preset).toHaveBeenCalledWith('max');
+    (byId(root, 'tabBtnAbout') as HTMLButtonElement).click();
+    expect(on.tab).toHaveBeenCalledWith('About');
+  });
+
+  it('lists the saved profiles with a delete button each', () => {
+    const on = actions();
+    const root = draw({ profiles: [{ id: '7', label: 'Dell [7]' }] }, on);
+    expect(byId(root, 'profileCount')?.textContent).toBe('1');
+    (root.querySelector('#profileList button.del') as HTMLButtonElement).click();
+    expect(on.deleteProfile).toHaveBeenCalledWith('7');
+    expect(byId(draw(), 'profileList')?.textContent).toBe('No saved profiles.');
+  });
+
+  it('Auto locks the peak and SDR white sliders', () => {
+    const root = draw({ peakAuto: true });
+    expect((byId(root, 'peakNits') as HTMLInputElement).disabled).toBe(true);
+    expect((byId(root, 'paperWhite') as HTMLInputElement).disabled).toBe(true);
+    expect((byId(root, 'hdrStrength') as HTMLInputElement).disabled).toBe(false);
   });
 
   it('follows the OS theme: a light palette by default, a dark one under prefers-color-scheme, and no hard-coded colours outside them', () => {
@@ -87,5 +174,9 @@ describe('popup markup', () => {
     expect(vars(dark)).toEqual(vars(light));
     const rest = html.slice(0, html.indexOf('<body>')).replace(/:root\s*\{[^}]*\}/g, '');
     expect(rest).not.toMatch(/#[0-9a-f]{3,8}\b/i);
+  });
+
+  it('the page shell mounts the app', () => {
+    expect(html).toMatch(/<div id="app"><\/div>\s*<script type="module" src="\.\/main\.tsx"><\/script>/);
   });
 });

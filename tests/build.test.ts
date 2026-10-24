@@ -6,16 +6,19 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { transformSync } from 'esbuild';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const dist = path.join(root, 'dist');
+const dist = path.join(root, '.output/chrome-mv3');
 const read = (p: string): string => fs.readFileSync(path.join(dist, p), 'utf8');
+const wxt = path.join(root, 'node_modules/wxt/bin/wxt.mjs');
+const CONTENT = 'content-scripts/content.js';
 
 beforeAll(() => {
-  execFileSync(process.execPath, [path.join(root, 'scripts/build-ext.mjs')], { cwd: root, stdio: 'pipe' });
-}, 60_000);
+  execFileSync(process.execPath, [wxt, 'build'], { cwd: root, stdio: 'pipe' });
+  execFileSync(process.execPath, [wxt, 'build', '-b', 'firefox', '--mv3'], { cwd: root, stdio: 'pipe' });
+}, 120_000);
 
-describe('dist/', () => {
-  it('contains the five extension files', () => {
-    for (const f of ['manifest.json', 'popup.html', 'popup.js', 'content.js', 'background.js']) {
+describe('.output/chrome-mv3/', () => {
+  it('contains the extension files', () => {
+    for (const f of ['manifest.json', 'popup.html', CONTENT, 'background.js']) {
       expect(fs.existsSync(path.join(dist, f)), f).toBe(true);
     }
   });
@@ -23,19 +26,16 @@ describe('dist/', () => {
   it('content.js embeds the exact WGSL (web prelude first, then shared shaders)', () => {
     const wgsl = fs.readFileSync(path.join(root, 'shared/prelude_web.wgsl'), 'utf8')
       + fs.readFileSync(path.join(root, 'shared/shaders.wgsl'), 'utf8');
-    const content = read('content.js');
-    // esbuild emits the string as a double-quoted JSON-escaped literal: decode it and compare exactly.
-    const m = /var \w*wgsl\w* = ("(?:[^"\\\n]|\\.)*");/.exec(content);
-    expect(m, 'WGSL string literal not found').not.toBeNull();
-    expect(JSON.parse((m as RegExpExecArray)[1] as string)).toBe(wgsl);
+    // The plugin emits the string as a JSON literal and the build is not minified, so it is in content.js verbatim.
+    expect(read(CONTENT).includes(JSON.stringify(wgsl)), 'exact WGSL string literal not found').toBe(true);
     expect(wgsl.includes('// Web host prelude')).toBe(true);
   });
 
-  it('content.js has no unresolved virtual module import (esbuild leaves only a path comment)', () => {
-    expect(/(from|import|require)\s*\(?\s*["']virtual:wgsl/.test(read('content.js'))).toBe(false);
+  it('content.js has no unresolved virtual module import', () => {
+    expect(/(from|import|require)\s*\(?\s*["']virtual:(wgsl|ai-weights)/.test(read(CONTENT))).toBe(false);
   });
 
-  it.each(['content.js', 'popup.js', 'background.js'])('%s is syntactically valid, non-empty classic script', (f) => {
+  it.each([CONTENT, 'background.js'])('%s is syntactically valid, non-empty classic script', (f) => {
     const code = read(f);
     expect(code.length).toBeGreaterThan(0);
     expect(() => transformSync(code, { loader: 'js', target: 'chrome120' })).not.toThrow();
@@ -60,23 +60,24 @@ describe('dist/', () => {
     if (typeof icon === 'string') refs.push(icon);
     else if (icon) refs.push(...Object.values(icon));
     if (m.icons) refs.push(...Object.values(m.icons));
-    expect(refs).toEqual(expect.arrayContaining(['background.js', 'content.js', 'popup.html']));
+    expect(refs).toEqual(expect.arrayContaining(['background.js', CONTENT, 'popup.html']));
     for (const r of refs) expect(fs.existsSync(path.join(dist, r)), r).toBe(true);
     expect(m.background?.type).toBeUndefined(); // classic worker
-    expect(m.content_scripts?.[0]?.js).toEqual(['content.js']);
+    expect(m.content_scripts?.[0]?.js).toEqual([CONTENT]);
     // Same injection as the old extension: every frame, at document_idle, on all URLs.
     expect(m.content_scripts?.[0]).toMatchObject({ matches: ['<all_urls>'], run_at: 'document_idle', all_frames: true });
   });
 
-  it('popup.html loads popup.js', () => {
-    expect(read('popup.html')).toContain('<script src="popup.js"></script>');
+  it('popup.html loads its module chunk, which exists', () => {
+    const m = /<script type="module"[^>]* src="\/(chunks\/popup-[\w-]+\.js)"><\/script>/.exec(read('popup.html'));
+    expect(m, 'popup script tag not found').not.toBeNull();
+    expect(fs.existsSync(path.join(dist, (m as RegExpExecArray)[1] as string))).toBe(true);
   });
 });
 
 describe('firefox manifest', () => {
-  it('uses background.scripts, a gecko id, and drops Chrome-only keys', async () => {
-    const { firefoxManifest } = await import(path.join(root, 'scripts/build-ext.mjs'));
-    const m = firefoxManifest(JSON.parse(read('manifest.json')));
+  it('uses background.scripts, a gecko id, and drops Chrome-only keys', () => {
+    const m = JSON.parse(fs.readFileSync(path.join(root, '.output/firefox-mv3/manifest.json'), 'utf8'));
     expect(m.background).toEqual({ scripts: ['background.js'] });
     expect(m.browser_specific_settings.gecko.id).toBeTruthy();
     expect(m.minimum_chrome_version).toBeUndefined();

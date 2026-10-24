@@ -52,8 +52,8 @@ const extWin = `${winTemp}\\uhdr-power-ext`;
 const extWsl = path.join(wslTemp, 'uhdr-power-ext');
 
 // 1. The extension, copied somewhere Windows Chrome can read.
-const extSrc = arg('ext', '') ? path.resolve(arg('ext', '')) : path.join(root, 'dist'); // --ext: an already built extension folder (e.g. an older build to compare)
-if (!arg('ext', '')) execFileSync('node', ['scripts/build-ext.mjs'], { cwd: root, stdio: 'inherit' });
+const extSrc = arg('ext', '') ? path.resolve(arg('ext', '')) : path.join(root, '.output/chrome-mv3'); // --ext: an already built extension folder (e.g. an older build to compare)
+if (!arg('ext', '')) execFileSync('npx', ['wxt', 'build'], { cwd: root, stdio: 'inherit' });
 fs.rmSync(extWsl, { recursive: true, force: true });
 fs.cpSync(extSrc, extWsl, { recursive: true });
 

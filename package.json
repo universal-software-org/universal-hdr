@@ -6,14 +6,16 @@
   "type": "module",
   "description": "Universal HDR + VSR Chrome MV3 extension (TypeScript)",
   "scripts": {
+    "dev": "wxt",
+    "postinstall": "wxt prepare",
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.test.json",
     "test": "vitest run",
-    "build": "node scripts/build-ext.mjs",
-    "package": "node scripts/package.mjs",
-    "package:sideload": "UHDR_SIDELOAD=1 node scripts/package.mjs",
-    "build:sideload": "UHDR_SIDELOAD=1 node scripts/build-ext.mjs",
-    "build:firefox": "UHDR_FIREFOX=1 node scripts/build-ext.mjs",
-    "package:firefox": "UHDR_FIREFOX=1 node scripts/package.mjs",
+    "build": "wxt build",
+    "build:sideload": "UHDR_SIDELOAD=1 wxt build",
+    "build:firefox": "wxt build -b firefox --mv3",
+    "package": "wxt zip",
+    "package:sideload": "UHDR_SIDELOAD=1 wxt zip",
+    "package:firefox": "wxt zip -b firefox --mv3",
     "check": "npm run typecheck && npm run test && npm run build"
   },
   "devDependencies": {
@@ -23,6 +25,7 @@
     "esbuild": "^0.28.2",
     "happy-dom": "^21.0.3",
     "typescript": "^7.0.2",
-    "vitest": "^5.0.5"
+    "vitest": "^5.0.5",
+    "wxt": "^0.21.4"
   }
 }

@@ -14,7 +14,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
-import { readAiWeightsBase64, readWgsl } from '../../scripts/build-ext.mjs';
+import { readAiWeightsBase64, readWgsl } from '../../scripts/assets.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const chrome = process.env.CHROME || '/mnt/c/Program Files/Google/Chrome/Application/chrome.exe';

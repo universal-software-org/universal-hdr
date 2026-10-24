@@ -168,11 +168,13 @@ async function boot(): Promise<void> {
   scan();
 }
 
-// Take over from any older copy in this page, then start.
-document.documentElement.setAttribute(OWNER_ATTR, instanceId);
-window.addEventListener(TAKEOVER_EVENT, () => {
-  if (document.documentElement.getAttribute(OWNER_ATTR) !== instanceId) shutdown('replaced by a newer copy');
-});
-window.dispatchEvent(new Event(TAKEOVER_EVENT));
-globalThis.__uhdrStatus = buildStatus;
-void boot();
+/** Takes over from any older copy in this page, then starts. Called from src/entrypoints/content.ts. */
+export function startContent(): void {
+  document.documentElement.setAttribute(OWNER_ATTR, instanceId);
+  window.addEventListener(TAKEOVER_EVENT, () => {
+    if (document.documentElement.getAttribute(OWNER_ATTR) !== instanceId) shutdown('replaced by a newer copy');
+  });
+  window.dispatchEvent(new Event(TAKEOVER_EVENT));
+  globalThis.__uhdrStatus = buildStatus;
+  void boot();
+}

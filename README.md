@@ -6,7 +6,7 @@ Chrome MV3 extension: WebGPU SDR-to-HDR inverse tone mapping and FSR1-style supe
 ## Getting started
 
 1. **Turn on HDR in your OS.** Windows: Settings -> System -> Display -> Use HDR. macOS: built-in XDR displays are always HDR-capable; on external displays enable "High Dynamic Range" in System Settings -> Displays.
-2. **Install the extension.** Until it is in the Chrome Web Store, build it (see Develop below) and load `dist/` with `chrome://extensions` -> Developer mode -> Load unpacked.
+2. **Install the extension.** Until it is in the Chrome Web Store, build it (see Develop below) and load `.output/chrome-mv3/` with `chrome://extensions` -> Developer mode -> Load unpacked.
 3. **Pin it.** Click the puzzle-piece icon in Chrome's toolbar and pin Universal HDR + VSR so its popup is one click away.
 4. **Play any video** (YouTube, a streaming site, a local file in a tab). The picture is processed automatically; no reload needed.
 5. **Open the popup and check Status.** It shows whether HDR and the upscaler are active and why, if not. Chrome must be using the GPU (WebGPU) and the window must be on an HDR display.
@@ -18,18 +18,22 @@ Chrome MV3 extension: WebGPU SDR-to-HDR inverse tone mapping and FSR1-style supe
 
     npm install
     npm run check       # tsc --noEmit (src + tests, strict), vitest, and the extension build
-    npm run build       # just build dist/
+    npm run build       # just build .output/chrome-mv3/ (WXT)
+    npm run dev         # rebuild on save and reload the loaded extension
 
-Load the extension: `chrome://extensions` -> Developer mode -> Load unpacked -> select the `dist/` folder.
-Reload the extension there after every rebuild.
+Load the extension: `chrome://extensions` -> Developer mode -> Load unpacked -> select the `.output/chrome-mv3/` folder.
+After `npm run build`, reload it there; with `npm run dev` running it reloads itself (load the folder once; WXT does not start a browser from WSL).
+The build is [WXT](https://wxt.dev/) (`wxt.config.ts` holds the manifest).
 
 Layout:
 
 - `src/content/` content script (GPU setup, `Overlay`, video scanner, bootstrap, `__uhdrStatus` hook)
 - `src/popup/` popup UI wiring and status rendering
 - `src/background/` service worker (display / monitor-profile resolution; all listeners at top level)
+- `src/entrypoints/` the WXT entrypoints (background, content script, popup page) that start the code above
 - `src/shared/` settings (single `DEFAULTS`), shared types
-- `static/` `manifest.json` and `popup.html`, copied unchanged into `dist/`
+- `public/icons/` toolbar and store icons, copied unchanged into the build
+- `static/sideload-key.pub` the manifest key of the sideload build
 - `shared/` WGSL shader sources (see `shared/README.md`)
 - `tests/` vitest suites; the WebGPU/DOM `Overlay` class cannot be unit-tested and is verified only by running the extension
 
@@ -54,12 +58,12 @@ Frames: *Sintel*, *Big Buck Bunny* and *Tears of Steel* are (c) Blender Foundati
 
 **HDR is not supported on Firefox**: it has no float canvas or extended tone mapping ([bug 1834395](https://bugzilla.mozilla.org/show_bug.cgi?id=1834395)), so the overlay falls back to 8-bit sRGB output. Only the upscaler (FSR/AI) and the SDR tone and cleanup adjustments apply. Use Chrome or Edge for HDR.
 
-To try it: `npm run build:firefox` writes `dist-firefox/`. In Firefox 141+ open `about:debugging#/runtime/this-firefox`, choose **Load Temporary Add-on**, pick `dist-firefox/manifest.json`, and grant the extension access to all sites (about:addons, Permissions). WebGPU is required (Windows/macOS; on Linux set `dom.webgpu.enabled`). Temporary add-ons are removed on restart; `npm run package:firefox` zips it for AMO unlisted signing.
+To try it: `npm run build:firefox` writes `.output/firefox-mv3/`. In Firefox 141+ open `about:debugging#/runtime/this-firefox`, choose **Load Temporary Add-on**, pick `.output/firefox-mv3/manifest.json`, and grant the extension access to all sites (about:addons, Permissions). WebGPU is required (Windows/macOS; on Linux set `dom.webgpu.enabled`). Temporary add-ons are removed on restart; `npm run package:firefox` zips it for AMO unlisted signing.
 
 ## Shader editing workflow
 
 Edit `shared/shaders.wgsl` (or `shared/prelude_web.wgsl`), then `npm run build` and reload the extension.
-The WGSL is embedded into `dist/content.js` by `scripts/build-ext.mjs`; shader compile errors surface in the page
+The WGSL is embedded into `content-scripts/content.js` by the Vite plugin in `wxt.config.ts`; shader compile errors surface in the page
 console as `WGSL compile error: ...` and in the popup status as a WebGPU error. If you change the uniform layout,
 update `src/content/uniforms.ts` (named indices in `U`, golden vectors in `tests/uniforms.test.ts`).
 
@@ -99,7 +103,7 @@ its limit while the scale stays the same, and a resize or fullscreen change star
 The Overlay's Upscaler line in the popup status shows what Auto chose and why. The efficiencies are judgement calls informed by the power measurements in `docs/power.md`. There is no automatic
 downgrade for a GPU that cannot keep up yet. GPU power measurements per preset and per stage are in [`docs/power.md`](docs/power.md); the optional companion app is described in [`docs/companion.md`](docs/companion.md).
 Models are named by architecture, `C<ReLU layers>F<channels>` (an `R-` prefix means the net predicts a correction added to a bicubic upscale of the luma); the layer layout is in `shared/ai/README.md`. ArtCNN is MIT, see `shared/ai/LICENSE-ArtCNN`. The weights
-are embedded by `scripts/build-ext.mjs`. Models of one shape (channels, ReLU layers, residual) share their shader passes and pipelines;
+are embedded by `wxt.config.ts`. Models of one shape (channels, ReLU layers, residual) share their shader passes and pipelines;
 switching between them only rewrites the weights buffer. The shader section is generated from `models.json`: edit
 `scripts/gen-ai-wgsl.py` and run it, `--check` verifies it is current. The EASU and RCAS passes are ports of AMD FidelityFX FSR 1 (MIT, `shared/LICENSE-FSR1`). To add a model, put its blob in `shared/ai/`, add it to
 `models.json`, run `python3 scripts/gen-ai-wgsl.py` and
@@ -115,11 +119,11 @@ switching between them only rewrites the weights buffer. The shader section is g
 
 ## Publishing
 
-    npm run package     # build + universal-hdr-<version>.zip (manifest at the zip root), ready for the Chrome Web Store dashboard
+    npm run package     # build + .output/universal-hdr-<version>-chrome.zip (manifest at the zip root), ready for the Chrome Web Store dashboard
 
-Bump `version` in both `static/manifest.json` and `package.json` before each upload (the package script refuses a mismatch).
+Bump `version` in `package.json` before each upload (WXT copies it into the manifest).
 Listing text, permission justifications and privacy answers are in `store/listing.md`; the privacy policy is `PRIVACY.md`.
-Icons are resized from `store/icon-source.jpg` by `node scripts/make-icons.mjs` (needs ffmpeg) into `static/icons/`.
+Icons are resized from `store/icon-source.jpg` by `node scripts/make-icons.mjs` (needs ffmpeg) into `public/icons/`.
 
 ## License
 
@@ -129,5 +133,5 @@ licenses, see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) (ArtCNN, AMD Fide
 
 ## Trademarks
 
-"Universal HDR" and the project logo and icons (`store/`, `static/icons/`) are trademarks of the project author. The MPL 2.0 does not
+"Universal HDR" and the project logo and icons (`store/`, `public/icons/`) are trademarks of the project author. The MPL 2.0 does not
 grant any right to use these names or marks (section 2.3); forks must use a different name and icon.

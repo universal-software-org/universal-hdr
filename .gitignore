@@ -1,6 +1,6 @@
 node_modules
-dist
-dist-firefox
+.output
+.wxt
 .vitest
 universal-hdr-*.zip
 __pycache__/

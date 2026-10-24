@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { PAPER_WHITE_RANGE, PEAK_RANGE } from '../src/shared/presets';
 
-const html = readFileSync(new URL('../static/popup.html', import.meta.url), 'utf8');
+const html = readFileSync(new URL('../src/entrypoints/popup/index.html', import.meta.url), 'utf8');
 
 /** The option values of <select id="..."> in the popup markup. */
 function options(id: string): string[] {

@@ -4,7 +4,7 @@
 // Resolves which display a browser window is on and tells content scripts, so they
 // can apply a per-monitor settings profile. Content scripts cannot use
 // chrome.system.display themselves. All listeners are registered at top level so the
-// MV3 service worker is woken for them.
+// MV3 service worker is woken for them; startBackground() (called from src/entrypoints/background.ts) does the rest.
 import type { ResolvedDisplay, RuntimeMessage } from '../shared/types';
 import { TabBadges } from './badge';
 import { REMEMBERED_DISPLAYS_KEY } from '../shared/companion';
@@ -107,7 +107,6 @@ function syncCompanion(): void {
     companion.stop();
   });
 }
-syncCompanion();
 chrome.permissions.onAdded.addListener((p) => { if (p.permissions?.includes('nativeMessaging')) syncCompanion(); });
 chrome.permissions.onRemoved.addListener((p) => {
   if (!p.permissions?.includes('nativeMessaging')) return;
@@ -173,7 +172,6 @@ function watchDisplays(): void {
     void pushAllWindows();
   });
 }
-watchDisplays();
 chrome.permissions.onAdded.addListener((p) => {
   if (p.permissions && p.permissions.includes('system.display')) {
     watchDisplays();
@@ -208,3 +206,9 @@ chrome.runtime.onInstalled.addListener((details) => {
     }
   }).catch(() => {});
 });
+
+/** The start-up work that is not a listener: connect the companion and watch displays if their permissions are already granted. */
+export function startBackground(): void {
+  syncCompanion();
+  watchDisplays();
+}

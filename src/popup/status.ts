@@ -125,11 +125,9 @@ export function statusBlocks(frames: StatusFrame[]): StatusBlock[] {
 }
 
 /** What the battery settings change, for the Status panel while on battery. */
-export function batteryEffect(
-  s: Pick<Settings, 'batteryPreset' | 'batteryVsr' | 'batteryHdr' | 'batteryEnabled'>,
-): string {
+export function batteryEffect(s: Pick<Settings, 'batteryVsr' | 'batteryHdr' | 'batteryEnabled'>): string {
   if (!s.batteryEnabled) return 'extension off';
-  const parts = [s.batteryVsr ? `upscaler ${s.batteryPreset}` : 'upscaling off'];
+  const parts = [s.batteryVsr ? 'upscaler Low (EASU)' : 'upscaling off'];
   if (!s.batteryHdr) parts.push('HDR off');
   return parts.join(', ');
 }

@@ -20,7 +20,7 @@ import {
 } from '../shared/settings';
 import { detectPlatform } from '../shared/platform';
 import { PEAK_PRESETS, autoPeak, matchingPreset, paperWhiteHint, windowsSdrHint } from '../shared/presets';
-import { followBattery, hasBatteryApi, powerOfAc, resolvePower } from '../shared/power';
+import { followBattery, hasBatteryApi, onBattery, powerOfAc, resolvePower } from '../shared/power';
 import type { PagePower, PowerState } from '../shared/power';
 import { REMEMBERED_DISPLAYS_KEY, matchCompanionDisplay, parseRememberedDisplays } from '../shared/companion';
 import type { CompanionDisplay, CompanionState, CompanionStatus } from '../shared/companion';
@@ -33,7 +33,7 @@ import type { PopupActions, PopupModel, Tab } from './view';
 const ENCODINGS = ['auto', 'srgb', 'linear'];
 const PRESETS: readonly Preset[] = ['auto', 'low', 'lite', 'medium', 'high', 'max'];
 const PRESET_NOTES: Record<string, string> = {
-  auto: 'Chooses for you, by how much picture quality each extra watt buys. Small upscales get Lite, small or slow videos get Medium or High, and big or fast ones fall back to plain EASU (Low). Never Max. Used while plugged in; the upscaler on battery is set below.',
+  auto: 'Chooses for you, by how much picture quality each extra watt buys. Small upscales get Lite, small or slow videos get Medium or High, and big or fast ones fall back to plain EASU (Low). Never Max. Used while plugged in; on battery the upscaler is plain EASU (Low).',
   low: 'Plain EASU upscaling: fastest, and best left on for clean, sharp footage you do not need to enhance.',
   lite: "A tiny one-pass network that replaces EASU itself (no extra passes). Roughly a quarter of Medium's extra GPU power and a bit less sharp; best at modest upscales of about 1.3x to 1.6x, where the bigger networks gain little more.",
   medium:
@@ -46,11 +46,6 @@ const POWER_NOTES: Record<string, string> = {
   plugged: 'Always treated as plugged in: the battery options are not used.',
   battery: 'Always treated as on battery: the battery options apply.',
 };
-/** The notes under the battery upscaler: Auto keeps to the lighter tiers there, a fixed pick runs as chosen. */
-const BATTERY_AUTO_NOTE =
-  'Auto on battery goes no higher than Lite and asks five times the picture gain per watt it does when plugged in.';
-const BATTERY_OFF_NOTE =
-  'Upscaling is off on battery, which saves the most power. Tick Upscale on battery to pick an upscaler.';
 const BATTERY_CHECKS = ['batteryVsr', 'batteryHdr', 'batteryEnabled'] as const;
 const COMPANION_TEXT: Record<CompanionStatus, string> = {
   off: 'off',
@@ -349,7 +344,7 @@ function Popup({ loaded }: { loaded: Loaded }) {
   const pi = matchingPreset(effective('peakNits'), effective('paperWhite'));
   const enc = getValue('encoding');
   const preset = PRESETS.includes(getValue('preset')) ? getValue('preset') : 'auto';
-  const batteryPreset = PRESETS.includes(settings.batteryPreset) ? settings.batteryPreset : 'auto';
+  const power = pagePower ?? resolvePower(settings.powerSource, powerOfAc(companion.state?.ac ?? null), batteryPower);
   // Why it is not connected: the browser's own error, or what the background found (it is not asked when the permission is missing).
   // The app only talks to extension IDs it was registered for, and an unpacked build's ID depends on where it was loaded from.
   const idNote =
@@ -397,17 +392,9 @@ function Popup({ loaded }: { loaded: Loaded }) {
     encoding: ENCODINGS.includes(enc) ? enc : 'auto',
     preset,
     presetNote: PRESET_NOTES[preset] ?? '',
-    batteryPreset,
-    batteryPresetNote: !settings.batteryVsr
-      ? BATTERY_OFF_NOTE
-      : batteryPreset === 'auto'
-        ? BATTERY_AUTO_NOTE
-        : (PRESET_NOTES[batteryPreset] ?? ''),
+    onBattery: onBattery(power.state),
     status,
-    power: powerLines(
-      pagePower ?? resolvePower(settings.powerSource, powerOfAc(companion.state?.ac ?? null), batteryPower),
-      settings,
-    ),
+    power: powerLines(power, settings),
     saveMsg,
   };
 
@@ -454,10 +441,6 @@ function Popup({ loaded }: { loaded: Loaded }) {
         s.powerSource = POWER_SOURCES.find((p) => p === v) ?? 'auto'; // global, never per monitor
       }),
     preset: (v) => setValue('preset', v),
-    batteryPreset: (v) =>
-      update((s) => {
-        s.batteryPreset = PRESETS.find((p) => p === v) ?? 'auto'; // global, never per monitor
-      }),
     profileOn: (v) => {
       if (!display) {
         // chrome.permissions.request needs the click's user gesture, so it must be the first call here.

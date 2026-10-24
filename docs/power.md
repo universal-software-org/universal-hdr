@@ -117,9 +117,10 @@ Not measured: older Intel parts with a less efficient integrated GPU, and the Ap
 
 On battery the popup's battery settings apply in place of the usual ones (`applyPower` in `src/shared/power.ts`, global, not per monitor):
 
-- **Upscale on battery** (off by default): with it off, no upscaler runs on battery.
-- **Upscaler on battery** (Auto by default): replaces the Upscaler setting. Auto there goes no higher than Lite and asks five times the dB per watt it asks when plugged in; a fixed pick runs as chosen.
-- **SDR to HDR on battery** and **Run on battery** (both on by default): turn the HDR conversion, or the whole extension, off on battery.
+- **Upscale on battery** (off by default, in the Super Resolution section): with it off, no upscaler runs on battery. With it on, the upscaler on battery is always plain EASU (Low), never a network.
+- **SDR to HDR on battery** (on by default, in the HDR section) and **Run on battery** (on by default, under Power): turn the HDR conversion, or the whole extension, off on battery.
+
+A battery switch only turns its part off; it never turns on what the main switch (Enable SDR to HDR, Enable Upscale) has off. While it applies, the popup dims that section and says so.
 
 A plug or unplug re-applies the settings on the open pages (the overlays are removed or brought back as needed), but the GPU adapter stays the one picked when the page started. The state comes from, in order:
 

@@ -50,8 +50,7 @@ function model(over: Partial<PopupModel> = {}): PopupModel {
     encoding: 'auto',
     preset: 'auto',
     presetNote: '',
-    batteryPreset: 'auto',
-    batteryPresetNote: '',
+    onBattery: false,
     status: [],
     power: [],
     saveMsg: '',
@@ -71,7 +70,6 @@ function actions(): PopupActions {
     companion: f(),
     powerSource: f(),
     preset: f(),
-    batteryPreset: f(),
     profileOn: f(),
     siteOff: f(),
     deleteProfile: f(),
@@ -182,9 +180,29 @@ describe('popup markup', () => {
   it('the battery options sit in the section they belong to, and Run on battery under Power', () => {
     const root = draw();
     expect(byId(root, 'batteryHdr')?.closest('section')?.id).toBe('hdrSection');
-    for (const id of ['batteryVsr', 'batteryPreset'])
-      expect(byId(root, id)?.closest('section')?.id, id).toBe('vsrSection');
+    for (const id of ['batteryVsr']) expect(byId(root, id)?.closest('section')?.id, id).toBe('vsrSection');
     expect(byId(root, 'batteryEnabled')?.closest('section')).toBe(byId(root, 'powerSource')?.closest('section'));
+  });
+
+  it('on battery a section dims when its battery switch is off, and its switches stay usable', () => {
+    const checks = { ...model().checks, batteryHdr: false, batteryVsr: false };
+    const plugged = draw({ checks });
+    expect(byId(plugged, 'hdrSection')?.hasAttribute('class')).toBe(false);
+    expect(byId(plugged, 'hdrBatteryNote')).toBeNull();
+    const battery = draw({ checks, onBattery: true });
+    for (const [sec, id] of [
+      ['hdrSection', 'batteryHdr'],
+      ['vsrSection', 'batteryVsr'],
+    ] as const) {
+      expect(byId(battery, sec)?.className, sec).toBe('off');
+      expect(byId(battery, id)?.closest('.switch'), id).not.toBeNull();
+    }
+    expect(byId(battery, 'hdrBatteryNote')?.textContent).toMatch(/Off while on battery/);
+    expect(byId(battery, 'vsrBatteryNote')?.textContent).toMatch(/Off while on battery/);
+    expect(byId(draw({ checks: { ...checks, batteryEnabled: false }, onBattery: true }), 'hdrSection')?.className).toBe(
+      'disabled off',
+    );
+    expect(byId(draw(), 'vsrBatteryNote')?.textContent).toMatch(/plain EASU/);
   });
 
   it('shows the help text of the current platform only', () => {

@@ -409,9 +409,9 @@ describe('describePagePower', () => {
     const on = (over: Partial<typeof DEFAULTS>) =>
       powerLines({ state: 'battery', source: 'setting' }, { ...DEFAULTS, ...over });
     expect(on({}).at(-1)).toEqual({ key: 'On battery', value: 'upscaling off' });
-    expect(on({ batteryVsr: true, batteryPreset: 'low', batteryHdr: false }).at(-1)).toEqual({
+    expect(on({ batteryVsr: true, batteryHdr: false }).at(-1)).toEqual({
       key: 'On battery',
-      value: 'upscaler low, HDR off',
+      value: 'upscaler Low (EASU), HDR off',
     });
     expect(on({ batteryEnabled: false }).at(-1)).toEqual({ key: 'On battery', value: 'extension off', cls: 'warn' });
   });

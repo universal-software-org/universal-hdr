@@ -37,12 +37,12 @@ describe('resolvePower', () => {
 });
 
 describe('applyPower', () => {
-  const s = { ...DEFAULTS, preset: 'high' as const, batteryPreset: 'low' as const, batteryVsr: true };
+  const s = { ...DEFAULTS, preset: 'high' as const, batteryVsr: true };
   it('changes nothing when plugged in', () => {
     expect(applyPower(s, 'plugged')).toBe(s);
     expect(onBattery('plugged')).toBe(false);
   });
-  it('uses the battery upscaler on battery and when the state is unknown', () => {
+  it('runs plain EASU on battery and when the state is unknown', () => {
     for (const p of ['battery', 'unknown'] as const) {
       expect(onBattery(p)).toBe(true);
       expect(applyPower(s, p)).toMatchObject({ preset: 'low', vsr: true, hdr: true, enabled: true });
@@ -128,8 +128,8 @@ describe("the content script's power and Auto state", () => {
 
   describe('the battery settings', () => {
     it('apply to the effective settings, and follow a plug or unplug', () => {
-      setStoredSettings({ preset: 'high', batteryPreset: 'lite', batteryVsr: true, batteryEnabled: false });
-      expect(state.settings).toMatchObject({ preset: 'lite', enabled: false });
+      setStoredSettings({ preset: 'high', batteryVsr: true, batteryEnabled: false });
+      expect(state.settings).toMatchObject({ preset: 'low', enabled: false });
       expect(setBatteryPower('plugged')).toBe(true);
       expect(state.settings).toMatchObject({ preset: 'high', enabled: true });
       expect(setBatteryPower('plugged')).toBe(false);

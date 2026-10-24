@@ -23,7 +23,6 @@ export const DEFAULTS: Readonly<Settings> = Object.freeze({
   encoding: 'auto',
   preset: 'auto',
   powerSource: 'auto',
-  batteryPreset: 'auto',
   batteryVsr: false,
   batteryHdr: true,
   batteryEnabled: true,

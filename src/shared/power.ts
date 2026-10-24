@@ -26,12 +26,12 @@ export function resolvePower(source: PowerSource, fromApp: PowerState, fromBatte
 /** Battery settings apply on battery and when nothing detected the state (a laptop that cannot be told from a desktop counts as one on battery). */
 export const onBattery = (state: PowerState): boolean => state !== 'plugged';
 
-/** The settings in effect for a power state: on battery the battery upscaler replaces `preset`, and the battery switches can turn parts off. */
+/** The settings in effect for a power state: on battery the battery switches can turn parts off, and the upscaler is plain EASU. */
 export function applyPower(s: Settings, state: PowerState): Settings {
   if (!onBattery(state)) return s;
   return {
     ...s,
-    preset: s.batteryPreset,
+    preset: 'low',
     vsr: s.vsr && s.batteryVsr,
     hdr: s.hdr && s.batteryHdr,
     enabled: s.enabled && s.batteryEnabled,

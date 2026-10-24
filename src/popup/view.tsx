@@ -44,8 +44,8 @@ export interface PopupModel {
   encoding: string;
   preset: string;
   presetNote: string;
-  batteryPreset: string;
-  batteryPresetNote: string;
+  /** The page runs on battery (or the power state is unknown), so the battery switches apply. */
+  onBattery: boolean;
   status: StatusBlock[];
   power: StatusLine[];
   saveMsg: string;
@@ -63,7 +63,6 @@ export interface PopupActions {
   companion(): void;
   powerSource(v: string): void;
   preset(v: string): void;
-  batteryPreset(v: string): void;
   profileOn(on: boolean): void;
   siteOff(on: boolean): void;
   deleteProfile(id: string): void;
@@ -164,6 +163,17 @@ const PRESET_OPTIONS: [string, string][] = [
   ['high', 'High (AI, balanced)'],
   ['max', 'Max (AI, best quality, heaviest)'],
 ];
+
+/** A part the battery switch turns off right now (its own switch is on, the page is on battery and the battery switch is off). */
+const offOnBattery = (m: PopupModel, main: 'hdr' | 'vsr', battery: 'batteryHdr' | 'batteryVsr'): boolean =>
+  m.onBattery && m.checks[main] && !m.checks[battery];
+
+/** The HDR and Super Resolution sections dim when their part is off, by its own switch or, on battery, by its battery switch. */
+function sectionClass(m: PopupModel, main: 'hdr' | 'vsr', battery: 'batteryHdr' | 'batteryVsr'): string | undefined {
+  const disabled = !m.checks.enabled || (m.onBattery && !m.checks.batteryEnabled);
+  const off = !m.checks[main] || offOnBattery(m, main, battery);
+  return [disabled && 'disabled', off && 'off'].filter(Boolean).join(' ') || undefined;
+}
 
 function SettingsTab({ m, on }: { m: PopupModel; on: PopupActions }) {
   return (
@@ -287,17 +297,19 @@ function SettingsTab({ m, on }: { m: PopupModel; on: PopupActions }) {
         </details>
       </section>
 
-      <section
-        id="hdrSection"
-        class={[!m.checks.enabled && 'disabled', !m.checks.hdr && 'off'].filter(Boolean).join(' ') || undefined}
-      >
+      <section id="hdrSection" class={sectionClass(m, 'hdr', 'batteryHdr')}>
         <h2>HDR</h2>
         <div class="row switch">
-          <Checkbox id="hdr" label="SDR to HDR" m={m} on={on} />
+          <Checkbox id="hdr" label="Enable SDR to HDR" m={m} on={on} />
         </div>
-        <div class="row">
+        <div class="row switch">
           <Checkbox id="batteryHdr" label="SDR to HDR on battery" m={m} on={on} />
         </div>
+        {offOnBattery(m, 'hdr', 'batteryHdr') && (
+          <p class="hint switch" id="hdrBatteryNote">
+            Off while on battery. Tick SDR to HDR on battery to keep it on.
+          </p>
+        )}
         <div class="row">
           <label class="name" for="peakPreset">
             Display peak preset
@@ -397,14 +409,19 @@ function SettingsTab({ m, on }: { m: PopupModel; on: PopupActions }) {
         </details>
       </section>
 
-      <section
-        id="vsrSection"
-        class={[!m.checks.enabled && 'disabled', !m.checks.vsr && 'off'].filter(Boolean).join(' ') || undefined}
-      >
+      <section id="vsrSection" class={sectionClass(m, 'vsr', 'batteryVsr')}>
         <h2>Super Resolution</h2>
         <div class="row switch">
-          <Checkbox id="vsr" label="Upscale + RCAS sharpen" m={m} on={on} />
+          <Checkbox id="vsr" label="Enable Upscale" m={m} on={on} />
         </div>
+        <div class="row switch">
+          <Checkbox id="batteryVsr" label="Upscale on battery" m={m} on={on} />
+        </div>
+        <p class="hint switch" id="vsrBatteryNote">
+          {offOnBattery(m, 'vsr', 'batteryVsr')
+            ? 'Off while on battery. Tick Upscale on battery to keep it on.'
+            : 'On battery the upscaler is plain EASU (Low), never a network.'}
+        </p>
         <div class="row">
           <label class="name" for="preset">
             Upscaler (plugged in)
@@ -419,29 +436,6 @@ function SettingsTab({ m, on }: { m: PopupModel; on: PopupActions }) {
         </div>
         <p class="hint" id="presetNote">
           {m.presetNote}
-        </p>
-        <div class="row">
-          <Checkbox id="batteryVsr" label="Upscale on battery" m={m} on={on} />
-        </div>
-        <div class="row">
-          <label class="name" for="batteryPreset">
-            Upscaler on battery
-          </label>
-          <select
-            id="batteryPreset"
-            value={m.batteryPreset}
-            disabled={!m.checks.batteryVsr}
-            onChange={(e) => on.batteryPreset(val(e))}
-          >
-            {PRESET_OPTIONS.map(([v, label]) => (
-              <option value={v} key={v}>
-                {label}
-              </option>
-            ))}
-          </select>
-        </div>
-        <p class="hint" id="batteryPresetNote">
-          {m.batteryPresetNote}
         </p>
         <p class="hint">
           AI adds detail with a small neural network on the brightness channel and only kicks in when the picture is

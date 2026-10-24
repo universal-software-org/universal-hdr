@@ -30,7 +30,7 @@ async function pushToWindow(windowId: number, force: boolean): Promise<void> {
   let tabs: chrome.tabs.Tab[] = [];
   try {
     tabs = await chrome.tabs.query({ windowId });
-  } catch (_) {
+  } catch {
     return;
   }
   for (const tab of tabs) {
@@ -44,7 +44,7 @@ async function pushAllWindows(): Promise<void> {
   let wins: chrome.windows.Window[] = [];
   try {
     wins = await chrome.windows.getAll();
-  } catch (_) {
+  } catch {
     return;
   }
   for (const w of wins) {

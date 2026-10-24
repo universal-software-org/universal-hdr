@@ -68,7 +68,7 @@ export async function safeResolve(
     if (!chromeLike.system || !chromeLike.system.display) return null;
     if (windowId === undefined || windowId === null || windowId < 0) return null;
     return await resolveDisplay(windowId, chromeLike);
-  } catch (_) {
+  } catch {
     return null;
   }
 }

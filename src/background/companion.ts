@@ -47,7 +47,7 @@ export class Companion {
   constructor(private io: CompanionIo) {}
 
   private clock(): number {
-    return (this.io.now ?? Date.now)();
+    return this.io.now ? this.io.now() : Date.now();
   }
 
   start(): void {
@@ -65,7 +65,7 @@ export class Companion {
     this.port = null;
     try {
       port?.disconnect();
-    } catch (_) {
+    } catch {
       /* already gone */
     }
     this.delay = RETRY_MIN_MS;

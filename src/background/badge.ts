@@ -42,7 +42,7 @@ export class TabBadges {
         call(this.action.setBadgeBackgroundColor({ tabId, color: s.color }));
         call(this.action.setBadgeTextColor?.({ tabId, color: s.textColor }));
       }
-    } catch (_) {
+    } catch {
       /* the tab is gone */
     }
   }

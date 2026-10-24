@@ -63,7 +63,7 @@ export function mergeSettings(raw: unknown): Settings {
 function activeValues(p: unknown): Record<string, unknown> | null {
   if (!p || typeof p !== 'object') return null;
   const prof = p as Partial<Profile>;
-  if (prof.enabled && prof.values && typeof prof.values === 'object') return prof.values as Record<string, unknown>;
+  if (prof.enabled && prof.values && typeof prof.values === 'object') return prof.values;
   return null;
 }
 
@@ -141,7 +141,7 @@ export function setProfileEnabled(s: Settings, display: DisplayRef | null, on: b
       // Snapshot of what the user currently sees becomes the profile.
       const values: Record<string, unknown> = {};
       for (const k of PROFILE_KEYS) values[k] = getValue(s, display, k);
-      s.profiles[key] = { name: display.name || '', enabled: true, values: values as Profile['values'] };
+      s.profiles[key] = { name: display.name || '', enabled: true, values };
     }
   } else {
     const cur = currentProfile(s, display);
@@ -154,7 +154,7 @@ export function resetToDefaults(s: Settings, display: DisplayRef | null): Settin
   if (isProfileActive(s, display)) {
     const values: Record<string, unknown> = {};
     for (const k of PROFILE_KEYS) values[k] = DEFAULTS[k];
-    (currentProfile(s, display) as Profile).values = values as Profile['values'];
+    (currentProfile(s, display) as Profile).values = values;
     return s;
   }
   return { ...DEFAULTS, disabledSites: s.disabledSites, profiles: s.profiles };

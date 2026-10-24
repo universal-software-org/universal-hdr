@@ -12,7 +12,7 @@ const REPORT_EVERY = 120;
 export function timingRequested(): boolean {
   try {
     return localStorage.getItem('uhdr-timing') !== null;
-  } catch (_) {
+  } catch {
     return false;
   }
 }

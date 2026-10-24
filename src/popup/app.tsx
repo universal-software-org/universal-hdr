@@ -72,7 +72,7 @@ interface Companion {
 
 /** Whether this build can offer the link at all (the Firefox build has no nativeMessaging permission to request). */
 const companionOffered = (): boolean =>
-  (chrome.runtime.getManifest().optional_permissions as string[] | undefined)?.includes('nativeMessaging') ?? false;
+  chrome.runtime.getManifest().optional_permissions?.includes('nativeMessaging') ?? false;
 
 /** The monitor the popup's window is on, from the background (null: unknown). */
 function queryDisplay(windowId: number | undefined): Promise<DisplayRef | null> {
@@ -88,7 +88,7 @@ function queryDisplay(windowId: number | undefined): Promise<DisplayRef | null> 
           resolve({ id: d.id, name: d.name || '', ...(d.isPrimary ? { detail: 'primary', isPrimary: true } : {}) });
         },
       );
-    } catch (_) {
+    } catch {
       resolve(null);
     }
   });
@@ -122,7 +122,7 @@ async function load(): Promise<Loaded> {
   try {
     const url = tab?.url ? new URL(tab.url) : null;
     host = url && /^https?:$/.test(url.protocol) ? url.hostname : '';
-  } catch (_) {
+  } catch {
     /* not a URL */
   }
   const has = (permission: chrome.runtime.ManifestPermission) =>
@@ -200,7 +200,7 @@ function Popup({ loaded }: { loaded: Loaded }) {
     let next: DisplayRef | null = null;
     try {
       next = await queryDisplay((await chrome.windows.getCurrent()).id);
-    } catch (_) {
+    } catch {
       /* no window */
     }
     // Keep the last known monitor on a transient lookup failure so edits don't silently
@@ -239,7 +239,7 @@ function Popup({ loaded }: { loaded: Loaded }) {
         type: 'uhdr-get-companion',
       } satisfies RuntimeMessage);
       if (res?.type === 'uhdr-companion') applyCompanion(res);
-    } catch (_) {
+    } catch {
       /* no background */
     }
   };
@@ -258,7 +258,7 @@ function Popup({ loaded }: { loaded: Loaded }) {
       const frames = results.map((r) => r.result).filter((r): r is StatusFrame => !!r);
       setStatus(unlessSame(statusBlocks(frames)));
       setPagePower(unlessSame(frames[0]?.power ?? null)); // the top frame comes first
-    } catch (_) {
+    } catch {
       setStatus(
         unlessSame<StatusBlock[]>([{ key: 'Page', value: 'cannot be inspected (restricted page)', cls: 'warn' }]),
       );
@@ -291,13 +291,15 @@ function Popup({ loaded }: { loaded: Loaded }) {
       clearInterval(timer);
       chrome.runtime.onMessage.removeListener(onMessage);
     };
+    // Runs once on mount; the callbacks read the latest state through refs.
+    // oxlint-disable-next-line react/exhaustive-deps
   }, []);
 
   const requestDisplayAccess = async (): Promise<void> => {
     let granted = false;
     try {
       granted = await chrome.permissions.request({ permissions: ['system.display'] });
-    } catch (_) {
+    } catch {
       /* ignore */
     }
     setHasDisplayAccess(granted);

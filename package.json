@@ -18,14 +18,18 @@
     "package:firefox": "wxt zip -b firefox --mv3",
     "check": "npm run typecheck && npm run test && npm run build",
     "format": "prettier --write .",
-    "format:check": "prettier --check ."
+    "format:check": "prettier --check .",
+    "lint": "oxlint --type-aware --deny-warnings"
   },
   "devDependencies": {
     "@types/chrome": "^0.3.5",
     "@types/node": "^26.6.5",
+    "@vitest/coverage-v8": "^5.0.5",
     "@webgpu/types": "^0.1.74",
     "esbuild": "^0.28.2",
     "happy-dom": "^21.0.3",
+    "oxlint": "^1.89.0",
+    "oxlint-tsgolint": "^7.0.2005",
     "prettier": "3.9.9",
     "typescript": "^7.0.2",
     "vitest": "^5.0.5",

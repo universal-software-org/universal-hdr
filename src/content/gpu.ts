@@ -75,7 +75,7 @@ async function createGPU(): Promise<GpuState> {
     // requestAdapterInfo() is the pre-adapter.info API; it is absent from current typings, hence the cast.
     const legacy = adapter as LegacyAdapter;
     info = adapter.info || (legacy.requestAdapterInfo ? await legacy.requestAdapterInfo() : null);
-  } catch (_) {
+  } catch {
     /* ignore */
   }
   adapterInfoCache = info
@@ -109,7 +109,7 @@ async function createGPU(): Promise<GpuState> {
     const probe = document.createElement('canvas').getContext('webgpu');
     probe?.configure({ device, format: canvasFormat, alphaMode: 'opaque' });
     probe?.unconfigure();
-  } catch (_) {
+  } catch {
     canvasFormat = navigator.gpu.getPreferredCanvasFormat();
   }
 

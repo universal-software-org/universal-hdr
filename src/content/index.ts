@@ -44,7 +44,7 @@ function shutdown(reason: string): void {
   observer?.disconnect();
   try {
     destroyAll(reason); // restores the videos and removes the canvases; must not stop the rest if one overlay throws
-  } catch (_) {
+  } catch {
     /* orphaned context */
   }
   if (globalThis.__uhdrStatus === buildStatus) globalThis.__uhdrStatus = undefined;
@@ -66,7 +66,7 @@ function reportBadge(): void {
     chrome.runtime.sendMessage({ type: 'uhdr-badge', badge } satisfies RuntimeMessage, () => {
       void chrome.runtime.lastError;
     });
-  } catch (_) {
+  } catch {
     /* extension context invalidated */
   }
 }
@@ -74,7 +74,7 @@ function reportBadge(): void {
 function extensionAlive(): boolean {
   try {
     return !!chrome.runtime.id;
-  } catch (_) {
+  } catch {
     return false;
   }
 }
@@ -85,7 +85,7 @@ function loadRememberedDisplays(): Promise<CompanionDisplay[]> {
       chrome.storage.local.get(REMEMBERED_DISPLAYS_KEY, (res) =>
         resolve(parseRememberedDisplays(res && res[REMEMBERED_DISPLAYS_KEY])),
       );
-    } catch (_) {
+    } catch {
       resolve([]);
     }
   });
@@ -97,7 +97,7 @@ function loadSettings(): Promise<unknown> {
       chrome.storage.local.get(SETTINGS_KEY, (res) => {
         resolve(res && res[SETTINGS_KEY]);
       });
-    } catch (_) {
+    } catch {
       resolve(null);
     }
   });
@@ -135,7 +135,7 @@ async function boot(): Promise<void> {
       // The overlays pick up the new settings on their next frame, so look again shortly (instead of waiting for the next scan).
       for (const ms of [150, 600]) setTimeout(reportBadge, ms);
     });
-  } catch (_) {
+  } catch {
     /* extension context invalidated */
   }
 
@@ -153,7 +153,7 @@ async function boot(): Promise<void> {
       setDisplay(msg.display);
       applyAllSettings();
     });
-  } catch (_) {
+  } catch {
     /* extension context invalidated */
   }
   try {
@@ -167,7 +167,7 @@ async function boot(): Promise<void> {
         applyAllSettings();
       },
     );
-  } catch (_) {
+  } catch {
     /* extension context invalidated */
   }
 
@@ -179,7 +179,7 @@ async function boot(): Promise<void> {
         if (!stopped && res && res.type === 'uhdr-companion') applyCompanion(res.state);
       },
     );
-  } catch (_) {
+  } catch {
     /* extension context invalidated */
   }
 

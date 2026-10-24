@@ -169,7 +169,7 @@ export class AiTextures {
     for (const t of this.textures) {
       try {
         t.destroy();
-      } catch (_) {
+      } catch {
         /* ignore */
       }
     }

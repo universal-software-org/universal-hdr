@@ -188,7 +188,7 @@ export class Overlay {
 
     try {
       ctx.unconfigure();
-    } catch (_) {
+    } catch {
       /* ignore */
     }
 
@@ -282,7 +282,7 @@ export class Overlay {
     for (const i of [0, 1] as const) {
       try {
         this.cleanTex[i]?.destroy();
-      } catch (_) {
+      } catch {
         /* ignore */
       }
       this.cleanTex[i] = null;
@@ -433,7 +433,7 @@ export class Overlay {
     });
     try {
       this.resizeObserver.observe(video, { box: 'device-pixel-content-box' });
-    } catch (_) {
+    } catch {
       this.resizeObserver.observe(video);
     }
 
@@ -613,12 +613,12 @@ export class Overlay {
     this.restoreVideo();
     try {
       if (this.ctx) this.ctx.unconfigure();
-    } catch (_) {
+    } catch {
       /* ignore */
     }
     try {
       if (this.midTexture) this.midTexture.destroy();
-    } catch (_) {
+    } catch {
       /* ignore */
     }
     try {
@@ -627,7 +627,7 @@ export class Overlay {
       if (this.statsBuffer) this.statsBuffer.destroy();
       if (this.dummyTex) this.dummyTex.destroy();
       if (this.toneLut) this.toneLut.destroy();
-    } catch (_) {
+    } catch {
       /* ignore */
     }
     this.releaseClean();
@@ -782,7 +782,7 @@ export class Overlay {
     if (this.midTexture) {
       try {
         this.midTexture.destroy();
-      } catch (_) {
+      } catch {
         /* ignore */
       }
     }
@@ -847,6 +847,7 @@ export class Overlay {
    */
   resync(): void {
     if (this.destroyed || this.starting) return;
+    // oxlint-disable-next-line no-self-assign -- assigning width resets the drawing buffer
     this.canvas.width = this.canvas.width;
     this.styleKey = '';
     this.ensurePlaced();
@@ -1217,7 +1218,7 @@ export class Overlay {
         this.writeUniforms();
       }
       this.hdrProbeFails = 0;
-    } catch (_) {
+    } catch {
       // No frame yet (a source just changed) or an unsupported source (e.g. tainted): keep the previous answer; after a few tries stop asking until the next re-probe.
       if (++this.hdrProbeFails >= 5) this.hdrProbeSrc = video.currentSrc;
     } finally {

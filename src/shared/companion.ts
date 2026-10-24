@@ -33,7 +33,7 @@ function parseDisplay(raw: unknown): CompanionDisplay | null {
   const d = raw as Record<string, unknown>;
   if (!isNum(d.peakNits) || d.peakNits <= 0 || !isNum(d.sdrWhiteNits) || d.sdrWhiteNits <= 0) return null;
   return {
-    id: String(d.id ?? ''),
+    id: typeof d.id === 'string' || typeof d.id === 'number' ? String(d.id) : '',
     name: typeof d.name === 'string' ? d.name : '',
     primary: d.primary === true,
     hdr: d.hdr === true,

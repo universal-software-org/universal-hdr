@@ -7,7 +7,6 @@ import { autoPeak } from '../shared/presets';
 import { followBattery, powerOfAc, resolvePower } from '../shared/power';
 import type { CompanionDisplay, CompanionState } from '../shared/companion';
 import type { PagePower, PowerState } from '../shared/power';
-import type { Settings } from '../shared/types';
 import type { Overlay } from './overlay';
 
 export { SETTINGS_KEY };
@@ -24,8 +23,8 @@ export const MAX_GPU_ERROR_LOGS = 10;
 
 /** Per-frame mutable state of the content script. */
 export const state = {
-  settings: mergeSettings(null) as Settings, // effective (global + monitor profile)
-  rawStore: mergeSettings(null) as Settings, // as stored
+  settings: mergeSettings(null), // effective (global + monitor profile)
+  rawStore: mergeSettings(null), // as stored
   displayId: null as string | null,
   displayName: '',
   displayPrimary: null as boolean | null,
@@ -97,7 +96,7 @@ function topHostname(): string {
       const last = ao[ao.length - 1];
       if (last !== undefined) return new URL(last).hostname;
     }
-  } catch (_) {
+  } catch {
     /* ignore */
   }
   return location.hostname;

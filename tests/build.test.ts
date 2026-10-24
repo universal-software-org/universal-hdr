@@ -40,6 +40,7 @@ describe('.output/chrome-mv3/', () => {
     const code = read(f);
     expect(code.length).toBeGreaterThan(0);
     expect(() => transformSync(code, { loader: 'js', target: 'chrome120' })).not.toThrow();
+    // oxlint-disable-next-line typescript/no-implied-eval -- parses the bundle, never calls it
     expect(() => new Function(code)).not.toThrow();
     expect(code).not.toMatch(/^\s*(import|export)\s/m);
   });

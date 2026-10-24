@@ -23,7 +23,13 @@ export const BADGE_STYLE: Readonly<Record<BadgeKind, { color: string; textColor:
   error: { color: '#c62828', textColor: '#ffffff' },
 };
 
-const TIER_TEXT: Readonly<Record<string, string>> = { low: 'LOW', lite: 'LITE', medium: 'MED', high: 'HIGH', max: 'MAX' };
+const TIER_TEXT: Readonly<Record<string, string>> = {
+  low: 'LOW',
+  lite: 'LITE',
+  medium: 'MED',
+  high: 'HIGH',
+  max: 'MAX',
+};
 
 /** Badge text for a tier id (the tier that is running, see OverlayStatus.tier). */
 export const tierText = (tier: string): string => TIER_TEXT[tier] ?? 'LOW';
@@ -57,4 +63,5 @@ export function mergeBadges(list: ReadonlyArray<Badge | null | undefined>): Badg
   return best;
 }
 
-export const sameBadge = (a: Badge | null, b: Badge | null): boolean => a === b || (!!a && !!b && a.kind === b.kind && a.text === b.text);
+export const sameBadge = (a: Badge | null, b: Badge | null): boolean =>
+  a === b || (!!a && !!b && a.kind === b.kind && a.text === b.text);

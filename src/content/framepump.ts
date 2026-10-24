@@ -44,7 +44,9 @@ export class FramePump {
     if (!id) return;
     try {
       this.video.cancelVideoFrameCallback?.(id);
-    } catch (_) { /* the video is gone */ }
+    } catch (_) {
+      /* the video is gone */
+    }
   }
 
   private fired = (): void => {

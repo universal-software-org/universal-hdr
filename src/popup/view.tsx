@@ -82,7 +82,9 @@ export function StatusLines({ blocks }: { blocks: StatusBlock[] }) {
       {blocks.map((b, i) =>
         Array.isArray(b) ? (
           <div class="overlay-item" key={i}>
-            {b.map((l, j) => <Line line={l} key={j} />)}
+            {b.map((l, j) => (
+              <Line line={l} key={j} />
+            ))}
           </div>
         ) : (
           <Line line={b} key={i} />
@@ -95,16 +97,41 @@ export function StatusLines({ blocks }: { blocks: StatusBlock[] }) {
 const val = (e: Event): string => (e.currentTarget as HTMLInputElement | HTMLSelectElement).value;
 const checked = (e: Event): boolean => (e.currentTarget as HTMLInputElement).checked;
 
-function Slider({ id, label, min, max, step, m, on, disabled }: {
-  id: SliderKey; label: string; min: number; max: number; step: number; m: PopupModel; on: PopupActions; disabled?: boolean;
+function Slider({
+  id,
+  label,
+  min,
+  max,
+  step,
+  m,
+  on,
+  disabled,
+}: {
+  id: SliderKey;
+  label: string;
+  min: number;
+  max: number;
+  step: number;
+  m: PopupModel;
+  on: PopupActions;
+  disabled?: boolean;
 }) {
   return (
     <div class="slider-row">
       <label for={id}>{label}</label>
-      <span class="val" id={`${id}Val`}>{SLIDERS[id](m.sliders[id])}</span>
+      <span class="val" id={`${id}Val`}>
+        {SLIDERS[id](m.sliders[id])}
+      </span>
       <input
-        type="range" id={id} min={min} max={max} step={step} value={String(m.sliders[id])} disabled={disabled}
-        onInput={(e) => on.slide(id, Number(val(e)))} onChange={() => on.slideEnd()}
+        type="range"
+        id={id}
+        min={min}
+        max={max}
+        step={step}
+        value={String(m.sliders[id])}
+        disabled={disabled}
+        onInput={(e) => on.slide(id, Number(val(e)))}
+        onChange={() => on.slideEnd()}
       />
     </div>
   );
@@ -113,7 +140,9 @@ function Slider({ id, label, min, max, step, m, on, disabled }: {
 function Checkbox({ id, label, m, on }: { id: Check; label: string; m: PopupModel; on: PopupActions }) {
   return (
     <>
-      <label class="name" for={id}>{label}</label>
+      <label class="name" for={id}>
+        {label}
+      </label>
       <input type="checkbox" id={id} checked={m.checks[id]} onChange={(e) => on.check(id, checked(e))} />
     </>
   );
@@ -135,84 +164,187 @@ const PRESET_OPTIONS: [string, string][] = [
 
 function SettingsTab({ m, on }: { m: PopupModel; on: PopupActions }) {
   return (
-    <div class="tabpanel" id="tabSettings" role="tabpanel" aria-labelledby="tabBtnSettings" hidden={m.tab !== 'Settings'}>
+    <div
+      class="tabpanel"
+      id="tabSettings"
+      role="tabpanel"
+      aria-labelledby="tabBtnSettings"
+      hidden={m.tab !== 'Settings'}
+    >
       <section>
         <div class="row">
           <Checkbox id="enabled" label="Enabled" m={m} on={on} />
         </div>
         <div class="row">
-          <label class="name" for="siteOff" id="siteLabel">{m.siteLabel}</label>
-          <input type="checkbox" id="siteOff" checked={m.siteOff} disabled={m.siteOffDisabled} onChange={(e) => on.siteOff(checked(e))} />
+          <label class="name" for="siteOff" id="siteLabel">
+            {m.siteLabel}
+          </label>
+          <input
+            type="checkbox"
+            id="siteOff"
+            checked={m.siteOff}
+            disabled={m.siteOffDisabled}
+            onChange={(e) => on.siteOff(checked(e))}
+          />
         </div>
         <div class="row">
-          <label class="name" for="powerSource">Power</label>
+          <label class="name" for="powerSource">
+            Power
+          </label>
           <select id="powerSource" value={m.powerSource} onChange={(e) => on.powerSource(val(e))}>
             <option value="auto">Auto-detect</option>
             <option value="plugged">Plugged in</option>
             <option value="battery">On battery</option>
           </select>
         </div>
-        <p class="hint" id="powerNote">{m.powerNote}</p>
+        <p class="hint" id="powerNote">
+          {m.powerNote}
+        </p>
         {m.companionOffered && (
           <>
             <div class="row">
-              <span>Companion app: <span class="val" id="companionStatus">{m.companionStatus}</span></span>
-              <button type="button" id="companionBtn" onClick={() => on.companion()}>{m.companionConnected ? 'Disconnect' : 'Connect'}</button>
+              <span>
+                Companion app:{' '}
+                <span class="val" id="companionStatus">
+                  {m.companionStatus}
+                </span>
+              </span>
+              <button type="button" id="companionBtn" onClick={() => on.companion()}>
+                {m.companionConnected ? 'Disconnect' : 'Connect'}
+              </button>
             </div>
-            <p class="hint" id="companionDetail">{m.companionDetail}</p>
-            <p class="hint">The optional companion app tells the extension what the browser cannot: whether the PC is plugged in, and each monitor's real peak brightness and SDR white level. Connecting asks the browser for permission to talk to it. Without it, the Power setting relies on the browser's own battery information (if it has any) and Peak brightness uses the sliders.</p>
+            <p class="hint" id="companionDetail">
+              {m.companionDetail}
+            </p>
+            <p class="hint">
+              The optional companion app tells the extension what the browser cannot: whether the PC is plugged in, and
+              each monitor's real peak brightness and SDR white level. Connecting asks the browser for permission to
+              talk to it. Without it, the Power setting relies on the browser's own battery information (if it has any)
+              and Peak brightness uses the sliders.
+            </p>
           </>
         )}
       </section>
 
       <section>
         <div class="row">
-          <span>Monitor: <span class="val" id="monitorName">{m.monitorName}</span></span>
+          <span>
+            Monitor:{' '}
+            <span class="val" id="monitorName">
+              {m.monitorName}
+            </span>
+          </span>
         </div>
         <div class="row" id="profileIdRow">
-          <span>Profile ID: <span class="val" id="profileId">{m.profileId}</span></span>
+          <span>
+            Profile ID:{' '}
+            <span class="val" id="profileId">
+              {m.profileId}
+            </span>
+          </span>
         </div>
         <div class="row">
-          <label class="name" for="profileOn">Separate profile for this monitor</label>
-          <input type="checkbox" id="profileOn" checked={m.profileOn} disabled={m.profileOnDisabled} onChange={(e) => on.profileOn(checked(e))} />
+          <label class="name" for="profileOn">
+            Separate profile for this monitor
+          </label>
+          <input
+            type="checkbox"
+            id="profileOn"
+            checked={m.profileOn}
+            disabled={m.profileOnDisabled}
+            onChange={(e) => on.profileOn(checked(e))}
+          />
         </div>
         <details class="help" id="profilesPanel">
-          <summary>Saved profiles (<span id="profileCount">{m.profiles.length}</span>)</summary>
+          <summary>
+            Saved profiles (<span id="profileCount">{m.profiles.length}</span>)
+          </summary>
           <div id="profileList">
             {m.profiles.length === 0 && <p class="hint">No saved profiles.</p>}
             {m.profiles.map((p) => (
               <div class="row" key={p.id}>
-                <span class="pname" title={p.label}>{p.label}</span>
-                <button type="button" class="del" title="Delete this profile" aria-label="Delete this profile" onClick={() => on.deleteProfile(p.id)}>{'✕'}</button>
+                <span class="pname" title={p.label}>
+                  {p.label}
+                </span>
+                <button
+                  type="button"
+                  class="del"
+                  title="Delete this profile"
+                  aria-label="Delete this profile"
+                  onClick={() => on.deleteProfile(p.id)}
+                >
+                  {'✕'}
+                </button>
               </div>
             ))}
           </div>
         </details>
       </section>
 
-      <section id="hdrSection" class={[!m.checks.enabled && 'disabled', !m.checks.hdr && 'off'].filter(Boolean).join(' ') || undefined}>
+      <section
+        id="hdrSection"
+        class={[!m.checks.enabled && 'disabled', !m.checks.hdr && 'off'].filter(Boolean).join(' ') || undefined}
+      >
         <h2>HDR</h2>
         <div class="row switch">
           <Checkbox id="hdr" label="SDR to HDR" m={m} on={on} />
         </div>
         <div class="row">
-          <label class="name" for="peakPreset">Display peak preset</label>
+          <label class="name" for="peakPreset">
+            Display peak preset
+          </label>
           <select id="peakPreset" value={m.peakPreset} onChange={(e) => on.peakPreset(val(e))}>
-            <option value="auto" hidden={!m.companionOffered}>Auto (from companion app)</option>
-            <option value="custom" hidden disabled>Custom</option>
+            <option value="auto" hidden={!m.companionOffered}>
+              Auto (from companion app)
+            </option>
+            <option value="custom" hidden disabled>
+              Custom
+            </option>
             {PEAK_PRESETS.map(([peak, white], i) => (
-              <option value={String(peak)} key={peak}>{i === 0 ? `${peak} nits (SDR white ${white})` : `${peak} nits (${white})`}</option>
+              <option value={String(peak)} key={peak}>
+                {i === 0 ? `${peak} nits (SDR white ${white})` : `${peak} nits (${white})`}
+              </option>
             ))}
           </select>
         </div>
-        <p class="hint" id="peakNote">{m.peakNote}</p>
-        <Slider id="paperWhite" label="SDR white (set equal to OS)" min={80} max={400} step={1} disabled={m.peakAuto} m={m} on={on} />
-        <p class="hint" id="paperWhiteHint">{m.paperWhiteHint}</p>
-        {m.platform === 'windows' && <p class="hint" id="paperWhiteWin">{m.paperWhiteWin}</p>}
-        <Slider id="peakNits" label="Peak brightness" min={400} max={4000} step={50} disabled={m.peakAuto} m={m} on={on} />
+        <p class="hint" id="peakNote">
+          {m.peakNote}
+        </p>
+        <Slider
+          id="paperWhite"
+          label="SDR white (set equal to OS)"
+          min={80}
+          max={400}
+          step={1}
+          disabled={m.peakAuto}
+          m={m}
+          on={on}
+        />
+        <p class="hint" id="paperWhiteHint">
+          {m.paperWhiteHint}
+        </p>
+        {m.platform === 'windows' && (
+          <p class="hint" id="paperWhiteWin">
+            {m.paperWhiteWin}
+          </p>
+        )}
+        <Slider
+          id="peakNits"
+          label="Peak brightness"
+          min={400}
+          max={4000}
+          step={50}
+          disabled={m.peakAuto}
+          m={m}
+          on={on}
+        />
         <Slider id="hdrStrength" label="HDR strength" min={0} max={1} step={0.01} m={m} on={on} />
         <Slider id="adaptive" label="Adaptive HDR (ease white pages)" min={0} max={1} step={0.05} m={m} on={on} />
-        <p class="hint">Eases the highlight boost when much of the picture is a flat, bright white or cream area, such as a white page, slide, paper or plain bright wall, so it does not blaze at full peak. Textured bright scenes (snow, sky, a white car) and strongly coloured areas are left alone. 0 turns it off and skips the scene analysis.</p>
+        <p class="hint">
+          Eases the highlight boost when much of the picture is a flat, bright white or cream area, such as a white
+          page, slide, paper or plain bright wall, so it does not blaze at full peak. Textured bright scenes (snow, sky,
+          a white car) and strongly coloured areas are left alone. 0 turns it off and skips the scene analysis.
+        </p>
         <details class="help" id="advancedPanel">
           <summary>Advanced</summary>
           <Slider id="saturation" label="Saturation" min={0.8} max={1.5} step={0.05} m={m} on={on} />
@@ -220,7 +352,9 @@ function SettingsTab({ m, on }: { m: PopupModel; on: PopupActions }) {
           <Slider id="shadowGamma" label="Shadow gamma" min={0.9} max={1.3} step={0.01} m={m} on={on} />
         </details>
         <div class="row">
-          <label class="name" for="encoding">Output encoding</label>
+          <label class="name" for="encoding">
+            Output encoding
+          </label>
           <select id="encoding" value={m.encoding} onChange={(e) => on.encoding(val(e))}>
             <option value="auto">Auto</option>
             <option value="srgb">sRGB curve</option>
@@ -229,40 +363,79 @@ function SettingsTab({ m, on }: { m: PopupModel; on: PopupActions }) {
         </div>
         <details class="help">
           <summary>HDR help</summary>
-          <p class="hint">Washed out? Under Advanced, raise Black floor or Saturation, or try Linear encoding. Dark and crushed? Lower Black floor or try the sRGB curve.</p>
-          <p class="hint">Set SDR white equal to your OS{'’'}s SDR white level. It does not change brightness {'—'} use the OS brightness control for that. It only sets the highlight headroom (Peak {'÷'} SDR white); a higher value means less highlight expansion.</p>
-          <OsHint os="windows" m={m}>Windows: SDR white = 80 + {'“'}SDR content brightness{'”'} slider {'×'} 4 nits (0 = 80, 31 {'≈'} 203, 100 = 480). Turn HDR on in Settings {'→'} System {'→'} Display {'→'} Use HDR.</OsHint>
-          <OsHint os="mac" m={m}>macOS: SDR white follows your display brightness, and the HDR headroom above it shrinks as brightness goes up, so lower brightness leaves more room for highlights. Built-in XDR displays are always HDR-capable; on external displays turn on {'“'}High Dynamic Range{'”'} in System Settings {'→'} Displays.</OsHint>
-          <OsHint os="mac" m={m}>MacBook Pro XDR: pick the 1500 nits preset, then set SDR white to match your current brightness.</OsHint>
+          <p class="hint">
+            Washed out? Under Advanced, raise Black floor or Saturation, or try Linear encoding. Dark and crushed? Lower
+            Black floor or try the sRGB curve.
+          </p>
+          <p class="hint">
+            Set SDR white equal to your OS{'’'}s SDR white level. It does not change brightness {'—'} use the OS
+            brightness control for that. It only sets the highlight headroom (Peak {'÷'} SDR white); a higher value
+            means less highlight expansion.
+          </p>
+          <OsHint os="windows" m={m}>
+            Windows: SDR white = 80 + {'“'}SDR content brightness{'”'} slider {'×'} 4 nits (0 = 80, 31 {'≈'} 203, 100 =
+            480). Turn HDR on in Settings {'→'} System {'→'} Display {'→'} Use HDR.
+          </OsHint>
+          <OsHint os="mac" m={m}>
+            macOS: SDR white follows your display brightness, and the HDR headroom above it shrinks as brightness goes
+            up, so lower brightness leaves more room for highlights. Built-in XDR displays are always HDR-capable; on
+            external displays turn on {'“'}High Dynamic Range{'”'} in System Settings {'→'} Displays.
+          </OsHint>
+          <OsHint os="mac" m={m}>
+            MacBook Pro XDR: pick the 1500 nits preset, then set SDR white to match your current brightness.
+          </OsHint>
           <p class="hint">Tested on Windows and macOS.</p>
         </details>
       </section>
 
-      <section id="vsrSection" class={[!m.checks.enabled && 'disabled', !m.checks.vsr && 'off'].filter(Boolean).join(' ') || undefined}>
+      <section
+        id="vsrSection"
+        class={[!m.checks.enabled && 'disabled', !m.checks.vsr && 'off'].filter(Boolean).join(' ') || undefined}
+      >
         <h2>Super Resolution</h2>
         <div class="row switch">
           <Checkbox id="vsr" label="Upscale + RCAS sharpen" m={m} on={on} />
         </div>
         <div class="row">
-          <label class="name" for="preset">Upscaler</label>
+          <label class="name" for="preset">
+            Upscaler
+          </label>
           <select id="preset" value={m.preset} onChange={(e) => on.preset(val(e))}>
-            {PRESET_OPTIONS.map(([v, label]) => <option value={v} key={v}>{label}</option>)}
+            {PRESET_OPTIONS.map(([v, label]) => (
+              <option value={v} key={v}>
+                {label}
+              </option>
+            ))}
           </select>
         </div>
-        <p class="hint" id="presetNote">{m.presetNote}</p>
-        <p class="hint">AI adds detail with a small neural network on the brightness channel and only kicks in when the picture is scaled up by more than 1.3{'×'}. Colour still comes from EASU, except with Lite, which filters colour itself. The Status section below shows what Auto picked and why.</p>
+        <p class="hint" id="presetNote">
+          {m.presetNote}
+        </p>
+        <p class="hint">
+          AI adds detail with a small neural network on the brightness channel and only kicks in when the picture is
+          scaled up by more than 1.3{'×'}. Colour still comes from EASU, except with Lite, which filters colour itself.
+          The Status section below shows what Auto picked and why.
+        </p>
         <Slider id="sharpness" label="Sharpness" min={0} max={1} step={0.01} m={m} on={on} />
         <Slider id="cleanup" label="Source clean-up (deblock/denoise)" min={0} max={1} step={0.05} m={m} on={on} />
       </section>
 
       <section>
         <h2>Status</h2>
-        <div id="status"><StatusLines blocks={m.status} /></div>
-        <div id="powerStatus"><StatusLines blocks={m.power} /></div>
+        <div id="status">
+          <StatusLines blocks={m.status} />
+        </div>
+        <div id="powerStatus">
+          <StatusLines blocks={m.power} />
+        </div>
       </section>
 
-      <button id="reset" type="button" onClick={() => on.reset()}>Reset to defaults</button>
-      <div class="hint" id="saveMsg">{m.saveMsg}</div>
+      <button id="reset" type="button" onClick={() => on.reset()}>
+        Reset to defaults
+      </button>
+      <div class="hint" id="saveMsg">
+        {m.saveMsg}
+      </div>
     </div>
   );
 }
@@ -272,14 +445,29 @@ function AboutTab({ m }: { m: PopupModel }) {
     <div class="tabpanel" id="tabAbout" role="tabpanel" aria-labelledby="tabBtnAbout" hidden={m.tab !== 'About'}>
       <section>
         <h2>About</h2>
-        <p style={{ margin: '0 0 6px' }}>Universal HDR + VSR <span class="val" id="aboutVersion">{m.version && `v${m.version}`}</span></p>
+        <p style={{ margin: '0 0 6px' }}>
+          Universal HDR + VSR{' '}
+          <span class="val" id="aboutVersion">
+            {m.version && `v${m.version}`}
+          </span>
+        </p>
         <p style={{ margin: '0 0 6px' }}>Created by Kenny Do</p>
-        <p class="hint" style={{ marginTop: 0 }}>SDR-to-HDR inverse tone mapping and super resolution (EASU, MicroSR and small neural networks) for any HTML5 video, run on your GPU with WebGPU. Nothing leaves your computer.</p>
+        <p class="hint" style={{ marginTop: 0 }}>
+          SDR-to-HDR inverse tone mapping and super resolution (EASU, MicroSR and small neural networks) for any HTML5
+          video, run on your GPU with WebGPU. Nothing leaves your computer.
+        </p>
       </section>
       <section>
         <h2>Links and licences</h2>
-        <p style={{ margin: '0 0 6px' }}><a href="https://github.com/ke-d/universal-hdr" target="_blank" rel="noopener noreferrer">Source code and issues</a></p>
-        <p class="hint" style={{ marginTop: 0 }}>Mozilla Public License 2.0. Includes AMD FidelityFX FSR 1 (MIT) and ArtCNN by Artoriuz (MIT); see THIRD_PARTY_NOTICES in the source.</p>
+        <p style={{ margin: '0 0 6px' }}>
+          <a href="https://github.com/ke-d/universal-hdr" target="_blank" rel="noopener noreferrer">
+            Source code and issues
+          </a>
+        </p>
+        <p class="hint" style={{ marginTop: 0 }}>
+          Mozilla Public License 2.0. Includes AMD FidelityFX FSR 1 (MIT) and ArtCNN by Artoriuz (MIT); see
+          THIRD_PARTY_NOTICES in the source.
+        </p>
       </section>
     </div>
   );
@@ -292,7 +480,17 @@ export function PopupView({ m, on }: { m: PopupModel; on: PopupActions }) {
       <h1>Universal HDR + VSR</h1>
       <div class="tabs" role="tablist">
         {tabs.map((t) => (
-          <button type="button" role="tab" id={`tabBtn${t}`} aria-controls={`tab${t}`} aria-selected={m.tab === t ? 'true' : 'false'} key={t} onClick={() => on.tab(t)}>{t}</button>
+          <button
+            type="button"
+            role="tab"
+            id={`tabBtn${t}`}
+            aria-controls={`tab${t}`}
+            aria-selected={m.tab === t ? 'true' : 'false'}
+            key={t}
+            onClick={() => on.tab(t)}
+          >
+            {t}
+          </button>
         ))}
       </div>
       <SettingsTab m={m} on={on} />

@@ -2,8 +2,14 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 /** ITU-recommended paper white (nits) by display peak brightness (nits): [peak, paperWhite]. */
-export const PEAK_PRESETS: ReadonlyArray<readonly [number, number]> =
-  [[400, 101], [600, 138], [800, 172], [1000, 203], [1500, 276], [2000, 343]];
+export const PEAK_PRESETS: ReadonlyArray<readonly [number, number]> = [
+  [400, 101],
+  [600, 138],
+  [800, 172],
+  [1000, 203],
+  [1500, 276],
+  [2000, 343],
+];
 
 /** Index of the preset row matching both peak and paper white, or -1 (custom). */
 export function matchingPreset(peak: number, paperWhite: number): number {
@@ -71,10 +77,13 @@ const MIN_SDR_WHITE_TOLERANCE = 0.5;
  * moves off 80, and 80 nits of paper white would be dim, so the reference white for the peak is used instead.
  * Keep in sync with universal-hdr-native `settings::auto_values`.
  */
-export function autoPeak(d: { hdr: boolean; peakNits: number; sdrWhiteNits: number } | null): { peakNits: number; paperWhite: number } | null {
+export function autoPeak(
+  d: { hdr: boolean; peakNits: number; sdrWhiteNits: number } | null,
+): { peakNits: number; paperWhite: number } | null {
   if (!d || !d.hdr) return null;
   const clamp = (v: number, r: { min: number; max: number }) => Math.min(r.max, Math.max(r.min, Math.round(v)));
   const peakNits = clamp(d.peakNits, PEAK_RANGE);
-  const white = d.sdrWhiteNits <= WINDOWS_MIN_SDR_WHITE + MIN_SDR_WHITE_TOLERANCE ? referencePaperWhite(peakNits) : d.sdrWhiteNits;
+  const white =
+    d.sdrWhiteNits <= WINDOWS_MIN_SDR_WHITE + MIN_SDR_WHITE_TOLERANCE ? referencePaperWhite(peakNits) : d.sdrWhiteNits;
   return { peakNits, paperWhite: clamp(white, PAPER_WHITE_RANGE) };
 }

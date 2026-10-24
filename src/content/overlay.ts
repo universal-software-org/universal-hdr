@@ -12,8 +12,16 @@ import type { GpuState } from './gpu';
 import { microPass } from './micro';
 import { parseObjectPosition, positionOffset } from './position';
 import {
-  CONTROLS_STRIP_PX, FRAME_STALL_MS, MAX_DIM, PLACE_CHECK_MS, failedVideos, hdrQuery, logFailure,
-  overlayByVideo, overlays, state,
+  CONTROLS_STRIP_PX,
+  FRAME_STALL_MS,
+  MAX_DIM,
+  PLACE_CHECK_MS,
+  failedVideos,
+  hdrQuery,
+  logFailure,
+  overlayByVideo,
+  overlays,
+  state,
 } from './state';
 import { UNIFORM_FLOATS, U, packUniforms, resolveSrgbEncoding } from './uniforms';
 import type { Layout } from './uniforms';
@@ -111,7 +119,11 @@ export class Overlay {
 
   constructor(video: HTMLVideoElement) {
     this.video = video;
-    this.pump = new FramePump(video, () => this.onFrame(), () => this.visible);
+    this.pump = new FramePump(
+      video,
+      () => this.onFrame(),
+      () => this.visible,
+    );
     this.canvas = document.createElement('canvas');
     this.canvas.setAttribute('data-uhdr', '1');
   }
@@ -176,7 +188,9 @@ export class Overlay {
 
     try {
       ctx.unconfigure();
-    } catch (_) { /* ignore */ }
+    } catch (_) {
+      /* ignore */
+    }
 
     // 'srgb-linear' (scRGB) is preferred, but some Chromium builds (e.g. Brave) don't ship it
     // as a canvas PredefinedColorSpace yet. Fall back to 'srgb' and sRGB-encode in the shader;
@@ -266,7 +280,11 @@ export class Overlay {
 
   releaseClean(): void {
     for (const i of [0, 1] as const) {
-      try { this.cleanTex[i]?.destroy(); } catch (_) { /* ignore */ }
+      try {
+        this.cleanTex[i]?.destroy();
+      } catch (_) {
+        /* ignore */
+      }
       this.cleanTex[i] = null;
       this.cleanView[i] = null;
     }
@@ -595,17 +613,23 @@ export class Overlay {
     this.restoreVideo();
     try {
       if (this.ctx) this.ctx.unconfigure();
-    } catch (_) { /* ignore */ }
+    } catch (_) {
+      /* ignore */
+    }
     try {
       if (this.midTexture) this.midTexture.destroy();
-    } catch (_) { /* ignore */ }
+    } catch (_) {
+      /* ignore */
+    }
     try {
       if (this.uniformBuffer) this.uniformBuffer.destroy();
       if (this.histBuffer) this.histBuffer.destroy();
       if (this.statsBuffer) this.statsBuffer.destroy();
       if (this.dummyTex) this.dummyTex.destroy();
       if (this.toneLut) this.toneLut.destroy();
-    } catch (_) { /* ignore */ }
+    } catch (_) {
+      /* ignore */
+    }
     this.releaseClean();
     this.aiTex.release();
     this.histBuffer = null;
@@ -642,7 +666,14 @@ export class Overlay {
     const vh = video.videoHeight;
     const L = this.layout;
     if (!vw || !vh || !bw || !bh) {
-      L.x = 0; L.y = 0; L.w = 0; L.h = 0; L.u0 = 0; L.v0 = 0; L.u1 = 1; L.v1 = 1;
+      L.x = 0;
+      L.y = 0;
+      L.w = 0;
+      L.h = 0;
+      L.u0 = 0;
+      L.v0 = 0;
+      L.u1 = 1;
+      L.v1 = 1;
       return;
     }
     const cs = getComputedStyle(video);
@@ -659,21 +690,26 @@ export class Overlay {
     const sCover = Math.max(bw / vw, bh / vh);
     switch (fit) {
       case 'contain':
-        dw = vw * sContain; dh = vh * sContain;
+        dw = vw * sContain;
+        dh = vh * sContain;
         break;
       case 'cover':
-        dw = vw * sCover; dh = vh * sCover;
+        dw = vw * sCover;
+        dh = vh * sCover;
         break;
       case 'none':
-        dw = vw * kx; dh = vh * ky;
+        dw = vw * kx;
+        dh = vh * ky;
         break;
       case 'scale-down': {
         const s = Math.min(sContain, kx);
-        dw = vw * s; dh = vh * s;
+        dw = vw * s;
+        dh = vh * s;
         break;
       }
       default: // fill
-        dw = bw; dh = bh;
+        dw = bw;
+        dh = bh;
     }
 
     const ox = positionOffset(px, bw - dw, kx);
@@ -684,7 +720,14 @@ export class Overlay {
     const x1 = Math.round(Math.min(ox + dw, bw));
     const y1 = Math.round(Math.min(oy + dh, bh));
     if (x1 <= x0 || y1 <= y0 || dw <= 0 || dh <= 0) {
-      L.x = 0; L.y = 0; L.w = 0; L.h = 0; L.u0 = 0; L.v0 = 0; L.u1 = 1; L.v1 = 1;
+      L.x = 0;
+      L.y = 0;
+      L.w = 0;
+      L.h = 0;
+      L.u0 = 0;
+      L.v0 = 0;
+      L.u1 = 1;
+      L.v1 = 1;
       return;
     }
     L.x = x0;
@@ -700,16 +743,19 @@ export class Overlay {
   // Uniform packing lives in uniforms.ts (see packUniforms for the buffer layout).
   writeUniforms(): void {
     if (!this.uniformBuffer || !this.gpu) return;
-    packUniforms({
-      layout: this.layout,
-      settings: state.settings,
-      sourceHdr: this.sourceHdr,
-      hdrAvailable: this.hdrAvailable,
-      canvasSrgbFallback: this.encodeSrgb,
-      resetPrev: this.resetPrev,
-      resetStats: this.resetStats,
-      statsDt: this.statsDt,
-    }, this.uniforms);
+    packUniforms(
+      {
+        layout: this.layout,
+        settings: state.settings,
+        sourceHdr: this.sourceHdr,
+        hdrAvailable: this.hdrAvailable,
+        canvasSrgbFallback: this.encodeSrgb,
+        resetPrev: this.resetPrev,
+        resetStats: this.resetStats,
+        statsDt: this.statsDt,
+      },
+      this.uniforms,
+    );
     this.gpu.device.queue.writeBuffer(this.uniformBuffer, 0, this.uniforms);
   }
 
@@ -734,7 +780,11 @@ export class Overlay {
     // Invariant (all created together in initGPU). The old code threw from createBindGroup here.
     if (!uniformBuffer || !statsBuffer || !histBuffer || !toneLutView) throw new Error('GPU buffers missing');
     if (this.midTexture) {
-      try { this.midTexture.destroy(); } catch (_) { /* ignore */ }
+      try {
+        this.midTexture.destroy();
+      } catch (_) {
+        /* ignore */
+      }
     }
     this.midTexture = g.device.createTexture({
       label: 'uhdr-mid',
@@ -943,7 +993,8 @@ export class Overlay {
     // Optional stages follow the uniforms actually uploaded (single source of truth for the shader).
     const u = this.uniforms;
     const cleanActive = (u[U.CLEANUP] as number) > 0;
-    const adaptActive = (u[U.ADAPTIVE] as number) > 0 && (u[U.HDR] as number) > 0.5 && (u[U.HDR_AVAILABLE] as number) > 0.5;
+    const adaptActive =
+      (u[U.ADAPTIVE] as number) > 0 && (u[U.HDR] as number) > 0.5 && (u[U.HDR_AVAILABLE] as number) > 0.5;
     const cur = this.cleanIdx;
     if (cleanActive) {
       this.ensureClean(g, video.videoWidth, video.videoHeight);
@@ -958,7 +1009,8 @@ export class Overlay {
       this.statsStamp = t;
     }
     // Re-upload when the reset flags changed or (adaptive on) every analysis, since the frame interval changes.
-    if (adaptActive || u[U.RESET_PREV] !== (this.resetPrev ? 1 : 0) || u[U.RESET_STATS] !== (this.resetStats ? 1 : 0)) this.writeUniforms();
+    if (adaptActive || u[U.RESET_PREV] !== (this.resetPrev ? 1 : 0) || u[U.RESET_STATS] !== (this.resetStats ? 1 : 0))
+      this.writeUniforms();
     const curIdx = cleanActive ? this.cleanIdx : cur;
     const prevIdx = 1 - curIdx;
     const curView = this.cleanView[curIdx as 0 | 1];
@@ -1003,13 +1055,23 @@ export class Overlay {
     // normal EASU pass below runs.
     let aiActive = false;
     const srcKey = `${video.videoWidth}x${video.videoHeight}`;
-    if (srcKey !== this.lastSrcKey) { // a different video: Auto starts fresh instead of keeping the previous video's tier
+    if (srcKey !== this.lastSrcKey) {
+      // a different video: Auto starts fresh instead of keeping the previous video's tier
       this.lastSrcKey = srcKey;
       this.lastTier = 'low';
     }
     const resolved = resolvePreset(state.settings.preset, {
-      vsr: state.settings.vsr, dstW: L.w, dstH: L.h, srcW: video.videoWidth, srcH: video.videoHeight,
-      cropU: L.u1 - L.u0, cropV: L.v1 - L.v0, fps: video.paused ? 30 : this.fps, power: state.power, prev: this.lastTier, prevScale: this.lastScale,
+      vsr: state.settings.vsr,
+      dstW: L.w,
+      dstH: L.h,
+      srcW: video.videoWidth,
+      srcH: video.videoHeight,
+      cropU: L.u1 - L.u0,
+      cropV: L.v1 - L.v0,
+      fps: video.paused ? 30 : this.fps,
+      power: state.power,
+      prev: this.lastTier,
+      prevScale: this.lastScale,
     });
     this.lastScale = Math.min(L.w / (video.videoWidth * (L.u1 - L.u0)), L.h / (video.videoHeight * (L.v1 - L.v0)));
     this.resolved = resolved;
@@ -1019,23 +1081,40 @@ export class Overlay {
     // Lite (MicroSR) replaces the EASU pass itself, with no feature maps; the same scale limit and failure handling as the AI presets.
     let microActive = false;
     const micro = g.micro.get(MICRO_MODEL.hid);
-    if (aiWanted(resolved.upscaler, state.settings.vsr, L.w, L.h, video.videoWidth, video.videoHeight, L.u1 - L.u0, L.v1 - L.v0)) {
+    if (
+      aiWanted(
+        resolved.upscaler,
+        state.settings.vsr,
+        L.w,
+        L.h,
+        video.videoWidth,
+        video.videoHeight,
+        L.u1 - L.u0,
+        L.v1 - L.v0,
+      )
+    ) {
       if (resolved.upscaler === 'micro') {
         if (micro) microActive = true;
         else if (!g.microPending.has(MICRO_MODEL.hid) && !this.aiFailed) {
-          ensureMicro(g, MICRO_MODEL).then(() => this.renderOnce(), (err: unknown) => {
-            this.aiFailed = true;
-            this.aiError = errMessage(err);
-            console.warn('[Universal HDR] MicroSR upscaler unavailable:', this.aiError);
-          });
+          ensureMicro(g, MICRO_MODEL).then(
+            () => this.renderOnce(),
+            (err: unknown) => {
+              this.aiFailed = true;
+              this.aiError = errMessage(err);
+              console.warn('[Universal HDR] MicroSR upscaler unavailable:', this.aiError);
+            },
+          );
         }
       } else if (ai) aiActive = true;
       else if (!g.aiPending.has(aiShape(model)) && !this.aiFailed) {
-        ensureAi(g, model).then(() => this.renderOnce(), (err: unknown) => {
-          this.aiFailed = true;
-          this.aiError = errMessage(err);
-          console.warn('[Universal HDR] AI upscaler unavailable:', this.aiError);
-        });
+        ensureAi(g, model).then(
+          () => this.renderOnce(),
+          (err: unknown) => {
+            this.aiFailed = true;
+            this.aiError = errMessage(err);
+            console.warn('[Universal HDR] AI upscaler unavailable:', this.aiError);
+          },
+        );
       }
     }
     if (!aiActive && this.aiTex.ready) this.aiTex.release();
@@ -1046,7 +1125,17 @@ export class Overlay {
       // Clean-up writes a new texture every draw, so it never skips.
       const aiKey = `${model.id}|${video.videoWidth}x${video.videoHeight}|${video.currentTime}`;
       if (cleanActive || !this.aiRanLast || !this.aiTex.ready || aiKey !== this.aiKey) {
-        this.aiTex.encode(encoder, g, ai, model, this.uniformBuffer, external, easuClean, video.videoWidth, video.videoHeight);
+        this.aiTex.encode(
+          encoder,
+          g,
+          ai,
+          model,
+          this.uniformBuffer,
+          external,
+          easuClean,
+          video.videoWidth,
+          video.videoHeight,
+        );
         this.aiKey = aiKey;
       }
       this.aiTex.resample(encoder, g, ai, midView, this.uniformBuffer, external, easuClean);
@@ -1156,7 +1245,13 @@ export class Overlay {
   private upscalerNote(): string | null {
     const r = this.resolved;
     const auto = state.settings.preset === 'auto';
-    if (this.aiRanLast || this.microRanLast || !r || (r.upscaler === 'easu' && (auto || state.settings.preset === 'low'))) return null;
+    if (
+      this.aiRanLast ||
+      this.microRanLast ||
+      !r ||
+      (r.upscaler === 'easu' && (auto || state.settings.preset === 'low'))
+    )
+      return null;
     if (this.aiError) return `AI unavailable, using EASU: ${this.aiError}`;
     if (auto) return null;
     if (!state.settings.vsr) return 'AI needs upscaling turned on';

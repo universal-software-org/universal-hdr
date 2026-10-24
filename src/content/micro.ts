@@ -31,7 +31,11 @@ export async function createMicroGpu(device: GPUDevice, module: GPUShaderModule,
       { binding: 9, visibility: F, buffer: { type: 'uniform' } },
     ],
   });
-  const weights = device.createBuffer({ label: 'uhdr-micro-weights', size: AI_MAX_VEC4S * 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+  const weights = device.createBuffer({
+    label: 'uhdr-micro-weights',
+    size: AI_MAX_VEC4S * 16,
+    usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+  });
   device.queue.writeBuffer(weights, 0, decodeMicroWeights(b64, model));
   const pipeline = await device.createRenderPipelineAsync({
     label: 'uhdr-micro',
@@ -45,10 +49,16 @@ export async function createMicroGpu(device: GPUDevice, module: GPUShaderModule,
 
 /** Records the MicroSR upscale into `target` (the mid texture), the replacement for the EASU pass. */
 export function microPass(
-  encoder: GPUCommandEncoder, g: GpuState, micro: MicroGpu, target: GPUTextureView, uniformBuffer: GPUBuffer,
-  external: GPUExternalTexture, clean: GPUTextureView,
+  encoder: GPUCommandEncoder,
+  g: GpuState,
+  micro: MicroGpu,
+  target: GPUTextureView,
+  uniformBuffer: GPUBuffer,
+  external: GPUExternalTexture,
+  clean: GPUTextureView,
 ): void {
-  const bindGroup = g.device.createBindGroup({ // the external texture is only valid this task: fresh every frame
+  const bindGroup = g.device.createBindGroup({
+    // the external texture is only valid this task: fresh every frame
     label: 'uhdr-micro-bg',
     layout: micro.layout,
     entries: [

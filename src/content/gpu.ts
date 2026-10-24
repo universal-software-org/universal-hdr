@@ -50,9 +50,15 @@ let gpuErrorMsg: string | null = null;
 let adapterInfoCache: GpuInfo | null = null;
 
 export const gpuStatus = {
-  get error(): string | null { return gpuErrorMsg; },
-  set error(v: string | null) { gpuErrorMsg = v; },
-  get adapterInfo(): GpuInfo | null { return adapterInfoCache; },
+  get error(): string | null {
+    return gpuErrorMsg;
+  },
+  set error(v: string | null) {
+    gpuErrorMsg = v;
+  },
+  get adapterInfo(): GpuInfo | null {
+    return adapterInfoCache;
+  },
 };
 
 type LegacyAdapter = GPUAdapter & { requestAdapterInfo?: () => Promise<GPUAdapterInfo> };
@@ -60,14 +66,18 @@ type LegacyAdapter = GPUAdapter & { requestAdapterInfo?: () => Promise<GPUAdapte
 async function createGPU(): Promise<GpuState> {
   // On battery ask for the integrated GPU (a hybrid laptop's discrete GPU would wake up and receive every decoded frame over PCIe). The device
   // is created once, so this only reflects the state at start; plugged in or unknown keeps the fast GPU.
-  const adapter = await navigator.gpu.requestAdapter({ powerPreference: state.power === 'battery' ? 'low-power' : 'high-performance' });
+  const adapter = await navigator.gpu.requestAdapter({
+    powerPreference: state.power === 'battery' ? 'low-power' : 'high-performance',
+  });
   if (!adapter) throw new Error('No WebGPU adapter available');
   let info: GPUAdapterInfo | null = null;
   try {
     // requestAdapterInfo() is the pre-adapter.info API; it is absent from current typings, hence the cast.
     const legacy = adapter as LegacyAdapter;
     info = adapter.info || (legacy.requestAdapterInfo ? await legacy.requestAdapterInfo() : null);
-  } catch (_) { /* ignore */ }
+  } catch (_) {
+    /* ignore */
+  }
   adapterInfoCache = info
     ? {
         vendor: info.vendor || '',
@@ -145,7 +155,11 @@ async function createGPU(): Promise<GpuState> {
     label: 'uhdr-tonelut-layout',
     entries: [
       { binding: 0, visibility: COMPUTE, buffer: { type: 'uniform' } },
-      { binding: 11, visibility: COMPUTE, storageTexture: { access: 'write-only', format: 'rgba16float', viewDimension: '3d' } },
+      {
+        binding: 11,
+        visibility: COMPUTE,
+        storageTexture: { access: 'write-only', format: 'rgba16float', viewDimension: '3d' },
+      },
     ],
   });
 
@@ -196,8 +210,27 @@ async function createGPU(): Promise<GpuState> {
   ]);
 
   const g: GpuState = {
-    adapter, device, timer: wantTiming ? new GpuTimer(device) : null, module, canvasFormat, ai: new Map(), aiPending: new Set(), micro: new Map(), microPending: new Set(), layoutEasu, layoutFinal, layoutClean, layoutCompute, layoutToneLut, sampler,
-    easuPipeline, finalPipeline, cleanPipeline, histPipeline, statsPipeline, toneLutPipeline,
+    adapter,
+    device,
+    timer: wantTiming ? new GpuTimer(device) : null,
+    module,
+    canvasFormat,
+    ai: new Map(),
+    aiPending: new Set(),
+    micro: new Map(),
+    microPending: new Set(),
+    layoutEasu,
+    layoutFinal,
+    layoutClean,
+    layoutCompute,
+    layoutToneLut,
+    sampler,
+    easuPipeline,
+    finalPipeline,
+    cleanPipeline,
+    histPipeline,
+    statsPipeline,
+    toneLutPipeline,
   };
 
   void device.lost.then((lostInfo) => {

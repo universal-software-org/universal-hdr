@@ -32,7 +32,9 @@ export class TabBadges {
 
   private apply(tabId: number): void {
     const best = mergeBadges([...(this.frames.get(tabId)?.values() ?? [])]);
-    const call = (r: unknown): void => { if (r && typeof (r as Promise<unknown>).catch === 'function') (r as Promise<unknown>).catch(() => {}); };
+    const call = (r: unknown): void => {
+      if (r && typeof (r as Promise<unknown>).catch === 'function') (r as Promise<unknown>).catch(() => {});
+    };
     try {
       call(this.action.setBadgeText({ tabId, text: best ? best.text : '' }));
       if (best) {
@@ -40,6 +42,8 @@ export class TabBadges {
         call(this.action.setBadgeBackgroundColor({ tabId, color: s.color }));
         call(this.action.setBadgeTextColor?.({ tabId, color: s.textColor }));
       }
-    } catch (_) { /* the tab is gone */ }
+    } catch (_) {
+      /* the tab is gone */
+    }
   }
 }

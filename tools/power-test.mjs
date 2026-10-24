@@ -16,11 +16,15 @@ const arg = (name, dflt) => {
 };
 const seconds = Number(arg('seconds', 30));
 const warmup = Number(arg('warmup', 5));
-const labels = arg('labels', 'off,low,medium,high,max').split(',').map((s) => s.trim()).filter(Boolean);
+const labels = arg('labels', 'off,low,medium,high,max')
+  .split(',')
+  .map((s) => s.trim())
+  .filter(Boolean);
 const csvPath = arg('csv', '');
 const gpu = arg('gpu', '0');
 const yes = process.argv.includes('--yes');
-if (!(seconds > 0) || !(warmup >= 0) || !labels.length) throw new Error('usage: --seconds N (> 0) --warmup N (>= 0) --labels a,b,c');
+if (!(seconds > 0) || !(warmup >= 0) || !labels.length)
+  throw new Error('usage: --seconds N (> 0) --warmup N (>= 0) --labels a,b,c');
 
 const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
 const ask = (q) => new Promise((res) => rl.question(q, res));

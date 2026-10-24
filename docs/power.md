@@ -28,17 +28,17 @@ Run on a quiet machine, on AC power, with the display at a fixed brightness.
 
 Watts over the extension being off (plain `<video>`), desktop discrete GPU, 1080p30 shown at 1.4x, four alternated rounds.
 
-| Feature | Cost | Notes |
-|---|---|---|
-| Canvas on screen, cleared | about 0 to +2 W | +2.1 W in the first run, about 0 W (within noise) on a second setup, for every canvas format Chrome offered. It depends on the machine and display, for example whether the plain video gets a hardware overlay plane. |
-| Importing the video frame | about +0 W | |
-| Upscale pass + final pass (`passthru`) | +3.2 W | Two full-size `rgba16float` passes. |
-| SDR to HDR (`hdr`) | +3.8 W | Includes the default clean-up and adaptive stages; the conversion itself is about +0.4 W over `passthru`. |
-| Low (plain EASU) | about +4.4 W | +0.6 W over `hdr`. |
-| Lite (one pass in place of EASU) | about +5.2 W | +1.4 W over `hdr`. Less certain; its cost grows with the output size (2x to 4K is about twice the 1.4x cost), unlike Medium's, which is fixed by the source size. |
-| Medium | +8.8 W | +5.0 W over `hdr`. |
-| High | about +12.0 W | +8.2 W over `hdr`. |
-| Max | about +23.7 W | +19.9 W over `hdr`. |
+| Feature                                | Cost            | Notes                                                                                                                                                                                                                  |
+| -------------------------------------- | --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Canvas on screen, cleared              | about 0 to +2 W | +2.1 W in the first run, about 0 W (within noise) on a second setup, for every canvas format Chrome offered. It depends on the machine and display, for example whether the plain video gets a hardware overlay plane. |
+| Importing the video frame              | about +0 W      |                                                                                                                                                                                                                        |
+| Upscale pass + final pass (`passthru`) | +3.2 W          | Two full-size `rgba16float` passes.                                                                                                                                                                                    |
+| SDR to HDR (`hdr`)                     | +3.8 W          | Includes the default clean-up and adaptive stages; the conversion itself is about +0.4 W over `passthru`.                                                                                                              |
+| Low (plain EASU)                       | about +4.4 W    | +0.6 W over `hdr`.                                                                                                                                                                                                     |
+| Lite (one pass in place of EASU)       | about +5.2 W    | +1.4 W over `hdr`. Less certain; its cost grows with the output size (2x to 4K is about twice the 1.4x cost), unlike Medium's, which is fixed by the source size.                                                      |
+| Medium                                 | +8.8 W          | +5.0 W over `hdr`.                                                                                                                                                                                                     |
+| High                                   | about +12.0 W   | +8.2 W over `hdr`.                                                                                                                                                                                                     |
+| Max                                    | about +23.7 W   | +19.9 W over `hdr`.                                                                                                                                                                                                    |
 
 Totals marked "about" are `hdr` plus the tier's increment over `hdr`, which was measured in separate runs (and agreed within 0.1 W for Medium), so they carry about 1 to 2 W of error. The cost does not grow smoothly with network size: a light network can stay at the GPU's idle clocks, while a heavier one pushes it to boost clocks, which is why Medium is much cheaper than High.
 
@@ -48,15 +48,15 @@ On the Intel laptop (integrated GPU, package power, 3 alternated rounds) `hdr` w
 
 GPU time of the final pass from the per-stage timer (desktop GPU, test clip at 2721 px wide, mean of two runs of six samples). Each row removes one stage from the build with the tone-map LUT:
 
-| Variant | Final pass |
-|---|---|
-| Tone map evaluated per pixel (before the LUT) | 1.09 ms |
-| Tone map from the LUT (current) | 0.65 ms |
-| Without the wide-ring de-band gather (20 taps on bright pixels) | 0.43 ms |
-| Without any de-band | 0.41 ms |
-| Without RCAS | 0.63 ms |
-| Without dither | 0.64 ms |
-| Without the tone map (LUT lookup and luma gain removed) | 0.55 ms |
+| Variant                                                         | Final pass |
+| --------------------------------------------------------------- | ---------- |
+| Tone map evaluated per pixel (before the LUT)                   | 1.09 ms    |
+| Tone map from the LUT (current)                                 | 0.65 ms    |
+| Without the wide-ring de-band gather (20 taps on bright pixels) | 0.43 ms    |
+| Without any de-band                                             | 0.41 ms    |
+| Without RCAS                                                    | 0.63 ms    |
+| Without dither                                                  | 0.64 ms    |
+| Without the tone map (LUT lookup and luma gain removed)         | 0.55 ms    |
 
 Measured as power instead (`hdr` over the extension off, five alternated rounds each, sd 0.3 to 0.6 W; a separate session whose totals ran lower than the table above, so compare within this set only): current build +2.0 W, without the wide-ring gather +1.8 W, without any de-band +1.7 W, without RCAS +1.9 W, without the tone map +1.8 W. No single stage is distinguishable from noise.
 
@@ -89,10 +89,10 @@ Notes:
 
 Result on an Intel laptop (integrated GPU and NPU), OpenVINO, 1080p luma to 2x at 30 fps, package power over idle, five alternated rounds each (sd 0.1 to 0.2 W). "Network alone" is the run minus the null run (about +3.2 W on the GPU and +3.1 W on the NPU):
 
-| Network | Vendor-runtime GPU, network alone | NPU, network alone | Our WebGPU shaders (over `hdr`, 3 rounds) |
-|---|---|---|---|
-| c1f8 (Medium) | +3.8 W | +2.3 W | +2.4 W |
-| c2f12 (High) | +11.4 W | +6.9 W | +5.4 W |
+| Network       | Vendor-runtime GPU, network alone | NPU, network alone | Our WebGPU shaders (over `hdr`, 3 rounds) |
+| ------------- | --------------------------------- | ------------------ | ----------------------------------------- |
+| c1f8 (Medium) | +3.8 W                            | +2.3 W             | +2.4 W                                    |
+| c2f12 (High)  | +11.4 W                           | +6.9 W             | +5.4 W                                    |
 
 The NPU used about 40% less power than the vendor runtime's GPU backend at the same quality (PSNR against fp32 within 0.7 dB), but our own shaders are about as efficient as the NPU on Medium and more efficient on High. At High the NPU also fell just short of 30 fps (27.4 against 28.7 for the GPU). So the NPU did not beat the shaders it would replace, and that is before a browser path adds its own copies and a frame of delay.
 
@@ -103,13 +103,14 @@ Not measured: older Intel parts with a less efficient integrated GPU, and the Ap
 - **Compute-shader network (fused layers):** a prototype for Medium (all four layers in one dispatch per 16x16 tile, features in workgroup memory as packed fp16, output identical to the four-pass version). It was slightly slower (1.06 ms against 0.89 ms per 1080p frame) and took minutes to compile: the network is limited by arithmetic, not memory traffic, and tiling recomputes the overlapping borders (about 1.4x the work). Power of the network alone tracks its GPU time (measured with the passes run at 30 fps outside the browser), so only less work per frame helps: a smaller network, fewer frames, or faster math.
 - **fp16 network (`shader-f16`):** built and measured on an Intel integrated GPU (layer passes in half precision, weights packed two halves per word, feature maps still `rgba16float`, output within 0.001 of the reference). Package power over `hdr` with the upscaler off, three paired runs with the order alternated:
 
-  | Tier | fp32 | fp16 | Graphics power, fp32 to fp16 |
-  |---|---|---|---|
-  | Medium | +2.0 to +2.3 W | +1.8 to +2.4 W | 3.0 to 3.0 W |
-  | High | +5.7 to +5.9 W | +5.0 to +5.7 W | 6.6 to 6.0 W |
-  | Max | +14.2 W | +14.3 W | 15.1 to 15.1 W |
+  | Tier   | fp32           | fp16           | Graphics power, fp32 to fp16 |
+  | ------ | -------------- | -------------- | ---------------------------- |
+  | Medium | +2.0 to +2.3 W | +1.8 to +2.4 W | 3.0 to 3.0 W                 |
+  | High   | +5.7 to +5.9 W | +5.0 to +5.7 W | 6.6 to 6.0 W                 |
+  | Max    | +14.2 W        | +14.3 W        | 15.1 to 15.1 W               |
 
   Only High moved, by about 0.5 W (about 9% of its graphics power), close to the 0.5 to 1.3 W noise of a run. It also needs a second shader module (about 130 KB more in the content script), and the Max pipelines took 7.5 s to build with fp16 against 0.9 s. Dropped. Untested on AMD and Apple GPUs, where fp16 may help more.
+
 - **Fusing the upscale and final pass:** not built. The two passes cost about +2.6 W together in an early run, so fusing would save about 1 W at best, and only with adaptive HDR and the network off.
 
 ## Knowing whether the machine is on battery

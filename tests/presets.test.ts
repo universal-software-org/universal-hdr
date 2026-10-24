@@ -1,5 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { PEAK_PRESETS, autoPeak, matchingPreset, headroom, midGrayNits, paperWhiteHint, referencePaperWhite, windowsSdrHint, windowsSdrSlider } from '../src/shared/presets';
+import {
+  PEAK_PRESETS,
+  autoPeak,
+  matchingPreset,
+  headroom,
+  midGrayNits,
+  paperWhiteHint,
+  referencePaperWhite,
+  windowsSdrHint,
+  windowsSdrSlider,
+} from '../src/shared/presets';
 
 describe('presets', () => {
   it('matches the ITU table', () => {
@@ -48,7 +58,12 @@ describe('Windows SDR brightness slider', () => {
   });
 });
 
-const monitor = (over: Partial<{ hdr: boolean; peakNits: number; sdrWhiteNits: number }>) => ({ hdr: true, peakNits: 1000, sdrWhiteNits: 203, ...over });
+const monitor = (over: Partial<{ hdr: boolean; peakNits: number; sdrWhiteNits: number }>) => ({
+  hdr: true,
+  peakNits: 1000,
+  sdrWhiteNits: 203,
+  ...over,
+});
 
 describe('autoPeak', () => {
   it('uses the monitor numbers, clamped to the slider ranges', () => {

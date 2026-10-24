@@ -28,8 +28,20 @@ export const DEFAULTS: Readonly<Settings> = Object.freeze({
 });
 
 export const PROFILE_KEYS: readonly ProfileKey[] = [
-  'paperWhite', 'peakNits', 'peakAuto', 'hdrStrength', 'saturation', 'blackFloor',
-  'shadowGamma', 'sharpness', 'adaptive', 'cleanup', 'hdr', 'vsr', 'encoding', 'preset',
+  'paperWhite',
+  'peakNits',
+  'peakAuto',
+  'hdrStrength',
+  'saturation',
+  'blackFloor',
+  'shadowGamma',
+  'sharpness',
+  'adaptive',
+  'cleanup',
+  'hdr',
+  'vsr',
+  'encoding',
+  'preset',
 ];
 
 export const POWER_SOURCES: readonly PowerSource[] = ['auto', 'plugged', 'battery'];
@@ -111,9 +123,7 @@ export function getValue<K extends keyof Settings>(s: Settings, display: Display
 export function setValue(s: Settings, display: DisplayRef | null, key: ProfileKey | 'enabled', v: unknown): void {
   if (key === 'enabled') s.enabled = v as boolean;
   else {
-    const target = isProfileActive(s, display)
-      ? (currentProfile(s, display) as Profile).values
-      : s;
+    const target = isProfileActive(s, display) ? (currentProfile(s, display) as Profile).values : s;
     (target as unknown as Record<string, unknown>)[key] = v; // keyed write across heterogeneous fields
   }
 }

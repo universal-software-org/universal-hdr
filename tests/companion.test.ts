@@ -1,10 +1,23 @@
 import { describe, expect, it, vi } from 'vitest';
 import { Companion, RETRY_MAX_MS, RETRY_MIN_MS, STABLE_MS } from '../src/background/companion';
 import type { PortLike } from '../src/background/companion';
-import { COMPANION_HOST, matchCompanionDisplay, parseCompanion, parseRememberedDisplays } from '../src/shared/companion';
+import {
+  COMPANION_HOST,
+  matchCompanionDisplay,
+  parseCompanion,
+  parseRememberedDisplays,
+} from '../src/shared/companion';
 import type { CompanionDisplay } from '../src/shared/companion';
 
-const display = (over: Partial<CompanionDisplay> = {}): CompanionDisplay => ({ id: '1', name: 'A', primary: false, hdr: true, peakNits: 1000, sdrWhiteNits: 203, ...over });
+const display = (over: Partial<CompanionDisplay> = {}): CompanionDisplay => ({
+  id: '1',
+  name: 'A',
+  primary: false,
+  hdr: true,
+  peakNits: 1000,
+  sdrWhiteNits: 203,
+  ...over,
+});
 const DISPLAY = display({ name: 'LG', primary: true });
 
 describe('parseCompanion', () => {
@@ -30,8 +43,16 @@ function fakePort() {
   let msg: (m: unknown) => void = () => {};
   let disc: () => void = () => {};
   const port: PortLike = {
-    onMessage: { addListener: (cb) => { msg = cb; } },
-    onDisconnect: { addListener: (cb) => { disc = cb; } },
+    onMessage: {
+      addListener: (cb) => {
+        msg = cb;
+      },
+    },
+    onDisconnect: {
+      addListener: (cb) => {
+        disc = cb;
+      },
+    },
     disconnect: vi.fn(),
   };
   return { port, say: (m: unknown) => msg(m), drop: () => disc() };
@@ -46,7 +67,10 @@ function harness(opts: { now?: () => number; lastError?: () => string | undefine
     ports.push(p);
     return p.port;
   });
-  const schedule = (fn: () => void, ms: number) => { timers.push({ fn, ms }); return timers.length as never; };
+  const schedule = (fn: () => void, ms: number) => {
+    timers.push({ fn, ms });
+    return timers.length as never;
+  };
   const c = new Companion({ connect, onChange, schedule, cancel: () => {}, ...opts });
   return { c, ports, timers, onChange, connect };
 }
@@ -77,7 +101,10 @@ describe('Companion', () => {
     h.timers[0]!.fn();
     h.ports[1]!.drop();
     expect(h.timers[1]!.ms).toBe(RETRY_MIN_MS * 2);
-    for (let i = 0; i < 20; i++) { h.timers.at(-1)!.fn(); h.ports.at(-1)!.drop(); }
+    for (let i = 0; i < 20; i++) {
+      h.timers.at(-1)!.fn();
+      h.ports.at(-1)!.drop();
+    }
     expect(h.timers.at(-1)!.ms).toBe(RETRY_MAX_MS);
   });
   it('a disconnect after it spoke clears the stale state and reconnects', () => {
@@ -118,17 +145,23 @@ describe('Companion', () => {
   });
   it('a changed error alone is announced, so the popup does not show a stale reason', () => {
     const h = harness();
-    h.connect.mockImplementationOnce(() => { throw new Error('first'); });
+    h.connect.mockImplementationOnce(() => {
+      throw new Error('first');
+    });
     h.c.start();
     h.onChange.mockClear();
-    h.connect.mockImplementationOnce(() => { throw new Error('second'); });
+    h.connect.mockImplementationOnce(() => {
+      throw new Error('second');
+    });
     h.timers[0]!.fn();
     expect(h.c.error).toBe('second');
     expect(h.onChange).toHaveBeenCalledTimes(1);
   });
   it('a throwing connect counts as missing', () => {
     const h = harness();
-    h.connect.mockImplementationOnce(() => { throw new Error('no'); });
+    h.connect.mockImplementationOnce(() => {
+      throw new Error('no');
+    });
     h.c.start();
     expect(h.c.status).toBe('missing');
   });
@@ -143,7 +176,7 @@ describe('Companion', () => {
     expect(h.c.state).toBeNull();
     expect(h.onChange).toHaveBeenCalledTimes(1);
   });
-  it('keeps the browser\'s reason when the host cannot be started, and forgets it once the host speaks', () => {
+  it("keeps the browser's reason when the host cannot be started, and forgets it once the host speaks", () => {
     let reason: string | undefined = 'Specified native messaging host not found.';
     const { c, ports } = harness({ lastError: () => reason });
     c.start();
@@ -159,7 +192,9 @@ describe('Companion', () => {
   });
   it('keeps the message of a connect that throws', () => {
     const h = harness();
-    h.connect.mockImplementationOnce(() => { throw new Error('Access forbidden'); });
+    h.connect.mockImplementationOnce(() => {
+      throw new Error('Access forbidden');
+    });
     h.c.start();
     expect(h.c.error).toBe('Access forbidden');
   });

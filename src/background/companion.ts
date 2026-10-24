@@ -63,7 +63,11 @@ export class Companion {
     this.timer = undefined;
     const port = this.port;
     this.port = null;
-    try { port?.disconnect(); } catch (_) { /* already gone */ }
+    try {
+      port?.disconnect();
+    } catch (_) {
+      /* already gone */
+    }
     this.delay = RETRY_MIN_MS;
     this.upSince = null;
     this.error = '';
@@ -105,12 +109,15 @@ export class Companion {
 
   private retry(status: CompanionStatus): void {
     this.set(status, null); // a dead host's last answer is stale
-    this.timer = this.io.schedule ? this.io.schedule(() => this.open(), this.delay) : setTimeout(() => this.open(), this.delay);
+    this.timer = this.io.schedule
+      ? this.io.schedule(() => this.open(), this.delay)
+      : setTimeout(() => this.open(), this.delay);
     this.delay = Math.min(this.delay * 2, RETRY_MAX_MS);
   }
 
   private set(status: CompanionStatus, state: CompanionState | null): void {
-    const same = status === this.status && this.error === this.shownError && JSON.stringify(state) === JSON.stringify(this.state);
+    const same =
+      status === this.status && this.error === this.shownError && JSON.stringify(state) === JSON.stringify(this.state);
     this.status = status;
     this.state = state;
     this.shownError = this.error;

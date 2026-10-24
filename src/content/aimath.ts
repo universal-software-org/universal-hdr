@@ -75,7 +75,8 @@ export function decodeMicroWeights(b64: string, model: MicroModel): Float32Array
   const bin = atob(b64);
   const bytes = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-  if (bytes.length !== microVec4s(model) * 16) throw new Error(`MicroSR weights ${model.id}: ${bytes.length} bytes, expected ${microVec4s(model) * 16}`);
+  if (bytes.length !== microVec4s(model) * 16)
+    throw new Error(`MicroSR weights ${model.id}: ${bytes.length} bytes, expected ${microVec4s(model) * 16}`);
   const dv = new DataView(bytes.buffer);
   const out = new Float32Array(AI_MAX_VEC4S * 4);
   for (let i = 0; i < bytes.length / 4; i++) out[i] = dv.getFloat32(i * 4, true);
@@ -87,7 +88,8 @@ export function decodeWeights(b64: string, model: AiModel): Float32Array {
   const bin = atob(b64);
   const bytes = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-  if (bytes.length !== aiVec4s(model) * 16) throw new Error(`AI weights ${model.id}: ${bytes.length} bytes, expected ${aiVec4s(model) * 16}`);
+  if (bytes.length !== aiVec4s(model) * 16)
+    throw new Error(`AI weights ${model.id}: ${bytes.length} bytes, expected ${aiVec4s(model) * 16}`);
   const dv = new DataView(bytes.buffer);
   const out = new Float32Array(AI_MAX_VEC4S * 4);
   for (let i = 0; i < bytes.length / 4; i++) out[i] = dv.getFloat32(i * 4, true);
@@ -128,7 +130,12 @@ export interface Resolved {
 
 const LOW = (reason: string): Resolved => ({ upscaler: 'easu', tier: 'low', model: DEFAULT_AI_MODEL, reason });
 const MICRO = (reason: string): Resolved => ({ upscaler: 'micro', tier: 'lite', model: MICRO_MODEL.id, reason });
-const AI = (tier: 'medium' | 'high' | 'max', reason: string): Resolved => ({ upscaler: 'ai', tier, model: PRESET_MODELS[tier], reason });
+const AI = (tier: 'medium' | 'high' | 'max', reason: string): Resolved => ({
+  upscaler: 'ai',
+  tier,
+  model: PRESET_MODELS[tier],
+  reason,
+});
 
 /**
  * The status line for the upscaler: the preset that runs (Low / Medium / High / Max; plain EASU is called Low, like the dropdown), and for Auto why.
@@ -144,7 +151,8 @@ export function upscalerStatus(r: Resolved | null, preset: Preset | string, aiRa
 }
 
 /** Source pixels per second in MP/s (fps 0 = unknown, counts as 30). */
-export const pixelRate = (srcW: number, srcH: number, fps: number): number => (srcW * srcH * (fps > 0 ? fps : 30)) / 1e6;
+export const pixelRate = (srcW: number, srcH: number, fps: number): number =>
+  (srcW * srcH * (fps > 0 ? fps : 30)) / 1e6;
 
 /**
  * What the preset setting means right now. Fixed presets are fixed ('lite' / 'medium' / 'high' / 'max' still only run when the picture is scaled up by more than
@@ -162,7 +170,13 @@ export function resolvePreset(preset: Preset | string, i: PresetInputs): Resolve
   const scale = Math.min(i.dstW / vw, i.dstH / vh);
   if (!(scale > AI_MIN_SCALE)) return LOW('not upscaled enough');
   const mps = pixelRate(i.srcW, i.srcH, i.fps);
-  const { row } = pickTier(AUTO_TIERS, { scale, srcPixelsPerSec: mps * 1e6, power: i.power, prev: i.prev, prevScale: i.prevScale });
+  const { row } = pickTier(AUTO_TIERS, {
+    scale,
+    srcPixelsPerSec: mps * 1e6,
+    power: i.power,
+    prev: i.prev,
+    prevScale: i.prevScale,
+  });
   const power = i.power === 'battery' ? 'on battery, ' : i.power === 'plugged' ? 'plugged in, ' : 'power unknown, ';
   const detail = `${power}${scale.toFixed(1)}x, ${Math.round(mps)} MP/s`;
   if (row.kind === 'none') return LOW(`${detail}: AI not worth the power`);

@@ -29,7 +29,10 @@ const arg = (name, dflt) => {
   return i >= 0 ? process.argv[i + 1] : dflt;
 };
 const gpu = arg('gpu', '0');
-const labels = arg('labels', 'idle').split(',').map((s) => s.trim()).filter(Boolean);
+const labels = arg('labels', 'idle')
+  .split(',')
+  .map((s) => s.trim())
+  .filter(Boolean);
 const model = arg('model', 'c2f12');
 const rounds = Number(arg('rounds', 3));
 const seconds = Number(arg('seconds', 30));
@@ -41,31 +44,52 @@ const benchArgs = arg('bench-args', '').split(' ').filter(Boolean);
 const csvPath = arg('csv', '');
 const backends = labels.filter((l) => l !== 'idle');
 const ref = arg('ref', backends[0]);
-if (!labels.length || labels[0] !== 'idle' || !(rounds >= 1) || !(seconds > 0)) throw new Error('usage: --labels idle,<backend>,... (idle first), --rounds N, --seconds N');
+if (!labels.length || labels[0] !== 'idle' || !(rounds >= 1) || !(seconds > 0))
+  throw new Error('usage: --labels idle,<backend>,... (idle first), --rounds N, --seconds N');
 
 /** Runs bench.py for one backend; resolves with the samples taken while it ran at steady state and its result line. */
 function runBackend(backend) {
   return new Promise((resolve, reject) => {
-    const child = spawn(python, [bench, '--model', model, '--backend', backend, '--size', size, '--fps', String(fps), '--seconds', String(seconds), ...benchArgs],
-      { stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(
+      python,
+      [
+        bench,
+        '--model',
+        model,
+        '--backend',
+        backend,
+        '--size',
+        size,
+        '--fps',
+        String(fps),
+        '--seconds',
+        String(seconds),
+        ...benchArgs,
+      ],
+      { stdio: ['ignore', 'pipe', 'pipe'] },
+    );
     let buf = '';
     let err = '';
     let sampling = null;
     let result = null;
-    child.stderr.on('data', (d) => { err += d; });
+    child.stderr.on('data', (d) => {
+      err += d;
+    });
     child.stdout.on('data', (d) => {
       buf += d;
       let i;
       while ((i = buf.indexOf('\n')) >= 0) {
         const line = buf.slice(0, i).trim();
         buf = buf.slice(i + 1);
-        if (line === 'READY') sampling = collect(seconds - 2, gpu); // the last 2 s are left out: the run is winding down
+        if (line === 'READY')
+          sampling = collect(seconds - 2, gpu); // the last 2 s are left out: the run is winding down
         else if (line.startsWith('RESULT ')) result = JSON.parse(line.slice(7));
       }
     });
     child.on('error', reject);
     child.on('close', async (code) => {
-      if (code !== 0 || !sampling || !result) return reject(new Error(`${backend} failed (exit ${code}): ${err.trim().split('\n').slice(-3).join(' | ')}`));
+      if (code !== 0 || !sampling || !result)
+        return reject(new Error(`${backend} failed (exit ${code}): ${err.trim().split('\n').slice(-3).join(' | ')}`));
       resolve({ rows: await sampling, result });
     });
   });
@@ -99,12 +123,35 @@ try {
 
   const mean = (a) => a.reduce((x, y) => x + y, 0) / a.length;
   console.log(`\n${model} ${size} at ${fps} fps`);
-  console.log('backend'.padEnd(18) + 'fps'.padEnd(8) + 'p50 ms'.padEnd(9) + 'p99 ms'.padEnd(9) + 'late'.padEnd(7) + 'PSNR dB vs fp32'.padEnd(17) + 'mJ per frame over idle');
+  console.log(
+    'backend'.padEnd(18) +
+      'fps'.padEnd(8) +
+      'p50 ms'.padEnd(9) +
+      'p99 ms'.padEnd(9) +
+      'late'.padEnd(7) +
+      'PSNR dB vs fp32'.padEnd(17) +
+      'mJ per frame over idle',
+  );
   for (const b of backends) {
     const rs = results.get(b);
     const dW = mean(perRound.map((r) => r[labels.indexOf(b)].watts - r[0].watts));
-    console.log(b.padEnd(18) + mean(rs.map((r) => r.fps)).toFixed(1).padEnd(8) + mean(rs.map((r) => r.p50_ms)).toFixed(1).padEnd(9) + mean(rs.map((r) => r.p99_ms)).toFixed(1).padEnd(9)
-      + String(rs.reduce((t, r) => t + r.late, 0)).padEnd(7) + mean(rs.map((r) => r.psnr_db)).toFixed(1).padEnd(17) + (1000 * dW / mean(rs.map((r) => r.fps))).toFixed(0));
+    console.log(
+      b.padEnd(18) +
+        mean(rs.map((r) => r.fps))
+          .toFixed(1)
+          .padEnd(8) +
+        mean(rs.map((r) => r.p50_ms))
+          .toFixed(1)
+          .padEnd(9) +
+        mean(rs.map((r) => r.p99_ms))
+          .toFixed(1)
+          .padEnd(9) +
+        String(rs.reduce((t, r) => t + r.late, 0)).padEnd(7) +
+        mean(rs.map((r) => r.psnr_db))
+          .toFixed(1)
+          .padEnd(17) +
+        ((1000 * dW) / mean(rs.map((r) => r.fps))).toFixed(0),
+    );
   }
 
   // The gate: total power of each backend against the reference backend, paired per round.
@@ -115,12 +162,14 @@ try {
       const d = perRound.map((r) => r[idx(b)].watts - r[idx(ref)].watts);
       const m = mean(d);
       const sd = Math.sqrt(d.reduce((t, x) => t + (x - m) ** 2, 0) / (d.length - 1));
-      const real = Math.abs(m) > 2 * sd / Math.sqrt(d.length);
+      const real = Math.abs(m) > (2 * sd) / Math.sqrt(d.length);
       const q = mean(results.get(b).map((r) => r.psnr_db)) - mean(results.get(ref).map((r) => r.psnr_db));
       const late = results.get(b).reduce((t, r) => t + r.late, 0);
       const refLate = results.get(ref).reduce((t, r) => t + r.late, 0);
-      console.log(`  ${b}: ${m >= 0 ? '+' : ''}${m.toFixed(2)} W (sd ${sd.toFixed(2)}), ${real ? 'above noise' : 'within noise'}, PSNR ${q >= 0 ? '+' : ''}${q.toFixed(1)} dB, ${late} late frames (${ref}: ${refLate})`
-        + (real && m < 0 && late <= refLate ? '  -> beats the reference' : '  -> not shown to beat the reference'));
+      console.log(
+        `  ${b}: ${m >= 0 ? '+' : ''}${m.toFixed(2)} W (sd ${sd.toFixed(2)}), ${real ? 'above noise' : 'within noise'}, PSNR ${q >= 0 ? '+' : ''}${q.toFixed(1)} dB, ${late} late frames (${ref}: ${refLate})` +
+          (real && m < 0 && late <= refLate ? '  -> beats the reference' : '  -> not shown to beat the reference'),
+      );
     }
   }
   if (csvPath) writeCsv(csvPath, all);

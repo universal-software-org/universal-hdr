@@ -63,7 +63,12 @@ chrome.tabs.onUpdated.addListener((tabId, change) => {
 /** Why the companion link is not running, when the background decided that (not the connection's own error). */
 let companionNote = '';
 function companionMessage(): RuntimeMessage {
-  return { type: 'uhdr-companion', state: companion.state, status: companion.status, detail: companion.error || companionNote };
+  return {
+    type: 'uhdr-companion',
+    state: companion.state,
+    status: companion.status,
+    detail: companion.error || companionNote,
+  };
 }
 let rememberedJson = '';
 /** Keeps the displays of the last report, so Auto can start from them next time (power is not kept: a stale plugged-in state would be wrong). */
@@ -75,11 +80,14 @@ function rememberDisplays(state: CompanionState): void {
 }
 /** Tells every tab and an open popup what the link says now. */
 function broadcastCompanion(): void {
-  void chrome.tabs.query({}).then((tabs) => {
-    for (const tab of tabs) {
-      if (tab.id !== undefined) chrome.tabs.sendMessage(tab.id, companionMessage()).catch(() => {});
-    }
-  }, () => {});
+  void chrome.tabs.query({}).then(
+    (tabs) => {
+      for (const tab of tabs) {
+        if (tab.id !== undefined) chrome.tabs.sendMessage(tab.id, companionMessage()).catch(() => {});
+      }
+    },
+    () => {},
+  );
   chrome.runtime.sendMessage(companionMessage()).catch(() => {});
 }
 const companion = new Companion({
@@ -97,17 +105,28 @@ function setCompanionNote(note: string): void {
   broadcastCompanion();
 }
 function syncCompanion(): void {
-  chrome.permissions.contains({ permissions: ['nativeMessaging'] }).then((has) => {
-    const api = typeof chrome.runtime.connectNative === 'function';
-    setCompanionNote(!has ? 'the extension does not have the nativeMessaging permission' : !api ? 'the browser does not offer native messaging here' : '');
-    if (has && api) companion.start();
-    else companion.stop();
-  }, (e) => {
-    setCompanionNote(`could not read the permission: ${e instanceof Error ? e.message : String(e)}`);
-    companion.stop();
-  });
+  chrome.permissions.contains({ permissions: ['nativeMessaging'] }).then(
+    (has) => {
+      const api = typeof chrome.runtime.connectNative === 'function';
+      setCompanionNote(
+        !has
+          ? 'the extension does not have the nativeMessaging permission'
+          : !api
+            ? 'the browser does not offer native messaging here'
+            : '',
+      );
+      if (has && api) companion.start();
+      else companion.stop();
+    },
+    (e) => {
+      setCompanionNote(`could not read the permission: ${e instanceof Error ? e.message : String(e)}`);
+      companion.stop();
+    },
+  );
 }
-chrome.permissions.onAdded.addListener((p) => { if (p.permissions?.includes('nativeMessaging')) syncCompanion(); });
+chrome.permissions.onAdded.addListener((p) => {
+  if (p.permissions?.includes('nativeMessaging')) syncCompanion();
+});
 chrome.permissions.onRemoved.addListener((p) => {
   if (!p.permissions?.includes('nativeMessaging')) return;
   companion.stop(); // first, so a late report cannot write the key again
@@ -139,10 +158,13 @@ chrome.windows.onBoundsChanged.addListener((win) => {
   if (!win || win.id === undefined) return;
   const id = win.id;
   clearTimeout(boundsTimers.get(id));
-  boundsTimers.set(id, setTimeout(() => {
-    boundsTimers.delete(id);
-    void pushToWindow(id, false);
-  }, DEBOUNCE_MS));
+  boundsTimers.set(
+    id,
+    setTimeout(() => {
+      boundsTimers.delete(id);
+      void pushToWindow(id, false);
+    }, DEBOUNCE_MS),
+  );
 });
 
 chrome.windows.onRemoved.addListener((windowId) => {
@@ -188,23 +210,34 @@ chrome.runtime.onInstalled.addListener((details) => {
   if (details.reason !== 'install' && details.reason !== 'update') return;
   const file = chrome.runtime.getManifest().content_scripts?.[0]?.js?.[0];
   if (!file) return;
-  void chrome.tabs.query({}).then((tabs) => {
-    for (const tab of tabs) {
-      if (tab.id === undefined || !tab.url || !/^(https?|file):/.test(tab.url)) continue;
-      const target = { tabId: tab.id, allFrames: true };
-      // Restricted pages (Web Store, chrome://, file URLs without access) reject: expected.
-      chrome.scripting.executeScript({ target, func: () => !!(window as unknown as { __uhdrLoaded?: boolean }).__uhdrLoaded
-          || (!document.documentElement.hasAttribute('data-uhdr-owner') && !!document.querySelector('canvas[data-uhdr]')) })
-        .then((results) => {
-          const legacyFrames = new Set(results.filter((r) => r.result).map((r) => r.frameId));
-          if (legacyFrames.size === 0) return chrome.scripting.executeScript({ target, files: [file] });
-          // Inject only into the frames that have no legacy copy.
-          const frameIds = results.filter((r) => !r.result).map((r) => r.frameId);
-          return frameIds.length ? chrome.scripting.executeScript({ target: { tabId: tab.id!, frameIds }, files: [file] }) : undefined;
-        })
-        .catch(() => {});
-    }
-  }).catch(() => {});
+  void chrome.tabs
+    .query({})
+    .then((tabs) => {
+      for (const tab of tabs) {
+        if (tab.id === undefined || !tab.url || !/^(https?|file):/.test(tab.url)) continue;
+        const target = { tabId: tab.id, allFrames: true };
+        // Restricted pages (Web Store, chrome://, file URLs without access) reject: expected.
+        chrome.scripting
+          .executeScript({
+            target,
+            func: () =>
+              !!(window as unknown as { __uhdrLoaded?: boolean }).__uhdrLoaded ||
+              (!document.documentElement.hasAttribute('data-uhdr-owner') &&
+                !!document.querySelector('canvas[data-uhdr]')),
+          })
+          .then((results) => {
+            const legacyFrames = new Set(results.filter((r) => r.result).map((r) => r.frameId));
+            if (legacyFrames.size === 0) return chrome.scripting.executeScript({ target, files: [file] });
+            // Inject only into the frames that have no legacy copy.
+            const frameIds = results.filter((r) => !r.result).map((r) => r.frameId);
+            return frameIds.length
+              ? chrome.scripting.executeScript({ target: { tabId: tab.id!, frameIds }, files: [file] })
+              : undefined;
+          })
+          .catch(() => {});
+      }
+    })
+    .catch(() => {});
 });
 
 /** The start-up work that is not a listener: connect the companion and watch displays if their permissions are already granted. */

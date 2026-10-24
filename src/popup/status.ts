@@ -30,7 +30,8 @@ const POWER_SOURCE_WORDS = { setting: 'your setting', app: 'companion app', 'bat
 
 /** The Power lines of the Status panel: what is used and which detector decided it, plus a warning line when nothing detected it. */
 export function describePagePower(p: PagePower): { text: string; used: string | null } {
-  if (p.state === 'unknown' || p.source === 'none') return { text: 'not detected', used: 'treated as on battery (nothing detected)' };
+  if (p.state === 'unknown' || p.source === 'none')
+    return { text: 'not detected', used: 'treated as on battery (nothing detected)' };
   return { text: `${POWER_WORDS[p.state]} (${POWER_SOURCE_WORDS[p.source]})`, used: null };
 }
 
@@ -44,7 +45,8 @@ export interface StatusLine {
 /** A line of its own, or a group of lines about one video or one fallback (drawn as a separated item). */
 export type StatusBlock = StatusLine | StatusLine[];
 
-const ln = (key: string, value: string, cls?: StatusLine['cls']): StatusLine => (cls ? { key, value, cls } : { key, value });
+const ln = (key: string, value: string, cls?: StatusLine['cls']): StatusLine =>
+  cls ? { key, value, cls } : { key, value };
 
 /** The Status panel for the frames of the active tab (the top frame first). */
 export function statusBlocks(frames: StatusFrame[]): StatusBlock[] {
@@ -70,7 +72,8 @@ export function statusBlocks(frames: StatusFrame[]): StatusBlock[] {
   const platform = parsePlatform(first.platform);
   const note = platformNote(platform);
   out.push(ln('Platform', note ? `${platform} - ${note}` : platform, note ? 'warn' : undefined));
-  if (!displayHdr) out.push(ln('Display HDR', 'off - HDR is disabled for this display in the OS, SDR output only', 'warn'));
+  if (!displayHdr)
+    out.push(ln('Display HDR', 'off - HDR is disabled for this display in the OS, SDR output only', 'warn'));
   else out.push(ln('Display HDR', 'on', 'ok'));
   if (frames.some((f) => f.overlays.length)) {
     out.push(ln('Extended tone mapping', tone ? 'available' : 'unavailable', tone ? 'ok' : 'warn'));
@@ -86,10 +89,22 @@ export function statusBlocks(frames: StatusFrame[]): StatusBlock[] {
   for (const f of frames) {
     for (const o of f.overlays) {
       count += 1;
-      const item = [ln(`Video ${count}`, `${o.srcW}x${o.srcH} \u2192 ${o.w}x${o.h}`), ln('FPS', String(o.fps)), ln('State', o.state)];
+      const item = [
+        ln(`Video ${count}`, `${o.srcW}x${o.srcH} \u2192 ${o.w}x${o.h}`),
+        ln('FPS', String(o.fps)),
+        ln('State', o.state),
+      ];
       if (o.upscaler) item.push(ln('Upscaler', o.upscaler));
-      if (o.upscalerNote) item.push(ln('Upscaler note', o.upscalerNote, o.upscalerNote.startsWith('AI unavailable') ? 'bad' : 'warn'));
-      if (o.sourceHdr) item.push(ln('Source', `native HDR (${(o.sourceTransfer || 'hdr').toUpperCase()}) - overlay bypassed, played natively`, 'ok'));
+      if (o.upscalerNote)
+        item.push(ln('Upscaler note', o.upscalerNote, o.upscalerNote.startsWith('AI unavailable') ? 'bad' : 'warn'));
+      if (o.sourceHdr)
+        item.push(
+          ln(
+            'Source',
+            `native HDR (${(o.sourceTransfer || 'hdr').toUpperCase()}) - overlay bypassed, played natively`,
+            'ok',
+          ),
+        );
       if (o.colorSpace) item.push(ln('Canvas', `${o.colorSpace}, ${o.encoding} output`));
       out.push(item);
     }

@@ -11,7 +11,8 @@ describe('auto table', () => {
       for (let i = 1; i < r.gains.length; i++) expect(r.gains[i]![0]).toBeGreaterThan(r.gains[i - 1]![0]);
       if (r.auto) expect(r.gains.length, r.tier).toBeGreaterThanOrEqual(2);
     }
-    for (let i = 1; i < AUTO_TIERS.length; i++) expect(costPerSourcePx(AUTO_TIERS[i]!, 1.4)).toBeGreaterThan(costPerSourcePx(AUTO_TIERS[i - 1]!, 1.4));
+    for (let i = 1; i < AUTO_TIERS.length; i++)
+      expect(costPerSourcePx(AUTO_TIERS[i]!, 1.4)).toBeGreaterThan(costPerSourcePx(AUTO_TIERS[i - 1]!, 1.4));
     const tiers = AUTO_TIERS.map((r) => r.tier);
     for (const g of Object.values(POWER_GATES)) {
       expect(tiers).toContain(g.min);
@@ -42,7 +43,8 @@ describe('auto table', () => {
 describe('pickTier', () => {
   const powers: PowerState[] = ['plugged', 'battery', 'unknown'];
   const order = AUTO_TIERS.map((r) => r.tier);
-  const at = (power: PowerState, scale: number, mps: number) => pickTier(AUTO_TIERS, { scale, srcPixelsPerSec: mps * 1e6, power }).row.tier;
+  const at = (power: PowerState, scale: number, mps: number) =>
+    pickTier(AUTO_TIERS, { scale, srcPixelsPerSec: mps * 1e6, power }).row.tier;
 
   it('more work never picks a bigger tier', () => {
     for (const power of powers) {
@@ -80,19 +82,41 @@ describe('pickTier', () => {
   it('ignores rows that are not auto or have no gains', () => {
     const t: TierRow[] = [
       ...AUTO_TIERS.slice(0, 2),
-      { tier: 'medium', kind: 'ai', model: 'c1f8', auto: false, gains: [[1.4, 5], [3, 5]] },
+      {
+        tier: 'medium',
+        kind: 'ai',
+        model: 'c1f8',
+        auto: false,
+        gains: [
+          [1.4, 5],
+          [3, 5],
+        ],
+      },
       { tier: 'high', kind: 'ai', model: 'c2f12', auto: true, gains: [] },
     ];
     expect(pickTier(t, { scale: 1.4, srcPixelsPerSec: 1e6, power: 'plugged' }).row.tier).toBe('lite');
   });
 
   it('a new model is just a row: a cheap high-gain tier is picked without code changes', () => {
-    const t: TierRow[] = [AUTO_TIERS[0]!, { tier: 'lite', kind: 'micro', model: 'micro12', auto: true, gains: [[1.4, 3], [3, 3]] }];
+    const t: TierRow[] = [
+      AUTO_TIERS[0]!,
+      {
+        tier: 'lite',
+        kind: 'micro',
+        model: 'micro12',
+        auto: true,
+        gains: [
+          [1.4, 3],
+          [3, 3],
+        ],
+      },
+    ];
     expect(pickTier(t, { scale: 2, srcPixelsPerSec: 62e6, power: 'battery' }).row.tier).toBe('lite');
   });
 
   it('hysteresis keeps the running tier slightly past its limit', () => {
-    const run = (mps: number, prev?: 'high', prevScale = 2) => pickTier(AUTO_TIERS, { scale: 2, srcPixelsPerSec: mps * 1e6, power: 'plugged', prev, prevScale }).row.tier;
+    const run = (mps: number, prev?: 'high', prevScale = 2) =>
+      pickTier(AUTO_TIERS, { scale: 2, srcPixelsPerSec: mps * 1e6, power: 'plugged', prev, prevScale }).row.tier;
     expect(run(46)).toBe('lite');
     expect(run(46, 'high')).toBe('high');
     expect(run(55, 'high')).toBe('lite');

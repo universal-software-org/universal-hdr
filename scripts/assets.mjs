@@ -19,5 +19,7 @@ export function readWgsl() {
 export function readAiWeightsBase64() {
   const list = JSON.parse(fs.readFileSync(path.join(root, 'shared/ai/models.json'), 'utf8'));
   const models = [...list.models, ...(list.micro ?? [])];
-  return Object.fromEntries(models.map((m) => [m.id, fs.readFileSync(path.join(root, 'shared/ai', m.file)).toString('base64')]));
+  return Object.fromEntries(
+    models.map((m) => [m.id, fs.readFileSync(path.join(root, 'shared/ai', m.file)).toString('base64')]),
+  );
 }

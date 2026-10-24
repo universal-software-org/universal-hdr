@@ -7,8 +7,13 @@ The optional companion app talks to the extension over native messaging and tell
 The extension asks for the optional `nativeMessaging` permission from the popup's Connect button and opens the host `com.universalhdr.companion`. Messages are JSON, each preceded by its length as a 4-byte little-endian integer. The host sends one on connect and whenever something changes:
 
 ```json
-{ "v": 1, "ac": true,
-  "displays": [{ "id": "1", "name": "LG ULTRAGEAR", "primary": true, "hdr": true, "peakNits": 1000, "sdrWhiteNits": 203 }] }
+{
+  "v": 1,
+  "ac": true,
+  "displays": [
+    { "id": "1", "name": "LG ULTRAGEAR", "primary": true, "hdr": true, "peakNits": 1000, "sdrWhiteNits": 203 }
+  ]
+}
 ```
 
 - `ac`: true when plugged in. A PC that reports no battery (a desktop), or where Windows cannot tell, is reported as plugged in.

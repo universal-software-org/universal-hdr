@@ -1,7 +1,22 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
-  AI_MAX_VEC4S, AI_MIN_SCALE, MICRO_MODEL, decodeMicroWeights, microVec4s, AI_MODELS, DEFAULT_AI_MODEL, PRESET_MODELS, aiModel, aiPasses, aiShape, aiVec4s, aiWanted, decodeWeights, resolvePreset, upscalerStatus,
+  AI_MAX_VEC4S,
+  AI_MIN_SCALE,
+  MICRO_MODEL,
+  decodeMicroWeights,
+  microVec4s,
+  AI_MODELS,
+  DEFAULT_AI_MODEL,
+  PRESET_MODELS,
+  aiModel,
+  aiPasses,
+  aiShape,
+  aiVec4s,
+  aiWanted,
+  decodeWeights,
+  resolvePreset,
+  upscalerStatus,
 } from '../src/content/aimath';
 
 const blobOf = (file: string) => readFileSync(new URL(`../shared/ai/${file}`, import.meta.url));
@@ -23,12 +38,17 @@ describe('AI models', () => {
       const ref = new Float32Array(blob.buffer.slice(blob.byteOffset, blob.byteOffset + blob.byteLength));
       expect(Array.from(w.slice(0, 64)), m.id).toEqual(Array.from(ref.slice(0, 64)));
       expect(w[ref.length - 1], m.id).toBe(ref[ref.length - 1]);
-      expect(Array.from(w.slice(ref.length)).every((v) => v === 0), m.id).toBe(true);
+      expect(
+        Array.from(w.slice(ref.length)).every((v) => v === 0),
+        m.id,
+      ).toBe(true);
     }
   });
 
   it('rejects a blob of the wrong size', () => {
-    expect(() => decodeWeights(Buffer.from(new Uint8Array(100)).toString('base64'), aiModel('c1f8'))).toThrow(/expected/);
+    expect(() => decodeWeights(Buffer.from(new Uint8Array(100)).toString('base64'), aiModel('c1f8'))).toThrow(
+      /expected/,
+    );
   });
 
   it('shader array size, shader entry points agree with the models', () => {
@@ -42,7 +62,9 @@ describe('AI models', () => {
 });
 
 describe('MicroSR-1Pass', () => {
-  const list = JSON.parse(readFileSync(new URL('../shared/ai/models.json', import.meta.url), 'utf8')) as { micro: { id: string; file: string; hid: number }[] };
+  const list = JSON.parse(readFileSync(new URL('../shared/ai/models.json', import.meta.url), 'utf8')) as {
+    micro: { id: string; file: string; hid: number }[];
+  };
 
   it('every blob has the size its width implies and fits the shader weights array', () => {
     expect(list.micro.length).toBeGreaterThan(0);
@@ -56,7 +78,12 @@ describe('MicroSR-1Pass', () => {
 
   it('the Lite preset runs the micro net in place of EASU, at the same scale limit as the AI presets', () => {
     const inp = { vsr: true, dstW: 2721, dstH: 1530, srcW: 1920, srcH: 1080, fps: 30, power: 'plugged' as const };
-    expect(resolvePreset('lite', inp)).toMatchObject({ upscaler: 'micro', tier: 'lite', model: MICRO_MODEL.id, reason: '' });
+    expect(resolvePreset('lite', inp)).toMatchObject({
+      upscaler: 'micro',
+      tier: 'lite',
+      model: MICRO_MODEL.id,
+      reason: '',
+    });
     expect(aiWanted('micro', true, 2721, 1530, 1920, 1080)).toBe(true); // 1.42x
     expect(aiWanted('micro', true, 2400, 1350, 1920, 1080)).toBe(false); // 1.25x
     expect(aiWanted('micro', false, 2721, 1530, 1920, 1080)).toBe(false);
@@ -71,7 +98,9 @@ describe('MicroSR-1Pass', () => {
     expect(w.length).toBe(AI_MAX_VEC4S * 4);
     expect(Array.from(w.slice(0, ref.length))).toEqual(Array.from(ref));
     expect(Array.from(w.slice(ref.length)).every((v) => v === 0)).toBe(true);
-    expect(() => decodeMicroWeights(Buffer.from(new Uint8Array(100)).toString('base64'), MICRO_MODEL)).toThrow(/expected/);
+    expect(() => decodeMicroWeights(Buffer.from(new Uint8Array(100)).toString('base64'), MICRO_MODEL)).toThrow(
+      /expected/,
+    );
   });
 
   it('the shader has the upscale entry point of every width', () => {
@@ -116,7 +145,11 @@ describe('aiWanted', () => {
 describe('presets', () => {
   it('every AI preset names a model in models.json, in cost order; Low is plain EASU', () => {
     expect(Object.keys(PRESET_MODELS).sort()).toEqual(['high', 'max', 'medium']);
-    for (const id of Object.values(PRESET_MODELS)) expect(AI_MODELS.some((m) => m.id === id), id).toBe(true);
+    for (const id of Object.values(PRESET_MODELS))
+      expect(
+        AI_MODELS.some((m) => m.id === id),
+        id,
+      ).toBe(true);
     const cost = (id: string) => aiVec4s(aiModel(id)) * aiPasses(aiModel(id));
     expect(cost(PRESET_MODELS.medium)).toBeLessThan(cost(PRESET_MODELS.high));
     expect(cost(PRESET_MODELS.high)).toBeLessThan(cost(PRESET_MODELS.max));
@@ -126,13 +159,39 @@ describe('presets', () => {
 
   // 1080p -> 4K is 2x; fps decides the pixel rate (1920 x 1080 x 30 = 62 MP/s, x 60 = 124 MP/s)
   const inp = (over: Record<string, unknown> = {}) => ({
-    vsr: true, dstW: 3840, dstH: 2160, srcW: 1920, srcH: 1080, fps: 30, power: 'plugged' as const, ...over,
+    vsr: true,
+    dstW: 3840,
+    dstH: 2160,
+    srcW: 1920,
+    srcH: 1080,
+    fps: 30,
+    power: 'plugged' as const,
+    ...over,
   });
-  const tier = (over: Record<string, unknown> = {}, prev?: 'low' | 'lite' | 'medium' | 'high' | 'max', prevScale?: number) =>
-    resolvePreset('auto', { ...inp(over), prev, prevScale: prevScale ?? (prev ? Math.min(((over.dstW as number) ?? 3840) / ((over.srcW as number) ?? 1920), ((over.dstH as number) ?? 2160) / ((over.srcH as number) ?? 1080)) : undefined) } as never).tier;
+  const tier = (
+    over: Record<string, unknown> = {},
+    prev?: 'low' | 'lite' | 'medium' | 'high' | 'max',
+    prevScale?: number,
+  ) =>
+    resolvePreset('auto', {
+      ...inp(over),
+      prev,
+      prevScale:
+        prevScale ??
+        (prev
+          ? Math.min(
+              ((over.dstW as number) ?? 3840) / ((over.srcW as number) ?? 1920),
+              ((over.dstH as number) ?? 2160) / ((over.srcH as number) ?? 1080),
+            )
+          : undefined),
+    } as never).tier;
 
   it('fixed presets ignore power and rate; low is EASU', () => {
-    expect(resolvePreset('max', inp({ power: 'battery' }))).toMatchObject({ upscaler: 'ai', tier: 'max', model: PRESET_MODELS.max });
+    expect(resolvePreset('max', inp({ power: 'battery' }))).toMatchObject({
+      upscaler: 'ai',
+      tier: 'max',
+      model: PRESET_MODELS.max,
+    });
     expect(resolvePreset('medium', inp())).toMatchObject({ upscaler: 'ai', model: PRESET_MODELS.medium });
     expect(resolvePreset('high', inp())).toMatchObject({ upscaler: 'ai', model: PRESET_MODELS.high });
     expect(resolvePreset('low', inp())).toMatchObject({ upscaler: 'easu', tier: 'low' });
@@ -150,11 +209,24 @@ describe('presets', () => {
 
   // The expected picks per source size / fps / scale, as in scripts/auto-map.mjs (scale = source to display)
   const pick = (power: 'plugged' | 'battery' | 'unknown', h: number, fps: number, scale: number) =>
-    tier({ power, srcW: Math.round((h * 16) / 9), srcH: h, dstW: Math.round(((h * 16) / 9) * scale), dstH: Math.round(h * scale), fps });
-  const row = (power: 'plugged' | 'battery' | 'unknown', h: number, scale: number) => `${pick(power, h, 30, scale)}/${pick(power, h, 60, scale)}`;
+    tier({
+      power,
+      srcW: Math.round((h * 16) / 9),
+      srcH: h,
+      dstW: Math.round(((h * 16) / 9) * scale),
+      dstH: Math.round(h * scale),
+      fps,
+    });
+  const row = (power: 'plugged' | 'battery' | 'unknown', h: number, scale: number) =>
+    `${pick(power, h, 30, scale)}/${pick(power, h, 60, scale)}`;
 
   it('auto plugged in picks by quality per watt: High for small or slow sources, Medium, Lite, and Low for very large ones', () => {
-    expect([480, 720, 1080, 1440].map((h) => row('plugged', h, 1.4))).toEqual(['high/high', 'high/high', 'medium/lite', 'medium/lite']);
+    expect([480, 720, 1080, 1440].map((h) => row('plugged', h, 1.4))).toEqual([
+      'high/high',
+      'high/high',
+      'medium/lite',
+      'medium/lite',
+    ]);
     expect([480, 720, 1080].map((h) => row('plugged', h, 2))).toEqual(['high/high', 'high/lite', 'lite/lite']);
     expect([480, 720].map((h) => row('plugged', h, 3))).toEqual(['high/high', 'high/medium']);
     expect(row('plugged', 1440, 1.5)).toBe('lite/lite');
@@ -163,25 +235,36 @@ describe('presets', () => {
   });
 
   it('auto on battery: Lite is the ceiling, Low once the work is not worth the battery', () => {
-    expect([480, 720, 1080, 1440].map((h) => row('battery', h, 1.4))).toEqual(['lite/lite', 'lite/lite', 'lite/lite', 'lite/low']);
+    expect([480, 720, 1080, 1440].map((h) => row('battery', h, 1.4))).toEqual([
+      'lite/lite',
+      'lite/lite',
+      'lite/lite',
+      'lite/low',
+    ]);
     expect([480, 720, 1080].map((h) => row('battery', h, 2))).toEqual(['lite/lite', 'lite/low', 'low/low']);
     expect([480, 720].map((h) => row('battery', h, 3))).toEqual(['lite/low', 'low/low']);
     const r = resolvePreset('auto', inp({ power: 'battery', dstW: 2721, dstH: 1530 }));
     expect(r).toMatchObject({ tier: 'lite', upscaler: 'micro', model: MICRO_MODEL.id });
     expect(r.reason).toBe('on battery, 1.4x, 62 MP/s');
-    expect(resolvePreset('auto', inp({ power: 'battery' })).reason).toMatch(/on battery, 2\.0x, 62 MP\/s: AI not worth the power/);
+    expect(resolvePreset('auto', inp({ power: 'battery' })).reason).toMatch(
+      /on battery, 2\.0x, 62 MP\/s: AI not worth the power/,
+    );
   });
 
   it('auto with an unreadable power state is as frugal as on battery (Lite at most)', () => {
     for (const scale of [1.4, 2, 3]) {
-      for (const h of [480, 720, 1080]) expect(row('unknown', h, scale), `${h}p at ${scale}x`).toBe(row('battery', h, scale));
+      for (const h of [480, 720, 1080])
+        expect(row('unknown', h, scale), `${h}p at ${scale}x`).toBe(row('battery', h, scale));
     }
     expect(row('unknown', 1080, 1.4)).toBe('lite/lite');
-    expect(resolvePreset('auto', inp({ power: 'unknown', dstW: 2721, dstH: 1530 })).reason).toBe('power unknown, 1.4x, 62 MP/s');
+    expect(resolvePreset('auto', inp({ power: 'unknown', dstW: 2721, dstH: 1530 })).reason).toBe(
+      'power unknown, 1.4x, 62 MP/s',
+    );
   });
 
   it('auto: whatever the power state, plain EASU at 1.3x or less, and a paused video (fps 0) counts as 30 fps', () => {
-    for (const power of ['plugged', 'battery', 'unknown'] as const) expect(tier({ power, dstW: 2496, dstH: 1404 })).toBe('low');
+    for (const power of ['plugged', 'battery', 'unknown'] as const)
+      expect(tier({ power, dstW: 2496, dstH: 1404 })).toBe('low');
     expect(tier({ dstW: 2560, dstH: 1440 })).toBe('medium'); // 1.33x on 1080p30: just above the floor
     expect(tier({ srcW: 1280, srcH: 720, fps: 0 })).toBe('high');
     expect(tier({ srcW: 1280, srcH: 720, fps: 0 })).toBe(tier({ srcW: 1280, srcH: 720, fps: 30 }));
@@ -189,7 +272,10 @@ describe('presets', () => {
   });
 
   it('fixed presets still run on 1440p sources', () => {
-    expect(resolvePreset('max', inp({ srcW: 2560, srcH: 1440, dstW: 3840, dstH: 2160 }))).toMatchObject({ upscaler: 'ai', tier: 'max' });
+    expect(resolvePreset('max', inp({ srcW: 2560, srcH: 1440, dstW: 3840, dstH: 2160 }))).toMatchObject({
+      upscaler: 'ai',
+      tier: 'max',
+    });
   });
 
   it('auto keeps a running tier a little past its limit (hysteresis) but not far past, and has none on the scale', () => {
@@ -205,23 +291,34 @@ describe('presets', () => {
 
 describe('upscaler status line', () => {
   const inputs = { vsr: true, dstW: 3840, dstH: 2160, srcW: 1920, srcH: 1080, fps: 30 } as const;
-  const auto = (o: Partial<Parameters<typeof resolvePreset>[1]>) => resolvePreset('auto', { ...inputs, power: 'plugged', ...o });
+  const auto = (o: Partial<Parameters<typeof resolvePreset>[1]>) =>
+    resolvePreset('auto', { ...inputs, power: 'plugged', ...o });
   it('plain EASU is called Low, like the dropdown', () => {
-    expect(upscalerStatus(resolvePreset('low', { ...inputs, power: 'plugged' }), 'low', false, false)).toBe('Low (EASU)');
+    expect(upscalerStatus(resolvePreset('low', { ...inputs, power: 'plugged' }), 'low', false, false)).toBe(
+      'Low (EASU)',
+    );
   });
   it('auto on battery at 2x: Low (EASU) with the reason', () => {
-    expect(upscalerStatus(auto({ power: 'battery' }), 'auto', false, false)).toBe('Low (EASU) - Auto: on battery, 2.0x, 62 MP/s: AI not worth the power');
+    expect(upscalerStatus(auto({ power: 'battery' }), 'auto', false, false)).toBe(
+      'Low (EASU) - Auto: on battery, 2.0x, 62 MP/s: AI not worth the power',
+    );
   });
   it('auto picked AI but it is not running yet: says it is loading, not that battery caused EASU', () => {
-    expect(upscalerStatus(auto({ power: 'battery', dstW: 2721, dstH: 1530 }), 'auto', false, false)).toBe('Lite (loading, EASU for now) - Auto: on battery, 1.4x, 62 MP/s');
+    expect(upscalerStatus(auto({ power: 'battery', dstW: 2721, dstH: 1530 }), 'auto', false, false)).toBe(
+      'Lite (loading, EASU for now) - Auto: on battery, 1.4x, 62 MP/s',
+    );
   });
   it('AI running shows the tier and for auto the reason', () => {
-    expect(upscalerStatus(auto({ dstW: 2721, dstH: 1530 }), 'auto', true, false)).toBe('Medium - Auto: plugged in, 1.4x, 62 MP/s');
+    expect(upscalerStatus(auto({ dstW: 2721, dstH: 1530 }), 'auto', true, false)).toBe(
+      'Medium - Auto: plugged in, 1.4x, 62 MP/s',
+    );
     expect(upscalerStatus(auto({}), 'auto', true, false)).toMatch(/^Lite - Auto: plugged in, 2\.0x/);
     expect(upscalerStatus(resolvePreset('max', { ...inputs, power: 'plugged' }), 'max', true, false)).toBe('Max');
   });
   it('a failed AI load or a fixed AI preset that is not running shows plain EASU (the note says why)', () => {
-    expect(upscalerStatus(auto({ power: 'battery', dstW: 2721, dstH: 1530 }), 'auto', false, true)).toBe('EASU - Auto: on battery, 1.4x, 62 MP/s');
+    expect(upscalerStatus(auto({ power: 'battery', dstW: 2721, dstH: 1530 }), 'auto', false, true)).toBe(
+      'EASU - Auto: on battery, 1.4x, 62 MP/s',
+    );
     expect(upscalerStatus(resolvePreset('high', { ...inputs, power: 'plugged' }), 'high', false, false)).toBe('EASU');
   });
   it('no decision yet', () => expect(upscalerStatus(null, 'auto', false, false)).toBe('EASU'));

@@ -24,7 +24,16 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { collect, printRepeatTable, printTable, sampleOnce, sleep, stopSamplers, summarize, writeCsv } from '../power-lib.mjs';
+import {
+  collect,
+  printRepeatTable,
+  printTable,
+  sampleOnce,
+  sleep,
+  stopSamplers,
+  summarize,
+  writeCsv,
+} from '../power-lib.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const arg = (name, dflt) => {
@@ -34,15 +43,27 @@ const arg = (name, dflt) => {
 const seconds = Number(arg('seconds', 30));
 const warmup = Number(arg('warmup', 8));
 const dstWidth = Number(arg('dst-width', 2721));
-const labels = arg('labels', 'off,low,medium,high,max').split(',').map((s) => s.trim()).filter(Boolean);
+const labels = arg('labels', 'off,low,medium,high,max')
+  .split(',')
+  .map((s) => s.trim())
+  .filter(Boolean);
 const csvPath = arg('csv', '');
 const gpu = arg('gpu', '0');
 const repeats = Number(arg('repeats', 1));
-const dbGain = Object.fromEntries(arg('db', '').split(',').filter(Boolean).map((kv) => { const [k, v] = kv.split('='); return [k, Number(v)]; }));
+const dbGain = Object.fromEntries(
+  arg('db', '')
+    .split(',')
+    .filter(Boolean)
+    .map((kv) => {
+      const [k, v] = kv.split('=');
+      return [k, Number(v)];
+    }),
+);
 const chrome = process.env.CHROME || '/mnt/c/Program Files/Google/Chrome/Application/chrome.exe';
 const HTTP_PORT = 8766;
 const CDP_PORT = 9223;
-if (!(seconds > 0) || !(warmup >= 0) || !(dstWidth > 0) || !labels.length || !(repeats >= 1)) throw new Error('bad arguments (see the header of this file)');
+if (!(seconds > 0) || !(warmup >= 0) || !(dstWidth > 0) || !labels.length || !(repeats >= 1))
+  throw new Error('bad arguments (see the header of this file)');
 sampleOnce(gpu); // fail early if nvidia-smi is missing
 
 const winTemp = execFileSync('cmd.exe', ['/c', 'echo %TEMP%'], { encoding: 'utf8' }).trim();
@@ -62,34 +83,72 @@ let clip = arg('clip', '');
 if (!clip) {
   clip = path.join(os.tmpdir(), 'uhdr-power-clip-1080p30.mp4');
   if (!fs.existsSync(clip)) {
-    const r = spawnSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=1920x1080:rate=30', '-t', '30', '-pix_fmt', 'yuv420p',
-      '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-y', clip], { stdio: 'inherit' });
+    const r = spawnSync(
+      'ffmpeg',
+      [
+        '-v',
+        'error',
+        '-f',
+        'lavfi',
+        '-i',
+        'testsrc2=size=1920x1080:rate=30',
+        '-t',
+        '30',
+        '-pix_fmt',
+        'yuv420p',
+        '-c:v',
+        'libx264',
+        '-preset',
+        'veryfast',
+        '-crf',
+        '20',
+        '-y',
+        clip,
+      ],
+      { stdio: 'inherit' },
+    );
     if (r.status !== 0) throw new Error('ffmpeg could not make the test clip');
   }
 }
 const page = `<!doctype html><meta charset=utf-8><style>html,body{margin:0;background:#000;overflow:hidden}</style>
 <video id=v src="/clip.mp4" muted loop autoplay playsinline></video>
 <script>const v=document.getElementById('v');v.style.width=(${dstWidth}/devicePixelRatio)+'px';v.play();</script>`;
-const server = http.createServer((req, res) => {
-  if (req.url === '/' || req.url === '/index.html') return void res.writeHead(200, { 'content-type': 'text/html' }).end(page);
-  if (req.url !== '/clip.mp4') return void res.writeHead(404).end();
-  const size = fs.statSync(clip).size;
-  const m = /bytes=(\d*)-(\d*)/.exec(req.headers.range || '');
-  const start = m && m[1] ? Number(m[1]) : 0;
-  const end = m && m[2] ? Math.min(Number(m[2]), size - 1) : size - 1;
-  res.writeHead(m ? 206 : 200, { 'content-type': 'video/mp4', 'accept-ranges': 'bytes', 'content-length': end - start + 1,
-    ...(m ? { 'content-range': `bytes ${start}-${end}/${size}` } : {}) });
-  fs.createReadStream(clip, { start, end }).pipe(res);
-}).listen(HTTP_PORT, '0.0.0.0');
+const server = http
+  .createServer((req, res) => {
+    if (req.url === '/' || req.url === '/index.html')
+      return void res.writeHead(200, { 'content-type': 'text/html' }).end(page);
+    if (req.url !== '/clip.mp4') return void res.writeHead(404).end();
+    const size = fs.statSync(clip).size;
+    const m = /bytes=(\d*)-(\d*)/.exec(req.headers.range || '');
+    const start = m && m[1] ? Number(m[1]) : 0;
+    const end = m && m[2] ? Math.min(Number(m[2]), size - 1) : size - 1;
+    res.writeHead(m ? 206 : 200, {
+      'content-type': 'video/mp4',
+      'accept-ranges': 'bytes',
+      'content-length': end - start + 1,
+      ...(m ? { 'content-range': `bytes ${start}-${end}/${size}` } : {}),
+    });
+    fs.createReadStream(clip, { start, end }).pipe(res);
+  })
+  .listen(HTTP_PORT, '0.0.0.0');
 
 // 3. One Chrome, throwaway profile, extension loaded, DevTools port open (WSL mirrored networking: localhost is shared).
-const child = spawn(chrome, [
-  `--user-data-dir=${profile}`, `--remote-debugging-port=${CDP_PORT}`, `--remote-allow-origins=*`,
-  '--enable-unsafe-extension-debugging', // lets the DevTools protocol load the unpacked extension (--load-extension is ignored by current Chrome)
-  ...(process.env.CHROME_ARGS || '').split(' ').filter(Boolean),
-  '--no-first-run', '--no-default-browser-check', '--autoplay-policy=no-user-gesture-required', '--start-maximized',
-  'about:blank', // the clip page is opened after the extension is loaded, so the content script is injected
-], { stdio: 'ignore' });
+const child = spawn(
+  chrome,
+  [
+    `--user-data-dir=${profile}`,
+    `--remote-debugging-port=${CDP_PORT}`,
+    `--remote-allow-origins=*`,
+    '--enable-unsafe-extension-debugging', // lets the DevTools protocol load the unpacked extension (--load-extension is ignored by current Chrome)
+    ...(process.env.CHROME_ARGS || '').split(' ').filter(Boolean),
+    '--no-first-run',
+    '--no-default-browser-check',
+    '--autoplay-policy=no-user-gesture-required',
+    '--start-maximized',
+    'about:blank', // the clip page is opened after the extension is loaded, so the content script is injected
+  ],
+  { stdio: 'ignore' },
+);
 
 let closed = false;
 function cleanup() {
@@ -99,23 +158,45 @@ function cleanup() {
   child.kill();
   stopSamplers();
   try {
-    execFileSync('powershell.exe', ['-NoProfile', '-Command',
-      "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*uhdr-power-profile*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"], { timeout: 30000 }); // powershell has been seen to hang here
-  } catch (_) { /* best effort */ }
+    execFileSync(
+      'powershell.exe',
+      [
+        '-NoProfile',
+        '-Command',
+        "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*uhdr-power-profile*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }",
+      ],
+      { timeout: 30000 },
+    ); // powershell has been seen to hang here
+  } catch (_) {
+    /* best effort */
+  }
 }
-process.on('SIGINT', () => { cleanup(); process.exit(130); });
-process.on('uncaughtException', (e) => { cleanup(); console.error(e); process.exit(1); });
+process.on('SIGINT', () => {
+  cleanup();
+  process.exit(130);
+});
+process.on('uncaughtException', (e) => {
+  cleanup();
+  console.error(e);
+  process.exit(1);
+});
 
 /** A DevTools connection to the browser: call(method, params, sessionId) -> result. */
 async function connect() {
   let version;
   for (let i = 0; i < 60 && !version; i++) {
     await sleep(500);
-    version = await fetch(`http://localhost:${CDP_PORT}/json/version`).then((r) => r.json(), () => null);
+    version = await fetch(`http://localhost:${CDP_PORT}/json/version`).then(
+      (r) => r.json(),
+      () => null,
+    );
   }
   if (!version) throw new Error('Chrome did not open the DevTools port');
   const ws = new WebSocket(version.webSocketDebuggerUrl);
-  await new Promise((res, rej) => { ws.onopen = res; ws.onerror = () => rej(new Error('DevTools connection failed')); });
+  await new Promise((res, rej) => {
+    ws.onopen = res;
+    ws.onerror = () => rej(new Error('DevTools connection failed'));
+  });
   let nextId = 1;
   const pending = new Map();
   ws.onmessage = (ev) => {
@@ -127,12 +208,25 @@ async function connect() {
     else p.resolve(msg.result);
   };
   return {
-    call: (method, params = {}, sessionId) => new Promise((resolve, reject) => {
-      const id = nextId++;
-      const timer = setTimeout(() => { pending.delete(id); reject(new Error(`${method} timed out`)); }, 15000);
-      pending.set(id, { resolve: (v) => { clearTimeout(timer); resolve(v); }, reject: (e) => { clearTimeout(timer); reject(e); } });
-      ws.send(JSON.stringify({ id, method, params, sessionId }));
-    }),
+    call: (method, params = {}, sessionId) =>
+      new Promise((resolve, reject) => {
+        const id = nextId++;
+        const timer = setTimeout(() => {
+          pending.delete(id);
+          reject(new Error(`${method} timed out`));
+        }, 15000);
+        pending.set(id, {
+          resolve: (v) => {
+            clearTimeout(timer);
+            resolve(v);
+          },
+          reject: (e) => {
+            clearTimeout(timer);
+            reject(e);
+          },
+        });
+        ws.send(JSON.stringify({ id, method, params, sessionId }));
+      }),
     close: () => ws.close(),
   };
 }
@@ -153,15 +247,26 @@ try {
   let worker;
   for (let i = 0; i < 40 && !worker; i++) {
     await sleep(500);
-    worker = (await cdp.call('Target.getTargets')).targetInfos.find((t) => t.type === 'service_worker' && t.url.startsWith(`chrome-extension://${extId}/`));
+    worker = (await cdp.call('Target.getTargets')).targetInfos.find(
+      (t) => t.type === 'service_worker' && t.url.startsWith(`chrome-extension://${extId}/`),
+    );
   }
   if (!worker) throw new Error('the extension loaded but its service worker never started');
   const { sessionId } = await cdp.call('Target.attachToTarget', { targetId: worker.targetId, flatten: true });
-  const set = (values) => cdp.call('Runtime.evaluate', {
-    expression: `chrome.storage.local.get('uhdr').then((r) => chrome.storage.local.set({ uhdr: { ...(r.uhdr || {}), ...${JSON.stringify(values)} } }))`,
-    awaitPromise: true,
-    returnByValue: true,
-  }, sessionId).then((r) => { if (r.exceptionDetails) throw new Error(JSON.stringify(r.exceptionDetails)); });
+  const set = (values) =>
+    cdp
+      .call(
+        'Runtime.evaluate',
+        {
+          expression: `chrome.storage.local.get('uhdr').then((r) => chrome.storage.local.set({ uhdr: { ...(r.uhdr || {}), ...${JSON.stringify(values)} } }))`,
+          awaitPromise: true,
+          returnByValue: true,
+        },
+        sessionId,
+      )
+      .then((r) => {
+        if (r.exceptionDetails) throw new Error(JSON.stringify(r.exceptionDetails));
+      });
   await cdp.call('Target.createTarget', { url: `http://localhost:${HTTP_PORT}/` });
   console.log('Chrome and the extension are up; letting the video start...');
   await sleep(6000);
@@ -173,8 +278,15 @@ try {
     const order = round % 2 ? [labels[0], ...labels.slice(1).reverse()] : labels;
     const results = [];
     for (const label of order) {
-      await set(LABELS[label] ?? (label.startsWith('x:') ? { enabled: true, hdr: false, vsr: false, cleanup: 0, dbgSkip: label.slice(2) } : { enabled: true, hdr: true, vsr: true, preset: label }));
-      console.log(`${repeats > 1 ? `round ${round + 1}/${repeats} ` : ''}"${label}": warming up ${warmup}s, sampling ${seconds}s`);
+      await set(
+        LABELS[label] ??
+          (label.startsWith('x:')
+            ? { enabled: true, hdr: false, vsr: false, cleanup: 0, dbgSkip: label.slice(2) }
+            : { enabled: true, hdr: true, vsr: true, preset: label }),
+      );
+      console.log(
+        `${repeats > 1 ? `round ${round + 1}/${repeats} ` : ''}"${label}": warming up ${warmup}s, sampling ${seconds}s`,
+      );
       await sleep(2000); // the content script applies the change on storage.onChanged
       await collect(warmup, gpu);
       const rows = await collect(seconds, gpu);
@@ -187,7 +299,9 @@ try {
   if (repeats > 1) printRepeatTable(rounds, dbGain);
   else printTable(results);
   if (results.length > 1 && Math.max(...results.slice(1).map((r) => Math.abs(r.watts - results[0].watts))) < 1) {
-    console.log('\nWarning: no preset differed from the first by 1 W. The extension may not have applied the settings (is the video visible and playing?).');
+    console.log(
+      '\nWarning: no preset differed from the first by 1 W. The extension may not have applied the settings (is the video visible and playing?).',
+    );
   }
   if (csvPath) writeCsv(csvPath, all);
 } finally {

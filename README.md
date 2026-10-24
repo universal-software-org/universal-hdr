@@ -52,7 +52,7 @@ Same frames as the [tiny-video-sr comparison](https://github.com/ke-d/tiny-video
 The same frames as real HDR, for an HDR display in Chrome (a screen without HDR shows them as ordinary pictures): 10-bit PQ / BT.2020 AVIF stills in `docs/hdr/` (`*-sdr.avif` is the frame with the extension off, SDR white at 203 nits; `*-hdr.avif` is the graded frame, peak 1000 nits)
 and an HDR10 clip, [`docs/hdr/hdr-comparison.mp4`](docs/hdr/hdr-comparison.mp4), that alternates SDR and HDR for each frame. Regenerate with `tools/make_hdr_media.py`. How GitHub's own page displays them (HDR or tone-mapped) is not verified.
 
-Frames: *Sintel*, *Big Buck Bunny* and *Tears of Steel* are (c) Blender Foundation, [CC-BY 3.0](https://creativecommons.org/licenses/by/3.0/); the figures are derived from them.
+Frames: _Sintel_, _Big Buck Bunny_ and _Tears of Steel_ are (c) Blender Foundation, [CC-BY 3.0](https://creativecommons.org/licenses/by/3.0/); the figures are derived from them.
 
 ## Firefox (upscaler only)
 
@@ -82,15 +82,15 @@ The popup's "Upscaler" dropdown is a preset: **Auto** (default), **Low**, **Lite
 (`fs_easu_micro_12`). Medium, High and Max run a small neural net on the luma channel before the normal upscale (`src/content/ai.ts`, passes `fs_ai_*` / `fs_easu_ai` in `shared/shaders.wgsl`).
 The AI presets only run when the picture is scaled up by more than 1.3x and fall back to EASU while their pipelines build. Preset -> model is `presets` and `micro` in `shared/ai/models.json`:
 
-| Preset | Model | Cost vs Max | Passes | Expected gain over Low at 1.4x | at 2x | at 3x |
-|---|---|---|---|---|---|---|
-| Low | none (EASU) | about 0 | 1 | 0 | 0 | 0 |
-| Lite | MicroSR-12 | 9% at 1.4x, 18% at 2x, 41% at 3x | 1 (replaces EASU) | +0.45 / +1.07 | +0.24 / +0.65 | +0.21 / +0.58 |
-| Medium | R-C1F8 | 12% | 4 | +0.59 / +1.25 | +0.23 / +0.62 | +0.24 / +0.66 |
-| High | R-C2F12 | 36% | 5 | +0.80 / +1.65 | +0.41 / +0.99 | +0.42 / +1.09 |
-| Max | ArtCNN DS | 100% | 7 | +0.94 / +1.87 | +0.40 / +0.75 | +0.58 / +1.50 |
+| Preset | Model       | Cost vs Max                      | Passes            | Expected gain over Low at 1.4x | at 2x         | at 3x         |
+| ------ | ----------- | -------------------------------- | ----------------- | ------------------------------ | ------------- | ------------- |
+| Low    | none (EASU) | about 0                          | 1                 | 0                              | 0             | 0             |
+| Lite   | MicroSR-12  | 9% at 1.4x, 18% at 2x, 41% at 3x | 1 (replaces EASU) | +0.45 / +1.07                  | +0.24 / +0.65 | +0.21 / +0.58 |
+| Medium | R-C1F8      | 12%                              | 4                 | +0.59 / +1.25                  | +0.23 / +0.62 | +0.24 / +0.66 |
+| High   | R-C2F12     | 36%                              | 5                 | +0.80 / +1.65                  | +0.41 / +0.99 | +0.42 / +1.09 |
+| Max    | ArtCNN DS   | 100%                             | 7                 | +0.94 / +1.87                  | +0.40 / +0.75 | +0.58 / +1.50 |
 
-Gain is luma PSNR in dB against the original after a real x264 encode, mean over the content types, shown as *compressed video (CRF 28; text pages CRF 23) / clean video (CRF 14)*,
+Gain is luma PSNR in dB against the original after a real x264 encode, mean over the content types, shown as _compressed video (CRF 28; text pages CRF 23) / clean video (CRF 14)_,
 from an offline upscale-factor test on 14 held-out clips plus text pages (differences under about 0.2 dB per content type are noise). Lite's cost is per output pixel, so it grows with the
 square of the scale; the other networks run on the source and do not. The gain is much larger on text, screen recordings and news-like footage (Lite / Medium / High / Max at 1.4x, compressed:
 +1.02 / +1.37 / +1.84 / +2.17 dB) and about zero on compressed live action, sports and nature. PSNR flatters sharpening: it does not say how the picture looks with RCAS on top.

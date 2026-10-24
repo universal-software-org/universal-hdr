@@ -36,12 +36,17 @@ export default defineConfig({
     const firefox = browser === 'firefox';
     return {
       name: 'Universal HDR + VSR',
-      description: 'SDR-to-HDR inverse tone mapping and AI/FSR super resolution for any HTML5 video, powered by WebGPU.',
+      description:
+        'SDR-to-HDR inverse tone mapping and AI/FSR super resolution for any HTML5 video, powered by WebGPU.',
       ...(firefox
         ? {
             browser_specific_settings: {
               // nothing leaves the computer (PRIVACY.md); AMO requires the declaration for new extensions
-              gecko: { id: 'universal-hdr@local', strict_min_version: '141.0', data_collection_permissions: { required: ['none'] } },
+              gecko: {
+                id: 'universal-hdr@local',
+                strict_min_version: '141.0',
+                data_collection_permissions: { required: ['none'] },
+              },
             },
           }
         : { minimum_chrome_version: '120', optional_permissions: ['system.display', 'nativeMessaging'] }),

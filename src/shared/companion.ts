@@ -70,7 +70,10 @@ export interface DisplayHint {
  * match is by name, then by being the primary monitor, then by being the only one. With no hint at all (no display access) it is the
  * primary monitor, which is where video is usually watched.
  */
-export function matchCompanionDisplay(displays: readonly CompanionDisplay[], hint: DisplayHint | null): CompanionDisplay | null {
+export function matchCompanionDisplay(
+  displays: readonly CompanionDisplay[],
+  hint: DisplayHint | null,
+): CompanionDisplay | null {
   if (!displays.length) return null;
   const primary = displays.find((d) => d.primary) ?? null;
   if (!hint) return primary ?? (displays.length === 1 ? displays[0]! : null);

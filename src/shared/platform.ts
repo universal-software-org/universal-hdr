@@ -14,7 +14,8 @@ export function parsePlatform(raw: string | undefined | null): Platform {
 }
 
 export function detectPlatform(): Platform {
-  const nav = typeof navigator === 'undefined' ? null : (navigator as Navigator & { userAgentData?: { platform?: string } });
+  const nav =
+    typeof navigator === 'undefined' ? null : (navigator as Navigator & { userAgentData?: { platform?: string } });
   return parsePlatform(nav?.userAgentData?.platform || nav?.platform);
 }
 

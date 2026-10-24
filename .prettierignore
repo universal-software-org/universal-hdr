@@ -1,0 +1,5 @@
+.output
+.wxt
+coverage
+shared/ai
+package-lock.json

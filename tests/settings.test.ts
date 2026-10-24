@@ -1,7 +1,20 @@
 import { describe, expect, it } from 'vitest';
 import {
-  DEFAULTS, PROFILE_KEYS, SETTINGS_KEY, currentProfile, deleteProfile, displayLabel, getValue, listProfiles, isProfileActive,
-  mergeSettings, resetToDefaults, resolveSettings, setProfileEnabled, setSiteDisabled, setValue,
+  DEFAULTS,
+  PROFILE_KEYS,
+  SETTINGS_KEY,
+  currentProfile,
+  deleteProfile,
+  displayLabel,
+  getValue,
+  listProfiles,
+  isProfileActive,
+  mergeSettings,
+  resetToDefaults,
+  resolveSettings,
+  setProfileEnabled,
+  setSiteDisabled,
+  setValue,
 } from '../src/shared/settings';
 import type { Settings } from '../src/shared/types';
 
@@ -28,8 +41,20 @@ const OLD_DEFAULTS = {
 };
 
 const OLD_PROFILE_KEYS = [
-  'paperWhite', 'peakNits', 'peakAuto', 'hdrStrength', 'saturation', 'blackFloor',
-  'shadowGamma', 'sharpness', 'adaptive', 'cleanup', 'hdr', 'vsr', 'encoding', 'preset',
+  'paperWhite',
+  'peakNits',
+  'peakAuto',
+  'hdrStrength',
+  'saturation',
+  'blackFloor',
+  'shadowGamma',
+  'sharpness',
+  'adaptive',
+  'cleanup',
+  'hdr',
+  'vsr',
+  'encoding',
+  'preset',
 ];
 
 describe('constants', () => {
@@ -128,10 +153,14 @@ describe('resolveSettings', () => {
     expect(resolveSettings(withProfile('7', p), 7).profileActive).toBe(false);
   });
   it('overrides only PROFILE_KEYS; other keys in values are ignored', () => {
-    const raw = withProfile('7', {
-      enabled: true,
-      values: { peakNits: 5, enabled: false, disabledSites: ['evil'], profiles: {}, bogus: 1 },
-    }, { enabled: true });
+    const raw = withProfile(
+      '7',
+      {
+        enabled: true,
+        values: { peakNits: 5, enabled: false, disabledSites: ['evil'], profiles: {}, bogus: 1 },
+      },
+      { enabled: true },
+    );
     const { settings } = resolveSettings(raw, 7);
     expect(settings.peakNits).toBe(5);
     expect(settings.enabled).toBe(true);
@@ -277,7 +306,12 @@ describe('setProfileEnabled', () => {
 
 describe('resetToDefaults', () => {
   it('global: restores defaults but keeps disabledSites and profiles', () => {
-    const s = mergeSettings({ peakNits: 5, enabled: false, disabledSites: ['a.com'], profiles: { '1': { name: 'x', enabled: false, values: {} } } });
+    const s = mergeSettings({
+      peakNits: 5,
+      enabled: false,
+      disabledSites: ['a.com'],
+      profiles: { '1': { name: 'x', enabled: false, values: {} } },
+    });
     const r = resetToDefaults(s, null);
     expect(r.peakNits).toBe(1000);
     expect(r.enabled).toBe(true);
@@ -285,7 +319,11 @@ describe('resetToDefaults', () => {
     expect(r.profiles).toEqual({ '1': { name: 'x', enabled: false, values: {} } });
   });
   it('active profile: resets only the profile values, leaves globals', () => {
-    const s = withProfile('3', { name: 'Dell', enabled: true, values: { peakNits: 5 } }, { peakNits: 600, enabled: false });
+    const s = withProfile(
+      '3',
+      { name: 'Dell', enabled: true, values: { peakNits: 5 } },
+      { peakNits: 600, enabled: false },
+    );
     const r = resetToDefaults(s, D);
     expect(r.peakNits).toBe(600);
     expect(r.enabled).toBe(false);
@@ -320,7 +358,9 @@ describe('setSiteDisabled', () => {
 
 describe('displayLabel', () => {
   it('adds detail to the name, with fallbacks', () => {
-    expect(displayLabel({ id: 3, name: 'Generic PnP Monitor', detail: 'primary' })).toBe('Generic PnP Monitor (primary)');
+    expect(displayLabel({ id: 3, name: 'Generic PnP Monitor', detail: 'primary' })).toBe(
+      'Generic PnP Monitor (primary)',
+    );
     expect(displayLabel({ id: 3, name: 'Dell' })).toBe('Dell');
     expect(displayLabel({ id: 3, name: '', detail: 'primary' })).toBe('Display 3 (primary)');
   });

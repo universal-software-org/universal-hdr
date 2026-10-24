@@ -32,8 +32,20 @@ export interface Settings {
 }
 
 export type ProfileKey =
-  | 'paperWhite' | 'peakNits' | 'peakAuto' | 'hdrStrength' | 'saturation' | 'blackFloor'
-  | 'shadowGamma' | 'sharpness' | 'adaptive' | 'cleanup' | 'hdr' | 'vsr' | 'encoding' | 'preset';
+  | 'paperWhite'
+  | 'peakNits'
+  | 'peakAuto'
+  | 'hdrStrength'
+  | 'saturation'
+  | 'blackFloor'
+  | 'shadowGamma'
+  | 'sharpness'
+  | 'adaptive'
+  | 'cleanup'
+  | 'hdr'
+  | 'vsr'
+  | 'encoding'
+  | 'preset';
 
 export type ProfileValues = Partial<Pick<Settings, ProfileKey>>;
 

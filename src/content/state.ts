@@ -47,7 +47,8 @@ export const overlayByVideo = new WeakMap<HTMLVideoElement, Overlay>();
 export const failedVideos = new WeakMap<HTMLVideoElement, string>(); // video -> reason (permanent until 'emptied')
 export const watching = new WeakSet<HTMLVideoElement>();
 export const failureLog: { key: string; src: string; reason: string }[] = [];
-export const hdrQuery: MediaQueryList | null = typeof matchMedia === 'function' ? matchMedia('(dynamic-range: high)') : null;
+export const hdrQuery: MediaQueryList | null =
+  typeof matchMedia === 'function' ? matchMedia('(dynamic-range: high)') : null;
 
 export function logFailure(video: HTMLVideoElement | null, reason: string): void {
   const src = (video && (video.currentSrc || video.src)) || '(no src)';
@@ -74,7 +75,9 @@ export function recomputeSettings(): void {
   }
 }
 
-export function setDisplay(d: { id?: string | number | null; name?: unknown; isPrimary?: unknown } | null | undefined): void {
+export function setDisplay(
+  d: { id?: string | number | null; name?: unknown; isPrimary?: unknown } | null | undefined,
+): void {
   if (d && d.id !== undefined && d.id !== null) {
     state.displayId = String(d.id);
     state.displayName = typeof d.name === 'string' ? d.name : '';
@@ -94,7 +97,9 @@ function topHostname(): string {
       const last = ao[ao.length - 1];
       if (last !== undefined) return new URL(last).hostname;
     }
-  } catch (_) { /* ignore */ }
+  } catch (_) {
+    /* ignore */
+  }
   return location.hostname;
 }
 

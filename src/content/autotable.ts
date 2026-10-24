@@ -24,11 +24,60 @@ export interface TierRow {
  * Cheapest to dearest. Gains: tiny-video-sr run_scale_lite.sh (14 held-out clips plus text pages, mean over content types, compressed), see tiny-video-sr README.
  */
 export const AUTO_TIERS: readonly TierRow[] = [
-  { tier: 'low', kind: 'none', model: '', auto: true, gains: [[1.4, 0], [3, 0]] },
-  { tier: 'lite', kind: 'micro', model: 'micro12', auto: true, gains: [[1.4, 0.45], [2, 0.24], [3, 0.21]] },
-  { tier: 'medium', kind: 'ai', model: 'c1f8', auto: true, gains: [[1.4, 0.59], [2, 0.23], [3, 0.24]] },
-  { tier: 'high', kind: 'ai', model: 'c2f12', auto: true, gains: [[1.4, 0.80], [2, 0.41], [3, 0.42]] },
-  { tier: 'max', kind: 'ai', model: 'artcnn-ds', auto: false, gains: [[1.4, 0.94], [2, 0.40], [3, 0.58]] },
+  {
+    tier: 'low',
+    kind: 'none',
+    model: '',
+    auto: true,
+    gains: [
+      [1.4, 0],
+      [3, 0],
+    ],
+  },
+  {
+    tier: 'lite',
+    kind: 'micro',
+    model: 'micro12',
+    auto: true,
+    gains: [
+      [1.4, 0.45],
+      [2, 0.24],
+      [3, 0.21],
+    ],
+  },
+  {
+    tier: 'medium',
+    kind: 'ai',
+    model: 'c1f8',
+    auto: true,
+    gains: [
+      [1.4, 0.59],
+      [2, 0.23],
+      [3, 0.24],
+    ],
+  },
+  {
+    tier: 'high',
+    kind: 'ai',
+    model: 'c2f12',
+    auto: true,
+    gains: [
+      [1.4, 0.8],
+      [2, 0.41],
+      [3, 0.42],
+    ],
+  },
+  {
+    tier: 'max',
+    kind: 'ai',
+    model: 'artcnn-ds',
+    auto: false,
+    gains: [
+      [1.4, 0.94],
+      [2, 0.4],
+      [3, 0.58],
+    ],
+  },
 ];
 
 /**
@@ -121,8 +170,18 @@ export function pickTier(table: readonly TierRow[], inp: PickInput, gates = POWE
   const cand = table.slice(Math.max(lo, 0), hi < 0 ? table.length : hi + 1).filter((r) => r.auto && r.gains.length > 0);
   const cost = (r: TierRow): number => costPerSourcePx(r, s);
   const gain = (r: TierRow): number => gainAt(r, s);
-  const live = cand.filter((r) => !cand.some((o) => o !== r && gain(o) >= gain(r) && cost(o) <= cost(r) && (gain(o) > gain(r) || cost(o) < cost(r))));
-  const keep = inp.prev !== undefined && inp.prevScale !== undefined && Math.max(s, inp.prevScale) / Math.min(s, inp.prevScale) < SAME_SCALE ? inp.prev : undefined;
+  const live = cand.filter(
+    (r) =>
+      !cand.some(
+        (o) => o !== r && gain(o) >= gain(r) && cost(o) <= cost(r) && (gain(o) > gain(r) || cost(o) < cost(r)),
+      ),
+  );
+  const keep =
+    inp.prev !== undefined &&
+    inp.prevScale !== undefined &&
+    Math.max(s, inp.prevScale) / Math.min(s, inp.prevScale) < SAME_SCALE
+      ? inp.prev
+      : undefined;
   let cur = live[0] ?? table[0]!;
   for (const r of live.slice(1)) {
     const dg = gain(r) - gain(cur);

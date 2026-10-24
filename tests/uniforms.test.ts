@@ -7,18 +7,32 @@ const FULL: Layout = { x: 0, y: 0, w: 1920, h: 1080, u0: 0, v0: 0, u1: 1, v1: 1 
 
 function settings(over: Partial<Record<keyof UniformSettings, unknown>> = {}): UniformSettings {
   const base: UniformSettings = {
-    paperWhite: DEFAULTS.paperWhite, peakNits: DEFAULTS.peakNits, hdrStrength: DEFAULTS.hdrStrength,
-    saturation: DEFAULTS.saturation, vsr: DEFAULTS.vsr, hdr: DEFAULTS.hdr, sharpness: DEFAULTS.sharpness,
-    encoding: DEFAULTS.encoding, blackFloor: DEFAULTS.blackFloor,
-    shadowGamma: DEFAULTS.shadowGamma, adaptive: DEFAULTS.adaptive, cleanup: DEFAULTS.cleanup,
+    paperWhite: DEFAULTS.paperWhite,
+    peakNits: DEFAULTS.peakNits,
+    hdrStrength: DEFAULTS.hdrStrength,
+    saturation: DEFAULTS.saturation,
+    vsr: DEFAULTS.vsr,
+    hdr: DEFAULTS.hdr,
+    sharpness: DEFAULTS.sharpness,
+    encoding: DEFAULTS.encoding,
+    blackFloor: DEFAULTS.blackFloor,
+    shadowGamma: DEFAULTS.shadowGamma,
+    adaptive: DEFAULTS.adaptive,
+    cleanup: DEFAULTS.cleanup,
   };
   return { ...base, ...over } as UniformSettings;
 }
 
 function inputs(over: Partial<UniformInputs> = {}): UniformInputs {
   return {
-    layout: FULL, settings: settings(), sourceHdr: false, hdrAvailable: true,
-    canvasSrgbFallback: false, resetPrev: true, resetStats: true, ...over,
+    layout: FULL,
+    settings: settings(),
+    sourceHdr: false,
+    hdrAvailable: true,
+    canvasSrgbFallback: false,
+    resetPrev: true,
+    resetStats: true,
+    ...over,
   };
 }
 
@@ -46,12 +60,30 @@ describe('layout constants', () => {
   });
   it('named indices match the documented layout', () => {
     expect({ ...U }).toEqual({
-      SRC_RECT: 0, DST_RECT: 4, TONE: 8, FLAGS: 12, MISC: 16, GRADE: 20, ADAPT: 24,
-      PAPER_WHITE: 8, PEAK_NITS: 9, HDR_STRENGTH: 10, SATURATION: 11,
-      VSR: 12, HDR: 13, HDR_AVAILABLE: 14, SHARPNESS: 15,
-      ENCODE_SRGB: 16, LANCZOS: 17,
-      BLACK_FLOOR: 20, SHADOW_GAMMA: 21, STATS_DT: 22,
-      ADAPTIVE: 24, CLEANUP: 25, RESET_PREV: 26, RESET_STATS: 27,
+      SRC_RECT: 0,
+      DST_RECT: 4,
+      TONE: 8,
+      FLAGS: 12,
+      MISC: 16,
+      GRADE: 20,
+      ADAPT: 24,
+      PAPER_WHITE: 8,
+      PEAK_NITS: 9,
+      HDR_STRENGTH: 10,
+      SATURATION: 11,
+      VSR: 12,
+      HDR: 13,
+      HDR_AVAILABLE: 14,
+      SHARPNESS: 15,
+      ENCODE_SRGB: 16,
+      LANCZOS: 17,
+      BLACK_FLOOR: 20,
+      SHADOW_GAMMA: 21,
+      STATS_DT: 22,
+      ADAPTIVE: 24,
+      CLEANUP: 25,
+      RESET_PREV: 26,
+      RESET_STATS: 27,
     });
   });
   it('group bases are 4 floats apart', () => {
@@ -59,10 +91,22 @@ describe('layout constants', () => {
     bases.forEach((b, i) => expect(b).toBe(i * 4));
   });
   it('indices address the intended slots', () => {
-    const u = packUniforms(inputs({
-      layout: { x: 1, y: 2, w: 3, h: 4, u0: 0.5, v0: 0.25, u1: 0.75, v1: 1 },
-      settings: settings({ paperWhite: 11, peakNits: 12, hdrStrength: 0.5, saturation: 1.5, sharpness: 0.25, blackFloor: 0.1, shadowGamma: 1.5, adaptive: 0.5, cleanup: 0.75 }),
-    }));
+    const u = packUniforms(
+      inputs({
+        layout: { x: 1, y: 2, w: 3, h: 4, u0: 0.5, v0: 0.25, u1: 0.75, v1: 1 },
+        settings: settings({
+          paperWhite: 11,
+          peakNits: 12,
+          hdrStrength: 0.5,
+          saturation: 1.5,
+          sharpness: 0.25,
+          blackFloor: 0.1,
+          shadowGamma: 1.5,
+          adaptive: 0.5,
+          cleanup: 0.75,
+        }),
+      }),
+    );
     expect(u[U.SRC_RECT]).toBe(0.5);
     expect(u[U.SRC_RECT + 1]).toBe(0.25);
     expect(u[U.SRC_RECT + 2]).toBe(0.75);
@@ -82,124 +126,114 @@ describe('layout constants', () => {
 
 describe('golden vectors', () => {
   it('1. defaults, HDR display available, both resets set', () => {
-    expectVector(packUniforms(inputs()), [
-      0, 0, 1, 1,
-      0, 0, 1920, 1080,
-      203, 1000, 1, 1,
-      1, 1, 1, 0.6,
-      0, 0, 0, 0,
-      0, 1, 0, 0,
-      1, 0.4, 1, 1,
-    ]);
+    expectVector(
+      packUniforms(inputs()),
+      [0, 0, 1, 1, 0, 0, 1920, 1080, 203, 1000, 1, 1, 1, 1, 1, 0.6, 0, 0, 0, 0, 0, 1, 0, 0, 1, 0.4, 1, 1],
+    );
   });
 
   it('2. hdr and vsr off, HDR unavailable, letterboxed layout, forced sRGB, no resets', () => {
-    expectVector(packUniforms(inputs({
-      layout: { x: 0, y: 140, w: 1920, h: 800, u0: 0, v0: 0, u1: 1, v1: 1 },
-      settings: settings({ hdr: false, vsr: false, encoding: 'srgb' }),
-      hdrAvailable: false, resetPrev: false, resetStats: false,
-    })), [
-      0, 0, 1, 1,
-      0, 140, 1920, 800,
-      203, 1000, 1, 1,
-      0, 0, 0, 0.6,
-      1, 0, 0, 0,
-      0, 1, 0, 0,
-      1, 0.4, 0, 0,
-    ]);
+    expectVector(
+      packUniforms(
+        inputs({
+          layout: { x: 0, y: 140, w: 1920, h: 800, u0: 0, v0: 0, u1: 1, v1: 1 },
+          settings: settings({ hdr: false, vsr: false, encoding: 'srgb' }),
+          hdrAvailable: false,
+          resetPrev: false,
+          resetStats: false,
+        }),
+      ),
+      [0, 0, 1, 1, 0, 140, 1920, 800, 203, 1000, 1, 1, 0, 0, 0, 0.6, 1, 0, 0, 0, 0, 1, 0, 0, 1, 0.4, 0, 0],
+    );
   });
 
   it('3. native HDR source disables the inverse tone map flag (u[13]) even if settings.hdr is on', () => {
-    expectVector(packUniforms(inputs({
-      layout: { x: 10, y: 20, w: 640, h: 360, u0: 0.25, v0: 0, u1: 0.75, v1: 1 },
-      sourceHdr: true, canvasSrgbFallback: true, resetPrev: false,
-    })), [
-      0.25, 0, 0.75, 1,
-      10, 20, 640, 360,
-      203, 1000, 1, 1,
-      1, 0, 1, 0.6,
-      1, 0, 0, 0,
-      0, 1, 0, 0,
-      1, 0.4, 0, 1,
-    ]);
+    expectVector(
+      packUniforms(
+        inputs({
+          layout: { x: 10, y: 20, w: 640, h: 360, u0: 0.25, v0: 0, u1: 0.75, v1: 1 },
+          sourceHdr: true,
+          canvasSrgbFallback: true,
+          resetPrev: false,
+        }),
+      ),
+      [0.25, 0, 0.75, 1, 10, 20, 640, 360, 203, 1000, 1, 1, 1, 0, 1, 0.6, 1, 0, 0, 0, 0, 1, 0, 0, 1, 0.4, 0, 1],
+    );
   });
 
   it('4. forced linear encoding despite fallback, custom tone/grade', () => {
-    expectVector(packUniforms(inputs({
-      settings: settings({
-        encoding: 'linear', paperWhite: 300, peakNits: 1500, hdrStrength: 0.5,
-        saturation: 1.2, sharpness: 0.8, blackFloor: 0.01, shadowGamma: 1.2, adaptive: 0, cleanup: 0.5,
-      }),
-      canvasSrgbFallback: true, resetStats: false,
-    })), [
-      0, 0, 1, 1,
-      0, 0, 1920, 1080,
-      300, 1500, 0.5, 1.2,
-      1, 1, 1, 0.8,
-      0, 0, 0, 0,
-      0.01, 1.2, 0, 0,
-      0, 0.5, 1, 0,
-    ]);
+    expectVector(
+      packUniforms(
+        inputs({
+          settings: settings({
+            encoding: 'linear',
+            paperWhite: 300,
+            peakNits: 1500,
+            hdrStrength: 0.5,
+            saturation: 1.2,
+            sharpness: 0.8,
+            blackFloor: 0.01,
+            shadowGamma: 1.2,
+            adaptive: 0,
+            cleanup: 0.5,
+          }),
+          canvasSrgbFallback: true,
+          resetStats: false,
+        }),
+      ),
+      [0, 0, 1, 1, 0, 0, 1920, 1080, 300, 1500, 0.5, 1.2, 1, 1, 1, 0.8, 0, 0, 0, 0, 0.01, 1.2, 0, 0, 0, 0.5, 1, 0],
+    );
   });
 
   it('5a. out-of-range high values clamp: blackFloor 0.2, shadowGamma 2, adaptive 1, negative cleanup 0', () => {
-    expectVector(packUniforms(inputs({
-      settings: settings({ blackFloor: 0.5, shadowGamma: 5, adaptive: 3, cleanup: -2 }),
-    })), [
-      0, 0, 1, 1,
-      0, 0, 1920, 1080,
-      203, 1000, 1, 1,
-      1, 1, 1, 0.6,
-      0, 0, 0, 0,
-      0.2, 2, 0, 0,
-      1, 0, 1, 1,
-    ]);
+    expectVector(
+      packUniforms(
+        inputs({
+          settings: settings({ blackFloor: 0.5, shadowGamma: 5, adaptive: 3, cleanup: -2 }),
+        }),
+      ),
+      [0, 0, 1, 1, 0, 0, 1920, 1080, 203, 1000, 1, 1, 1, 1, 1, 0.6, 0, 0, 0, 0, 0.2, 2, 0, 0, 1, 0, 1, 1],
+    );
   });
 
   it('5b. out-of-range low values clamp: blackFloor 0, shadowGamma 0.5, adaptive 0, cleanup 1', () => {
-    expectVector(packUniforms(inputs({
-      settings: settings({ blackFloor: -1, shadowGamma: 0.1, adaptive: -1, cleanup: 7 }),
-    })), [
-      0, 0, 1, 1,
-      0, 0, 1920, 1080,
-      203, 1000, 1, 1,
-      1, 1, 1, 0.6,
-      0, 0, 0, 0,
-      0, 0.5, 0, 0,
-      0, 1, 1, 1,
-    ]);
+    expectVector(
+      packUniforms(
+        inputs({
+          settings: settings({ blackFloor: -1, shadowGamma: 0.1, adaptive: -1, cleanup: 7 }),
+        }),
+      ),
+      [0, 0, 1, 1, 0, 0, 1920, 1080, 203, 1000, 1, 1, 1, 1, 1, 0.6, 0, 0, 0, 0, 0, 0.5, 0, 0, 0, 1, 1, 1],
+    );
   });
 
   it('5c. NaN grade/adaptive inputs fall back to DEFAULTS', () => {
-    expectVector(packUniforms(inputs({
-      settings: settings({ blackFloor: NaN, shadowGamma: NaN, adaptive: NaN, cleanup: NaN }),
-    })), [
-      0, 0, 1, 1,
-      0, 0, 1920, 1080,
-      203, 1000, 1, 1,
-      1, 1, 1, 0.6,
-      0, 0, 0, 0,
-      0, 1, 0, 0,
-      1, 0.4, 1, 1,
-    ]);
+    expectVector(
+      packUniforms(
+        inputs({
+          settings: settings({ blackFloor: NaN, shadowGamma: NaN, adaptive: NaN, cleanup: NaN }),
+        }),
+      ),
+      [0, 0, 1, 1, 0, 0, 1920, 1080, 203, 1000, 1, 1, 1, 1, 1, 0.6, 0, 0, 0, 0, 0, 1, 0, 0, 1, 0.4, 1, 1],
+    );
   });
 
   it('6. tiny cleanup (<= 0.001) is forced to exactly 0', () => {
     for (const cl of [0.001, 0.0005, 0, 1e-9]) {
       const u = packUniforms(inputs({ settings: settings({ cleanup: cl }) }));
-      expectVector(u, [
-        0, 0, 1, 1, 0, 0, 1920, 1080, 203, 1000, 1, 1, 1, 1, 1, 0.6,
-        0, 0, 0, 0, 0, 1, 0, 0, 1, 0, 1, 1,
-      ]);
+      expectVector(
+        u,
+        [0, 0, 1, 1, 0, 0, 1920, 1080, 203, 1000, 1, 1, 1, 1, 1, 0.6, 0, 0, 0, 0, 0, 1, 0, 0, 1, 0, 1, 1],
+      );
     }
   });
 
   it('6b. cleanup just above the threshold is kept', () => {
     const u = packUniforms(inputs({ settings: settings({ cleanup: 0.002 }) }));
-    expectVector(u, [
-      0, 0, 1, 1, 0, 0, 1920, 1080, 203, 1000, 1, 1, 1, 1, 1, 0.6,
-      0, 0, 0, 0, 0, 1, 0, 0, 1, 0.002, 1, 1,
-    ]);
+    expectVector(
+      u,
+      [0, 0, 1, 1, 0, 0, 1920, 1080, 203, 1000, 1, 1, 1, 1, 1, 0.6, 0, 0, 0, 0, 0, 1, 0, 0, 1, 0.002, 1, 1],
+    );
   });
 });
 
@@ -212,7 +246,9 @@ describe('input coercion', () => {
     expect(u[U.CLEANUP]).toBeCloseTo(0.4, 6);
   });
   it('numeric strings are coerced with Number()', () => {
-    const u = packUniforms(inputs({ settings: settings({ blackFloor: '0.1', shadowGamma: '1.5', adaptive: '0.5', cleanup: '0.5' }) }));
+    const u = packUniforms(
+      inputs({ settings: settings({ blackFloor: '0.1', shadowGamma: '1.5', adaptive: '0.5', cleanup: '0.5' }) }),
+    );
     expect(u[U.BLACK_FLOOR]).toBeCloseTo(0.1, 6);
     expect(u[U.SHADOW_GAMMA]).toBe(1.5);
     expect(u[U.ADAPTIVE]).toBe(0.5);
@@ -238,7 +274,9 @@ describe('input coercion', () => {
   it('hdrAvailable only affects u[14]', () => {
     const a = packUniforms(inputs({ hdrAvailable: true }));
     const b = packUniforms(inputs({ hdrAvailable: false }));
-    const diff = Array.from(a).map((v, i) => (v !== b[i] ? i : -1)).filter((i) => i >= 0);
+    const diff = Array.from(a)
+      .map((v, i) => (v !== b[i] ? i : -1))
+      .filter((i) => i >= 0);
     expect(diff).toEqual([14]);
   });
 });

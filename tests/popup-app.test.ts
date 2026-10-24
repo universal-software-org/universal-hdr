@@ -26,7 +26,10 @@ beforeEach(() => {
     lastError: undefined,
     getManifest: () => ({ version: '1.2.3', optional_permissions: ['system.display', 'nativeMessaging'] }),
     sendMessage: vi.fn((msg: { type: string }, cb?: (res: unknown) => void) => {
-      const res = msg.type === 'uhdr-get-companion' ? { type: 'uhdr-companion', status: 'missing', state: null, detail: 'host not found' } : { display: null };
+      const res =
+        msg.type === 'uhdr-get-companion'
+          ? { type: 'uhdr-companion', status: 'missing', state: null, detail: 'host not found' }
+          : { display: null };
       if (cb) cb(res);
       return Promise.resolve(res);
     }),
@@ -123,10 +126,11 @@ describe('popup app', () => {
     expect($(root, 'companionDetail').textContent).toBe('');
   });
 
-  it('takes the companion app\'s state from the background\'s messages and asks for it only once', async () => {
+  it("takes the companion app's state from the background's messages and asks for it only once", async () => {
     const root = await mount();
     await vi.waitFor(() => expect($(root, 'companionStatus').textContent).toBe('not installed'));
-    for (const l of listeners) l({ type: 'uhdr-companion', status: 'connected', state: { ac: true, displays: [] }, detail: '' });
+    for (const l of listeners)
+      l({ type: 'uhdr-companion', status: 'connected', state: { ac: true, displays: [] }, detail: '' });
     await vi.waitFor(() => expect($(root, 'companionStatus').textContent).toBe('connected'));
     await new Promise((r) => setTimeout(r, 1200)); // past one poll of the page status
     const asked = chrome.runtime.sendMessage as unknown as ReturnType<typeof vi.fn>;

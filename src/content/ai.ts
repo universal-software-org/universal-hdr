@@ -49,9 +49,16 @@ export async function createAiGpu(device: GPUDevice, module: GPUShaderModule, mo
   const F = GPUShaderStage.FRAGMENT;
   const g = aiGroups(model);
   const shape = aiShape(model);
-  const tex = (binding: number, sampleType: GPUTextureSampleType): GPUBindGroupLayoutEntry =>
-    ({ binding, visibility: F, texture: { sampleType, viewDimension: '2d' } });
-  const uniform = (binding: number): GPUBindGroupLayoutEntry => ({ binding, visibility: F, buffer: { type: 'uniform' } });
+  const tex = (binding: number, sampleType: GPUTextureSampleType): GPUBindGroupLayoutEntry => ({
+    binding,
+    visibility: F,
+    texture: { sampleType, viewDimension: '2d' },
+  });
+  const uniform = (binding: number): GPUBindGroupLayoutEntry => ({
+    binding,
+    visibility: F,
+    buffer: { type: 'uniform' },
+  });
   const range = (from: number) => Array.from({ length: g }, (_, i) => from + i);
 
   const layoutL0 = device.createBindGroupLayout({
@@ -66,7 +73,10 @@ export async function createAiGpu(device: GPUDevice, module: GPUShaderModule, mo
   const layoutLast = device.createBindGroupLayout({
     label: 'uhdr-ai-last-layout',
     entries: [
-      uniform(0), { binding: 2, visibility: F, externalTexture: {} }, tex(5, 'float'), uniform(9),
+      uniform(0),
+      { binding: 2, visibility: F, externalTexture: {} },
+      tex(5, 'float'),
+      uniform(9),
       ...[...range(11), ...range(15)].map((b) => tex(b, 'unfilterable-float')),
     ],
   });
@@ -99,16 +109,41 @@ export async function createAiGpu(device: GPUDevice, module: GPUShaderModule, mo
   const entry = (k: number) => `fs_ai_${shape}_l${k}`;
   const [l0, hidden, last, resample] = await Promise.all([
     pipeline('uhdr-ai-l0', layoutL0, entry(0), g),
-    Promise.all(Array.from({ length: model.mid + 1 }, (_, i) => pipeline(`uhdr-ai-l${i + 1}`, layoutHidden, entry(i + 1), g))),
+    Promise.all(
+      Array.from({ length: model.mid + 1 }, (_, i) => pipeline(`uhdr-ai-l${i + 1}`, layoutHidden, entry(i + 1), g)),
+    ),
     pipeline('uhdr-ai-last', layoutLast, entry(model.mid + 2), 1),
     pipeline('uhdr-ai-resample', layoutResample, 'fs_easu_ai', 1),
   ]);
-  return { shape, groups: g, layoutL0, layoutHidden, layoutLast, layoutResample, weights, loaded: model.id, l0, hidden, last, resample };
+  return {
+    shape,
+    groups: g,
+    layoutL0,
+    layoutHidden,
+    layoutLast,
+    layoutResample,
+    weights,
+    loaded: model.id,
+    l0,
+    hidden,
+    last,
+    resample,
+  };
 }
 
-function pass(encoder: GPUCommandEncoder, targets: GPUTextureView[], pipeline: GPURenderPipeline, bindGroup: GPUBindGroup): void {
+function pass(
+  encoder: GPUCommandEncoder,
+  targets: GPUTextureView[],
+  pipeline: GPURenderPipeline,
+  bindGroup: GPUBindGroup,
+): void {
   const p = encoder.beginRenderPass({
-    colorAttachments: targets.map((view) => ({ view, loadOp: 'clear' as const, storeOp: 'store' as const, clearValue: CLEAR_BLACK })),
+    colorAttachments: targets.map((view) => ({
+      view,
+      loadOp: 'clear' as const,
+      storeOp: 'store' as const,
+      clearValue: CLEAR_BLACK,
+    })),
   });
   p.setPipeline(pipeline);
   p.setBindGroup(0, bindGroup);
@@ -132,7 +167,11 @@ export class AiTextures {
 
   release(): void {
     for (const t of this.textures) {
-      try { t.destroy(); } catch (_) { /* ignore */ }
+      try {
+        t.destroy();
+      } catch (_) {
+        /* ignore */
+      }
     }
     this.textures = [];
     this.f0 = [];
@@ -168,14 +207,15 @@ export class AiTextures {
     this.a = set('a-');
     this.b = set('b-');
     this.out = make('uhdr-ai-out');
-    const hidden = (views: GPUTextureView[]) => g.device.createBindGroup({
-      label: 'uhdr-ai-hidden-bg',
-      layout: ai.layoutHidden,
-      entries: [
-        { binding: 9, resource: { buffer: ai.weights } },
-        ...views.map((v, i) => ({ binding: 11 + i, resource: v })),
-      ],
-    });
+    const hidden = (views: GPUTextureView[]) =>
+      g.device.createBindGroup({
+        label: 'uhdr-ai-hidden-bg',
+        layout: ai.layoutHidden,
+        entries: [
+          { binding: 9, resource: { buffer: ai.weights } },
+          ...views.map((v, i) => ({ binding: 11 + i, resource: v })),
+        ],
+      });
     this.bgF0 = hidden(this.f0);
     this.bgA = hidden(this.a);
     this.bgB = hidden(this.b);
@@ -189,14 +229,22 @@ export class AiTextures {
    * dummy texture when clean-up is off), `w` x `h` the video size.
    */
   encode(
-    encoder: GPUCommandEncoder, g: GpuState, ai: AiGpu, model: AiModel, uniformBuffer: GPUBuffer,
-    external: GPUExternalTexture, clean: GPUTextureView, w: number, h: number,
+    encoder: GPUCommandEncoder,
+    g: GpuState,
+    ai: AiGpu,
+    model: AiModel,
+    uniformBuffer: GPUBuffer,
+    external: GPUExternalTexture,
+    clean: GPUTextureView,
+    w: number,
+    h: number,
   ): void {
     setAiModel(g.device, ai, model);
     this.ensure(g, ai, w, h);
     const { bgF0, bgA, bgB, out } = this;
     if (!bgF0 || !bgA || !bgB || !out) throw new Error('AI textures missing');
-    const bgL0 = g.device.createBindGroup({ // the external texture is only valid this task: fresh every frame
+    const bgL0 = g.device.createBindGroup({
+      // the external texture is only valid this task: fresh every frame
       label: 'uhdr-ai-l0-bg',
       layout: ai.layoutL0,
       entries: [
@@ -209,7 +257,8 @@ export class AiTextures {
     // Hidden layer k (1-based) reads F0 (k = 1) or the previous layer's map and writes A (odd k) / B (even k); the last layer reads the
     // output of layer mid + 1 plus F0.
     const map = (k: number) => (k % 2 === 1 ? this.a : this.b);
-    const bgLast = g.device.createBindGroup({ // reads the source luma too: fresh every frame like bgL0
+    const bgLast = g.device.createBindGroup({
+      // reads the source luma too: fresh every frame like bgL0
       label: 'uhdr-ai-last-bg',
       layout: ai.layoutLast,
       entries: [
@@ -230,8 +279,13 @@ export class AiTextures {
 
   /** fs_easu_ai into `target` (the mid texture): the normal upscale with its luma replaced by the AI luma. Call after `encode`. */
   resample(
-    encoder: GPUCommandEncoder, g: GpuState, ai: AiGpu, target: GPUTextureView, uniformBuffer: GPUBuffer,
-    external: GPUExternalTexture, clean: GPUTextureView,
+    encoder: GPUCommandEncoder,
+    g: GpuState,
+    ai: AiGpu,
+    target: GPUTextureView,
+    uniformBuffer: GPUBuffer,
+    external: GPUExternalTexture,
+    clean: GPUTextureView,
   ): void {
     if (!this.out) throw new Error('AI textures missing');
     const bg = g.device.createBindGroup({

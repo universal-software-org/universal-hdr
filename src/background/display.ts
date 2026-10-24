@@ -3,9 +3,25 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 import type { ResolvedDisplay } from '../shared/types';
 
-export interface Bounds { left: number; top: number; width: number; height: number }
-export interface WindowLike { state?: string; left?: number; top?: number; width?: number; height?: number }
-export interface DisplayLike { id: string; name?: string; isPrimary?: boolean; bounds: Bounds }
+export interface Bounds {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+export interface WindowLike {
+  state?: string;
+  left?: number;
+  top?: number;
+  width?: number;
+  height?: number;
+}
+export interface DisplayLike {
+  id: string;
+  name?: string;
+  isPrimary?: boolean;
+  bounds: Bounds;
+}
 
 /** The subset of the chrome namespace used for display resolution (injectable for tests). */
 export interface ChromeLike {
@@ -44,7 +60,10 @@ export async function resolveDisplay(windowId: number, chromeLike: ChromeLike): 
   return { id: best.id, name: best.name || '', isPrimary: !!best.isPrimary, bounds: best.bounds };
 }
 
-export async function safeResolve(windowId: number | null | undefined, chromeLike: ChromeLike): Promise<ResolvedDisplay | null> {
+export async function safeResolve(
+  windowId: number | null | undefined,
+  chromeLike: ChromeLike,
+): Promise<ResolvedDisplay | null> {
   try {
     if (!chromeLike.system || !chromeLike.system.display) return null;
     if (windowId === undefined || windowId === null || windowId < 0) return null;

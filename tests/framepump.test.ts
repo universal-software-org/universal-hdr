@@ -27,7 +27,14 @@ function fakeVideo() {
 function setup(visible = true) {
   const video = fakeVideo();
   const state = { visible, frames: 0 };
-  const pump: FramePump = new FramePump(video, () => { state.frames++; pump.next(); }, () => state.visible);
+  const pump: FramePump = new FramePump(
+    video,
+    () => {
+      state.frames++;
+      pump.next();
+    },
+    () => state.visible,
+  );
   return { video, state, pump };
 }
 
@@ -87,7 +94,11 @@ describe('FramePump', () => {
     const { pump } = setup();
     expect(() => pump.cancel()).not.toThrow();
     const bare = { requestVideoFrameCallback: () => 7 };
-    const p = new FramePump(bare, () => {}, () => true);
+    const p = new FramePump(
+      bare,
+      () => {},
+      () => true,
+    );
     p.arm();
     expect(() => p.cancel()).not.toThrow();
     expect(p.pending).toBe(false);

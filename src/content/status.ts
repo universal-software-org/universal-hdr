@@ -22,7 +22,7 @@ export function buildStatus(): StatusFrame {
     siteDisabled: siteDisabled(),
     gpu: gpuStatus.adapterInfo,
     gpuError: gpuStatus.error,
-    hdrAvailable: list.length ? list.some((o) => o.hdrAvailable) : (hdrQuery ? hdrQuery.matches : false),
+    hdrAvailable: list.length ? list.some((o) => o.hdrAvailable) : hdrQuery ? hdrQuery.matches : false,
     displayHdr: hdrQuery ? hdrQuery.matches : false,
     power: currentPower(),
     overlays: list,

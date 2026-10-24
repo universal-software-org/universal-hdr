@@ -36,9 +36,14 @@ export function followBattery(onChange: (state: PowerState) => void): void {
     getBattery?: () => Promise<{ charging: boolean; addEventListener(type: 'chargingchange', cb: () => void): void }>;
   };
   if (typeof nav.getBattery !== 'function') return;
-  nav.getBattery().then((b) => {
-    const update = () => onChange(b.charging ? 'plugged' : 'battery');
-    b.addEventListener('chargingchange', update);
-    update();
-  }, () => { /* stays unknown */ });
+  nav.getBattery().then(
+    (b) => {
+      const update = () => onChange(b.charging ? 'plugged' : 'battery');
+      b.addEventListener('chargingchange', update);
+      update();
+    },
+    () => {
+      /* stays unknown */
+    },
+  );
 }

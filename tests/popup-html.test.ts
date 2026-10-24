@@ -13,14 +13,46 @@ const html = readFileSync(path.join(import.meta.dirname, '../src/entrypoints/pop
 
 function model(over: Partial<PopupModel> = {}): PopupModel {
   return {
-    tab: 'Settings', version: '1.0.0', platform: 'windows',
-    companionOffered: true, companionStatus: 'off', companionConnected: false, companionDetail: '',
-    powerSource: 'auto', powerNote: '', monitorName: 'unknown', profileId: '-', profileOn: false, profileOnDisabled: false, profiles: [],
-    siteLabel: 'Disable on this site', siteOff: false, siteOffDisabled: true,
+    tab: 'Settings',
+    version: '1.0.0',
+    platform: 'windows',
+    companionOffered: true,
+    companionStatus: 'off',
+    companionConnected: false,
+    companionDetail: '',
+    powerSource: 'auto',
+    powerNote: '',
+    monitorName: 'unknown',
+    profileId: '-',
+    profileOn: false,
+    profileOnDisabled: false,
+    profiles: [],
+    siteLabel: 'Disable on this site',
+    siteOff: false,
+    siteOffDisabled: true,
     checks: { enabled: true, hdr: true, vsr: true },
-    sliders: { paperWhite: 203, peakNits: 1000, hdrStrength: 1, saturation: 1, blackFloor: 0, shadowGamma: 1, sharpness: 0.5, adaptive: 0.6, cleanup: 0.4 },
-    peakAuto: false, peakPreset: '1000', peakNote: '', paperWhiteHint: '', paperWhiteWin: '',
-    encoding: 'auto', preset: 'auto', presetNote: '', status: [], power: [], saveMsg: '',
+    sliders: {
+      paperWhite: 203,
+      peakNits: 1000,
+      hdrStrength: 1,
+      saturation: 1,
+      blackFloor: 0,
+      shadowGamma: 1,
+      sharpness: 0.5,
+      adaptive: 0.6,
+      cleanup: 0.4,
+    },
+    peakAuto: false,
+    peakPreset: '1000',
+    peakNote: '',
+    paperWhiteHint: '',
+    paperWhiteWin: '',
+    encoding: 'auto',
+    preset: 'auto',
+    presetNote: '',
+    status: [],
+    power: [],
+    saveMsg: '',
     ...over,
   };
 }
@@ -28,8 +60,19 @@ function model(over: Partial<PopupModel> = {}): PopupModel {
 function actions(): PopupActions {
   const f = () => vi.fn();
   return {
-    tab: f(), check: f(), slide: f(), slideEnd: f(), encoding: f(), peakPreset: f(), companion: f(), powerSource: f(), preset: f(),
-    profileOn: f(), siteOff: f(), deleteProfile: f(), reset: f(),
+    tab: f(),
+    check: f(),
+    slide: f(),
+    slideEnd: f(),
+    encoding: f(),
+    peakPreset: f(),
+    companion: f(),
+    powerSource: f(),
+    preset: f(),
+    profileOn: f(),
+    siteOff: f(),
+    deleteProfile: f(),
+    reset: f(),
   };
 }
 
@@ -40,14 +83,19 @@ function draw(over: Partial<PopupModel> = {}, on: PopupActions = actions()): HTM
 }
 
 const byId = (root: ParentNode, id: string): HTMLElement | null => root.querySelector(`#${id}`);
-const options = (root: ParentNode, id: string): string[] => Array.from(root.querySelectorAll(`select#${id} option`)).map((o) => o.getAttribute('value') ?? '');
+const options = (root: ParentNode, id: string): string[] =>
+  Array.from(root.querySelectorAll(`select#${id} option`)).map((o) => o.getAttribute('value') ?? '');
 /** `a` comes before `b` in the document. */
-const before = (a: Element | null, b: Element | null): boolean => !!a && !!b && !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+const before = (a: Element | null, b: Element | null): boolean =>
+  !!a && !!b && !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
 
 describe('popup markup', () => {
-  it('the sliders\' ranges are the ones Auto clamps to', () => {
+  it("the sliders' ranges are the ones Auto clamps to", () => {
     const root = draw();
-    const range = (id: string) => ({ min: Number(byId(root, id)?.getAttribute('min')), max: Number(byId(root, id)?.getAttribute('max')) });
+    const range = (id: string) => ({
+      min: Number(byId(root, id)?.getAttribute('min')),
+      max: Number(byId(root, id)?.getAttribute('max')),
+    });
     expect(range('peakNits')).toEqual(PEAK_RANGE);
     expect(range('paperWhite')).toEqual(PAPER_WHITE_RANGE);
   });
@@ -94,12 +142,14 @@ describe('popup markup', () => {
 
   it('has a Settings tab and an About tab, with the About panel hidden at first', () => {
     const root = draw();
-    for (const id of ['tabBtnSettings', 'tabBtnAbout', 'tabSettings', 'tabAbout', 'aboutVersion']) expect(byId(root, id), id).not.toBeNull();
+    for (const id of ['tabBtnSettings', 'tabBtnAbout', 'tabSettings', 'tabAbout', 'aboutVersion'])
+      expect(byId(root, id), id).not.toBeNull();
     expect(byId(root, 'tabAbout')?.hidden).toBe(true);
     expect(byId(root, 'tabSettings')?.hidden).toBe(false);
     expect(byId(root, 'tabBtnSettings')?.getAttribute('aria-selected')).toBe('true');
     // the settings controls and the status panel live in the Settings tab
-    for (const id of ['enabled', 'powerSource', 'companionBtn', 'hdr', 'vsr', 'status', 'reset']) expect(byId(root, 'tabSettings')?.contains(byId(root, id)), id).toBe(true);
+    for (const id of ['enabled', 'powerSource', 'companionBtn', 'hdr', 'vsr', 'status', 'reset'])
+      expect(byId(root, 'tabSettings')?.contains(byId(root, id)), id).toBe(true);
     const about = draw({ tab: 'About' });
     expect(byId(about, 'tabAbout')?.hidden).toBe(false);
     expect(byId(about, 'tabSettings')?.hidden).toBe(true);
@@ -108,12 +158,16 @@ describe('popup markup', () => {
 
   it('the power and companion-app settings sit in the general section at the top, before the HDR section', () => {
     const root = draw();
-    for (const id of ['powerSource', 'companionBtn']) expect(before(byId(root, id), byId(root, 'hdrSection')), id).toBe(true);
+    for (const id of ['powerSource', 'companionBtn'])
+      expect(before(byId(root, id), byId(root, 'hdrSection')), id).toBe(true);
   });
 
   it('the HDR and Super Resolution switches sit in a .switch row of their own section (they stay usable when the section dims)', () => {
     const root = draw({ checks: { enabled: true, hdr: false, vsr: false } });
-    for (const [sec, id] of [['hdrSection', 'hdr'], ['vsrSection', 'vsr']] as const) {
+    for (const [sec, id] of [
+      ['hdrSection', 'hdr'],
+      ['vsrSection', 'vsr'],
+    ] as const) {
       expect(byId(root, id)?.closest('.row.switch')?.closest('section')?.id, sec).toBe(sec);
       expect(byId(root, sec)?.classList.contains('off'), sec).toBe(true);
     }
@@ -138,13 +192,19 @@ describe('popup markup', () => {
       set?.(el);
       el.dispatchEvent(new Event(type, { bubbles: true }));
     };
-    fire('hdr', 'change', (el) => { el.checked = false; });
+    fire('hdr', 'change', (el) => {
+      el.checked = false;
+    });
     expect(on.check).toHaveBeenCalledWith('hdr', false);
-    fire('sharpness', 'input', (el) => { el.value = '0.25'; });
+    fire('sharpness', 'input', (el) => {
+      el.value = '0.25';
+    });
     expect(on.slide).toHaveBeenCalledWith('sharpness', 0.25);
     fire('sharpness', 'change');
     expect(on.slideEnd).toHaveBeenCalled();
-    fire('preset', 'change', (el) => { el.value = 'max'; });
+    fire('preset', 'change', (el) => {
+      el.value = 'max';
+    });
     expect(on.preset).toHaveBeenCalledWith('max');
     (byId(root, 'tabBtnAbout') as HTMLButtonElement).click();
     expect(on.tab).toHaveBeenCalledWith('About');

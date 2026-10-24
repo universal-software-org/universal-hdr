@@ -29,10 +29,23 @@ describe('distToRect', () => {
   });
 });
 
-const D1: DisplayLike = { id: '1', name: 'Main', isPrimary: true, bounds: { left: 0, top: 0, width: 1920, height: 1080 } };
-const D2: DisplayLike = { id: '2', name: 'Side', isPrimary: false, bounds: { left: 1920, top: 0, width: 1920, height: 1080 } };
+const D1: DisplayLike = {
+  id: '1',
+  name: 'Main',
+  isPrimary: true,
+  bounds: { left: 0, top: 0, width: 1920, height: 1080 },
+};
+const D2: DisplayLike = {
+  id: '2',
+  name: 'Side',
+  isPrimary: false,
+  bounds: { left: 1920, top: 0, width: 1920, height: 1080 },
+};
 
-function fake(win: WindowLike | undefined, displays: DisplayLike[] | undefined): ChromeLike & { calls: { get: ReturnType<typeof vi.fn>; getInfo: ReturnType<typeof vi.fn> } } {
+function fake(
+  win: WindowLike | undefined,
+  displays: DisplayLike[] | undefined,
+): ChromeLike & { calls: { get: ReturnType<typeof vi.fn>; getInfo: ReturnType<typeof vi.fn> } } {
   const get = vi.fn(async () => win);
   const getInfo = vi.fn(async () => displays as DisplayLike[]);
   return { windows: { get }, system: { display: { getInfo } }, calls: { get, getInfo } };
@@ -57,11 +70,18 @@ describe('resolveDisplay', () => {
     expect(c.calls.get).toHaveBeenCalledWith(42);
   });
   it('window centre inside a display picks it and returns the shaped result', async () => {
-    const r = await resolveDisplay(1, fake({ state: 'normal', left: 2000, top: 100, width: 800, height: 600 }, [D1, D2]));
+    const r = await resolveDisplay(
+      1,
+      fake({ state: 'normal', left: 2000, top: 100, width: 800, height: 600 }, [D1, D2]),
+    );
     expect(r).toEqual({ id: '2', name: 'Side', isPrimary: false, bounds: D2.bounds });
   });
   it('inside-bounds short-circuits: first display containing the centre wins (overlap)', async () => {
-    const overlapping: DisplayLike = { id: '3', name: 'Overlap', bounds: { left: 0, top: 0, width: 5000, height: 5000 } };
+    const overlapping: DisplayLike = {
+      id: '3',
+      name: 'Overlap',
+      bounds: { left: 0, top: 0, width: 5000, height: 5000 },
+    };
     const r = await resolveDisplay(1, fake({ left: 100, top: 100, width: 100, height: 100 }, [D1, overlapping]));
     expect(r?.id).toBe('1');
   });
@@ -109,7 +129,11 @@ describe('safeResolve', () => {
   });
   it('swallows errors from chrome APIs', async () => {
     const c: ChromeLike = {
-      windows: { get: async () => { throw new Error('No window with id'); } },
+      windows: {
+        get: async () => {
+          throw new Error('No window with id');
+        },
+      },
       system: { display: { getInfo: async () => [D1] } },
     };
     expect(await safeResolve(1, c)).toBeNull();

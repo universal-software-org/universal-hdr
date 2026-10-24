@@ -36,33 +36,64 @@ const wslTemp = execFileSync('wslpath', ['-u', winTemp], { encoding: 'utf8' }).t
 const dir = path.join(wslTemp, 'uhdr-ai-check');
 fs.mkdirSync(dir, { recursive: true });
 await build({
-  entryPoints: [path.join(here, 'harness.ts')], outfile: path.join(dir, 'harness.js'),
-  bundle: true, format: 'iife', target: 'chrome120', plugins: [plugin], logLevel: 'warning',
+  entryPoints: [path.join(here, 'harness.ts')],
+  outfile: path.join(dir, 'harness.js'),
+  bundle: true,
+  format: 'iife',
+  target: 'chrome120',
+  plugins: [plugin],
+  logLevel: 'warning',
 });
-fs.writeFileSync(path.join(dir, 'index.html'), '<!doctype html><meta charset=utf-8><body><script src="harness.js"></script>');
+fs.writeFileSync(
+  path.join(dir, 'index.html'),
+  '<!doctype html><meta charset=utf-8><body><script src="harness.js"></script>',
+);
 
 const result = new Promise((resolve) => {
-  const srv = http.createServer((req, res) => {
-    let body = '';
-    req.on('data', (c) => (body += c));
-    req.on('end', () => { res.end(); srv.close(); resolve(body); });
-  }).listen(PORT, '0.0.0.0');
+  const srv = http
+    .createServer((req, res) => {
+      let body = '';
+      req.on('data', (c) => (body += c));
+      req.on('end', () => {
+        res.end();
+        srv.close();
+        resolve(body);
+      });
+    })
+    .listen(PORT, '0.0.0.0');
 });
 
 const profile = `${winTemp}\\uhdr-ai-check-profile`;
-const child = spawn(chrome, [
-  '--headless=new', '--enable-unsafe-webgpu', '--disable-gpu-sandbox', '--no-first-run', `--user-data-dir=${profile}`,
-  `file:///${winTemp.replace(/\\/g, '/')}/uhdr-ai-check/index.html`,
-], { stdio: 'ignore' });
-const timer = setTimeout(() => { console.error('timed out waiting for the browser'); cleanup(); process.exit(2); }, 120000);
+const child = spawn(
+  chrome,
+  [
+    '--headless=new',
+    '--enable-unsafe-webgpu',
+    '--disable-gpu-sandbox',
+    '--no-first-run',
+    `--user-data-dir=${profile}`,
+    `file:///${winTemp.replace(/\\/g, '/')}/uhdr-ai-check/index.html`,
+  ],
+  { stdio: 'ignore' },
+);
+const timer = setTimeout(() => {
+  console.error('timed out waiting for the browser');
+  cleanup();
+  process.exit(2);
+}, 120000);
 
 function cleanup() {
   clearTimeout(timer);
   child.kill();
   try {
-    execFileSync('powershell.exe', ['-NoProfile', '-Command',
-      "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*uhdr-ai-check-profile*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"]);
-  } catch (_) { /* best effort */ }
+    execFileSync('powershell.exe', [
+      '-NoProfile',
+      '-Command',
+      "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*uhdr-ai-check-profile*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }",
+    ]);
+  } catch (_) {
+    /* best effort */
+  }
 }
 
 const text = await result;

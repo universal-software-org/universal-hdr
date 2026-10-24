@@ -20,6 +20,17 @@ for (const s of [16, 48, 128]) {
   const dx = `max(abs(X+0.5-${s / 2})-${s / 2 - r},0)`;
   const dy = `max(abs(Y+0.5-${s / 2})-${s / 2 - r},0)`;
   const vf = `scale=${s}:${s}:flags=lanczos,format=rgba,geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='255*clip(${r}-hypot(${dx},${dy})+0.5,0,1)'`;
-  execFileSync('ffmpeg', ['-y', '-v', 'error', '-i', src, '-vf', vf, '-frames:v', '1', path.join(out, `icon-${s}.png`)]);
+  execFileSync('ffmpeg', [
+    '-y',
+    '-v',
+    'error',
+    '-i',
+    src,
+    '-vf',
+    vf,
+    '-frames:v',
+    '1',
+    path.join(out, `icon-${s}.png`),
+  ]);
 }
 console.log('wrote icons 16/48/128 ->', out);

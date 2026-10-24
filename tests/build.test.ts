@@ -24,8 +24,9 @@ describe('.output/chrome-mv3/', () => {
   });
 
   it('content.js embeds the exact WGSL (web prelude first, then shared shaders)', () => {
-    const wgsl = fs.readFileSync(path.join(root, 'shared/prelude_web.wgsl'), 'utf8')
-      + fs.readFileSync(path.join(root, 'shared/shaders.wgsl'), 'utf8');
+    const wgsl =
+      fs.readFileSync(path.join(root, 'shared/prelude_web.wgsl'), 'utf8') +
+      fs.readFileSync(path.join(root, 'shared/shaders.wgsl'), 'utf8');
     // The plugin emits the string as a JSON literal and the build is not minified, so it is in content.js verbatim.
     expect(read(CONTENT).includes(JSON.stringify(wgsl)), 'exact WGSL string literal not found').toBe(true);
     expect(wgsl.includes('// Web host prelude')).toBe(true);
@@ -65,7 +66,11 @@ describe('.output/chrome-mv3/', () => {
     expect(m.background?.type).toBeUndefined(); // classic worker
     expect(m.content_scripts?.[0]?.js).toEqual([CONTENT]);
     // Same injection as the old extension: every frame, at document_idle, on all URLs.
-    expect(m.content_scripts?.[0]).toMatchObject({ matches: ['<all_urls>'], run_at: 'document_idle', all_frames: true });
+    expect(m.content_scripts?.[0]).toMatchObject({
+      matches: ['<all_urls>'],
+      run_at: 'document_idle',
+      all_frames: true,
+    });
   });
 
   it('popup.html loads its module chunk, which exists', () => {

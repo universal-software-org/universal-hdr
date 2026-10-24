@@ -8,7 +8,14 @@ import type { RuntimeMessage, StatusFrame } from '../shared/types';
 import { gpuStatus } from './gpu';
 import { applyAllSettings, destroyAll, onMutations, scan } from './scanner';
 import {
-  SCAN_INTERVAL_MS, SETTINGS_KEY, applyCompanionState, forgetRememberedDisplays, setDisplay, setStoredSettings, state, watchPower,
+  SCAN_INTERVAL_MS,
+  SETTINGS_KEY,
+  applyCompanionState,
+  forgetRememberedDisplays,
+  setDisplay,
+  setStoredSettings,
+  state,
+  watchPower,
 } from './state';
 import { buildStatus } from './status';
 
@@ -37,7 +44,9 @@ function shutdown(reason: string): void {
   observer?.disconnect();
   try {
     destroyAll(reason); // restores the videos and removes the canvases; must not stop the rest if one overlay throws
-  } catch (_) { /* orphaned context */ }
+  } catch (_) {
+    /* orphaned context */
+  }
   if (globalThis.__uhdrStatus === buildStatus) globalThis.__uhdrStatus = undefined;
 }
 
@@ -48,11 +57,18 @@ function reportBadge(): void {
   if (stopped) return;
   const badge = badgeFor(buildStatus());
   if (lastBadge !== undefined && sameBadge(badge, lastBadge)) return;
-  if (lastBadge === undefined && !badge) { lastBadge = badge; return; } // a page with no video and nothing to say stays quiet
+  if (lastBadge === undefined && !badge) {
+    lastBadge = badge;
+    return;
+  } // a page with no video and nothing to say stays quiet
   lastBadge = badge;
   try {
-    chrome.runtime.sendMessage({ type: 'uhdr-badge', badge } satisfies RuntimeMessage, () => { void chrome.runtime.lastError; });
-  } catch (_) { /* extension context invalidated */ }
+    chrome.runtime.sendMessage({ type: 'uhdr-badge', badge } satisfies RuntimeMessage, () => {
+      void chrome.runtime.lastError;
+    });
+  } catch (_) {
+    /* extension context invalidated */
+  }
 }
 
 function extensionAlive(): boolean {
@@ -66,7 +82,9 @@ function extensionAlive(): boolean {
 function loadRememberedDisplays(): Promise<CompanionDisplay[]> {
   return new Promise((resolve) => {
     try {
-      chrome.storage.local.get(REMEMBERED_DISPLAYS_KEY, (res) => resolve(parseRememberedDisplays(res && res[REMEMBERED_DISPLAYS_KEY])));
+      chrome.storage.local.get(REMEMBERED_DISPLAYS_KEY, (res) =>
+        resolve(parseRememberedDisplays(res && res[REMEMBERED_DISPLAYS_KEY])),
+      );
     } catch (_) {
       resolve([]);
     }
@@ -117,7 +135,9 @@ async function boot(): Promise<void> {
       // The overlays pick up the new settings on their next frame, so look again shortly (instead of waiting for the next scan).
       for (const ms of [150, 600]) setTimeout(reportBadge, ms);
     });
-  } catch (_) { /* extension context invalidated */ }
+  } catch (_) {
+    /* extension context invalidated */
+  }
 
   // Per-monitor profiles: the background worker tells us which display we are on.
   // Everything falls back to the global profile if it is missing or unreachable.
@@ -133,23 +153,35 @@ async function boot(): Promise<void> {
       setDisplay(msg.display);
       applyAllSettings();
     });
-  } catch (_) { /* extension context invalidated */ }
+  } catch (_) {
+    /* extension context invalidated */
+  }
   try {
-    chrome.runtime.sendMessage({ type: 'uhdr-get-display' } satisfies RuntimeMessage, (res: { display?: { id?: string | number | null; name?: string } | null } | undefined) => {
-      void chrome.runtime.lastError; // no background / no receiver
-      if (stopped || !res || !res.display) return;
-      if (idOf(res.display) === state.displayId) return;
-      setDisplay(res.display);
-      applyAllSettings();
-    });
-  } catch (_) { /* extension context invalidated */ }
+    chrome.runtime.sendMessage(
+      { type: 'uhdr-get-display' } satisfies RuntimeMessage,
+      (res: { display?: { id?: string | number | null; name?: string } | null } | undefined) => {
+        void chrome.runtime.lastError; // no background / no receiver
+        if (stopped || !res || !res.display) return;
+        if (idOf(res.display) === state.displayId) return;
+        setDisplay(res.display);
+        applyAllSettings();
+      },
+    );
+  } catch (_) {
+    /* extension context invalidated */
+  }
 
   try {
-    chrome.runtime.sendMessage({ type: 'uhdr-get-companion' } satisfies RuntimeMessage, (res: Extract<RuntimeMessage, { type: 'uhdr-companion' }> | undefined) => {
-      void chrome.runtime.lastError;
-      if (!stopped && res && res.type === 'uhdr-companion') applyCompanion(res.state);
-    });
-  } catch (_) { /* extension context invalidated */ }
+    chrome.runtime.sendMessage(
+      { type: 'uhdr-get-companion' } satisfies RuntimeMessage,
+      (res: Extract<RuntimeMessage, { type: 'uhdr-companion' }> | undefined) => {
+        void chrome.runtime.lastError;
+        if (!stopped && res && res.type === 'uhdr-companion') applyCompanion(res.state);
+      },
+    );
+  } catch (_) {
+    /* extension context invalidated */
+  }
 
   if (!navigator.gpu) {
     gpuStatus.error = window.isSecureContext ? 'WebGPU not available' : 'WebGPU requires a secure context (HTTPS)';

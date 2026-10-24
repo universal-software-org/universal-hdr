@@ -5,8 +5,18 @@
 // state. It computes a `PopupModel` for the markup in view.tsx.
 import { useEffect, useReducer, useRef, useState } from 'preact/hooks';
 import {
-  SETTINGS_KEY, displayLabel, getValue as getV, deleteProfile, isProfileActive, listProfiles, mergeSettings,
-  POWER_SOURCES, resetToDefaults, setProfileEnabled, setSiteDisabled, setValue as setV,
+  SETTINGS_KEY,
+  displayLabel,
+  getValue as getV,
+  deleteProfile,
+  isProfileActive,
+  listProfiles,
+  mergeSettings,
+  POWER_SOURCES,
+  resetToDefaults,
+  setProfileEnabled,
+  setSiteDisabled,
+  setValue as setV,
 } from '../shared/settings';
 import { detectPlatform } from '../shared/platform';
 import { PEAK_PRESETS, autoPeak, matchingPreset, paperWhiteHint, windowsSdrHint } from '../shared/presets';
@@ -25,8 +35,9 @@ const PRESETS = ['auto', 'low', 'lite', 'medium', 'high', 'max'];
 const PRESET_NOTES: Record<string, string> = {
   auto: 'Chooses for you, by how much picture quality each extra watt buys. Small upscales get Lite, small or slow videos get Medium or High when plugged in, and big or fast ones fall back to plain EASU (Low). On battery, or when the power state is unknown, it never goes above Lite. Never Max.',
   low: 'Plain EASU upscaling: fastest, and best left on for clean, sharp footage you do not need to enhance.',
-  lite: 'A tiny one-pass network that replaces EASU itself (no extra passes). Roughly a quarter of Medium\'s extra GPU power and a bit less sharp; best at modest upscales of about 1.3x to 1.6x, where the bigger networks gain little more.',
-  medium: 'A very small neural network. Light on the GPU and the battery; helps most on text, screen content and news at modest upscales.',
+  lite: "A tiny one-pass network that replaces EASU itself (no extra passes). Roughly a quarter of Medium's extra GPU power and a bit less sharp; best at modest upscales of about 1.3x to 1.6x, where the bigger networks gain little more.",
+  medium:
+    'A very small neural network. Light on the GPU and the battery; helps most on text, screen content and news at modest upscales.',
   high: 'About three times the work of Medium: a clear step up on text, screen content and clean footage.',
   max: 'The largest network (ArtCNN, the sharpening version). Best quality on text, screen content and modest upscales, but the heaviest: it may stutter on weaker GPUs.',
 };
@@ -60,19 +71,23 @@ interface Companion {
 }
 
 /** Whether this build can offer the link at all (the Firefox build has no nativeMessaging permission to request). */
-const companionOffered = (): boolean => (chrome.runtime.getManifest().optional_permissions as string[] | undefined)?.includes('nativeMessaging') ?? false;
+const companionOffered = (): boolean =>
+  (chrome.runtime.getManifest().optional_permissions as string[] | undefined)?.includes('nativeMessaging') ?? false;
 
 /** The monitor the popup's window is on, from the background (null: unknown). */
 function queryDisplay(windowId: number | undefined): Promise<DisplayRef | null> {
   return new Promise((resolve) => {
     try {
       const msg: RuntimeMessage = { type: 'uhdr-get-display', ...(windowId !== undefined ? { windowId } : {}) };
-      chrome.runtime.sendMessage(msg, (res: { display?: { id: string | number; name?: string; isPrimary?: boolean } | null } | undefined) => {
-        void chrome.runtime.lastError; // no background worker / permission denied
-        const d = res && res.display;
-        if (!d) return resolve(null);
-        resolve({ id: d.id, name: d.name || '', ...(d.isPrimary ? { detail: 'primary', isPrimary: true } : {}) });
-      });
+      chrome.runtime.sendMessage(
+        msg,
+        (res: { display?: { id: string | number; name?: string; isPrimary?: boolean } | null } | undefined) => {
+          void chrome.runtime.lastError; // no background worker / permission denied
+          const d = res && res.display;
+          if (!d) return resolve(null);
+          resolve({ id: d.id, name: d.name || '', ...(d.isPrimary ? { detail: 'primary', isPrimary: true } : {}) });
+        },
+      );
     } catch (_) {
       resolve(null);
     }
@@ -80,11 +95,14 @@ function queryDisplay(windowId: number | undefined): Promise<DisplayRef | null> 
 }
 
 /** `next`, or `prev` when it holds the same data: handing a state setter the same value does not draw again. */
-export const unlessSame = <T,>(next: T) => (prev: T): T => (JSON.stringify(prev) === JSON.stringify(next) ? prev : next);
+export const unlessSame =
+  <T,>(next: T) =>
+  (prev: T): T =>
+    JSON.stringify(prev) === JSON.stringify(next) ? prev : next;
 
 const sameDisplay = (a: DisplayRef | null, b: DisplayRef | null): boolean =>
-  (a ? String(a.id) : null) === (b ? String(b.id) : null)
-  && (!a || !b || (a.name === b.name && a.detail === b.detail && a.isPrimary === b.isPrimary));
+  (a ? String(a.id) : null) === (b ? String(b.id) : null) &&
+  (!a || !b || (a.name === b.name && a.detail === b.detail && a.isPrimary === b.isPrimary));
 
 /** What the popup knows once storage, the tab and the permissions have been read. */
 interface Loaded {
@@ -104,8 +122,11 @@ async function load(): Promise<Loaded> {
   try {
     const url = tab?.url ? new URL(tab.url) : null;
     host = url && /^https?:$/.test(url.protocol) ? url.hostname : '';
-  } catch (_) { /* not a URL */ }
-  const has = (permission: chrome.runtime.ManifestPermission) => chrome.permissions.contains({ permissions: [permission] }).catch(() => false);
+  } catch (_) {
+    /* not a URL */
+  }
+  const has = (permission: chrome.runtime.ManifestPermission) =>
+    chrome.permissions.contains({ permissions: [permission] }).catch(() => false);
   return {
     settings: mergeSettings(stored[SETTINGS_KEY]),
     remembered: parseRememberedDisplays(stored[REMEMBERED_DISPLAYS_KEY]),
@@ -129,7 +150,13 @@ function Popup({ loaded }: { loaded: Loaded }) {
   const [tab, setTab] = useState<Tab>('Settings');
   const [hasDisplayAccess, setHasDisplayAccess] = useState(loaded.hasDisplayAccess);
   const [display, setDisplay] = useState<DisplayRef | null>(null);
-  const [companion, setCompanion] = useState<Companion>({ access: loaded.companionAccess, status: 'off', state: null, detail: '', remembered: loaded.remembered });
+  const [companion, setCompanion] = useState<Companion>({
+    access: loaded.companionAccess,
+    status: 'off',
+    state: null,
+    detail: '',
+    remembered: loaded.remembered,
+  });
   const [pagePower, setPagePower] = useState<PagePower | null>(null); // what the page itself uses (its Battery API differs from the popup's on http pages)
   const [batteryPower, setBatteryPower] = useState<PowerState>('unknown'); // the popup's own Battery API answer (missing in Brave and Firefox)
   const [status, setStatus] = useState<StatusBlock[]>([]);
@@ -165,14 +192,17 @@ function Popup({ loaded }: { loaded: Loaded }) {
     setSettings(next);
     persist(throttled);
   };
-  const setValue = (key: ProfileKey | 'enabled', v: unknown): void => update((s) => setV(s, latest.current.display, key, v));
+  const setValue = (key: ProfileKey | 'enabled', v: unknown): void =>
+    update((s) => setV(s, latest.current.display, key, v));
 
   // --- browser side ----------------------------------------------------------------
   const updateDisplay = async (): Promise<DisplayRef | null> => {
     let next: DisplayRef | null = null;
     try {
       next = await queryDisplay((await chrome.windows.getCurrent()).id);
-    } catch (_) { /* no window */ }
+    } catch (_) {
+      /* no window */
+    }
     // Keep the last known monitor on a transient lookup failure so edits don't silently
     // switch from the monitor profile to the global settings mid-session.
     const prev = latest.current.display;
@@ -188,17 +218,30 @@ function Popup({ loaded }: { loaded: Loaded }) {
   const applyCompanion = (res: Extract<RuntimeMessage, { type: 'uhdr-companion' }>): void => {
     const detail = res.detail ?? '';
     setCompanion((c) => {
-      const changed = JSON.stringify(res.state) !== JSON.stringify(c.state) || res.status !== c.status || detail !== c.detail;
+      const changed =
+        JSON.stringify(res.state) !== JSON.stringify(c.state) || res.status !== c.status || detail !== c.detail;
       // The latest report is the one to fall back to.
-      return changed ? { ...c, status: res.status, state: res.state, detail, remembered: res.state ? res.state.displays : c.remembered } : c;
+      return changed
+        ? {
+            ...c,
+            status: res.status,
+            state: res.state,
+            detail,
+            remembered: res.state ? res.state.displays : c.remembered,
+          }
+        : c;
     });
   };
 
   const askCompanion = async (): Promise<void> => {
     try {
-      const res: RuntimeMessage | undefined = await chrome.runtime.sendMessage({ type: 'uhdr-get-companion' } satisfies RuntimeMessage);
+      const res: RuntimeMessage | undefined = await chrome.runtime.sendMessage({
+        type: 'uhdr-get-companion',
+      } satisfies RuntimeMessage);
       if (res?.type === 'uhdr-companion') applyCompanion(res);
-    } catch (_) { /* no background */ }
+    } catch (_) {
+      /* no background */
+    }
   };
 
   const pollStatus = async (): Promise<void> => {
@@ -216,7 +259,9 @@ function Popup({ loaded }: { loaded: Loaded }) {
       setStatus(unlessSame(statusBlocks(frames)));
       setPagePower(unlessSame(frames[0]?.power ?? null)); // the top frame comes first
     } catch (_) {
-      setStatus(unlessSame<StatusBlock[]>([{ key: 'Page', value: 'cannot be inspected (restricted page)', cls: 'warn' }]));
+      setStatus(
+        unlessSame<StatusBlock[]>([{ key: 'Page', value: 'cannot be inspected (restricted page)', cls: 'warn' }]),
+      );
       setPagePower(null);
     }
   };
@@ -231,7 +276,8 @@ function Popup({ loaded }: { loaded: Loaded }) {
     let timer: ReturnType<typeof setInterval> | undefined;
     void (async () => {
       // The companion's numbers decide what Auto shows, so have them before the first draw (a stalled background must not hold the popup up).
-      if (loaded.companionAccess) await Promise.race([askCompanion(), new Promise((r) => setTimeout(r, COMPANION_FIRST_ANSWER_MS))]);
+      if (loaded.companionAccess)
+        await Promise.race([askCompanion(), new Promise((r) => setTimeout(r, COMPANION_FIRST_ANSWER_MS))]);
       await updateDisplay();
       setReady(true);
       void pollStatus();
@@ -251,7 +297,9 @@ function Popup({ loaded }: { loaded: Loaded }) {
     let granted = false;
     try {
       granted = await chrome.permissions.request({ permissions: ['system.display'] });
-    } catch (_) { /* ignore */ }
+    } catch (_) {
+      /* ignore */
+    }
     setHasDisplayAccess(granted);
     if (!granted) return;
     const d = await updateDisplay();
@@ -273,14 +321,17 @@ function Popup({ loaded }: { loaded: Loaded }) {
   const powerNote = (): string => {
     const base = POWER_NOTES[settings.powerSource] ?? '';
     if (settings.powerSource !== 'auto') return base;
-    return hasBatteryApi() || companion.state ? base : 'This browser has no battery information and the companion app is not connected, so the power state is treated as on battery (the Auto upscaler goes no higher than Lite). Pick Plugged in, or connect the companion app.';
+    return hasBatteryApi() || companion.state
+      ? base
+      : 'This browser has no battery information and the companion app is not connected, so the power state is treated as on battery (the Auto upscaler goes no higher than Lite). Pick Plugged in, or connect the companion app.';
   };
 
   /** The note under the peak preset: where Auto's numbers come from, or why it uses the sliders. */
   const peakNote = (): string => {
     if (!getValue('peakAuto')) return '';
-    if (!autoValues()) return 'Auto: no data from the companion app for this monitor (not connected, or the monitor is not in HDR mode), so the values below are used.';
-    if (!companion.state) return 'Auto: using the companion app\'s last report until it connects.';
+    if (!autoValues())
+      return 'Auto: no data from the companion app for this monitor (not connected, or the monitor is not in HDR mode), so the values below are used.';
+    if (!companion.state) return "Auto: using the companion app's last report until it connects.";
     return 'Auto: peak brightness and SDR white come from the companion app for this monitor (its fixed panel peak and the Windows SDR white level).';
   };
 
@@ -292,7 +343,10 @@ function Popup({ loaded }: { loaded: Loaded }) {
   const preset = PRESETS.includes(getValue('preset')) ? getValue('preset') : 'auto';
   // Why it is not connected: the browser's own error, or what the background found (it is not asked when the permission is missing).
   // The app only talks to extension IDs it was registered for, and an unpacked build's ID depends on where it was loaded from.
-  const idNote = companion.status === 'missing' ? ` (This extension's ID is ${chrome.runtime.id}; the app must allow it: uhdr-native --register ${chrome.runtime.id})` : '';
+  const idNote =
+    companion.status === 'missing'
+      ? ` (This extension's ID is ${chrome.runtime.id}; the app must allow it: uhdr-native --register ${chrome.runtime.id})`
+      : '';
   const m: PopupModel = {
     tab,
     version: chrome.runtime.getManifest().version,
@@ -303,7 +357,7 @@ function Popup({ loaded }: { loaded: Loaded }) {
     companionDetail: !companion.access || companion.status === 'connected' ? '' : `${companion.detail}${idNote}`.trim(),
     powerSource: settings.powerSource,
     powerNote: powerNote(),
-    monitorName: display ? displayLabel(display) : (hasDisplayAccess ? 'unknown' : 'needs display access'),
+    monitorName: display ? displayLabel(display) : hasDisplayAccess ? 'unknown' : 'needs display access',
     profileId: display ? String(display.id) : '-',
     profileOn: isProfileActive(settings, display),
     // Without the permission the box stays clickable: ticking it asks for access.
@@ -316,7 +370,9 @@ function Popup({ loaded }: { loaded: Loaded }) {
     siteOff: !!loaded.host && settings.disabledSites.includes(loaded.host),
     siteOffDisabled: !loaded.host,
     checks: { enabled: !!getValue('enabled'), hdr: !!getValue('hdr'), vsr: !!getValue('vsr') },
-    sliders: Object.fromEntries(SLIDER_IDS.map((id) => [id, id === 'peakNits' || id === 'paperWhite' ? effective(id) : getValue(id)])) as Record<SliderKey, number>,
+    sliders: Object.fromEntries(
+      SLIDER_IDS.map((id) => [id, id === 'peakNits' || id === 'paperWhite' ? effective(id) : getValue(id)]),
+    ) as Record<SliderKey, number>,
     peakAuto: auto,
     peakPreset: auto ? 'auto' : pi >= 0 ? String(PEAK_PRESETS[pi]![0]) : 'custom',
     peakNote: peakNote(),
@@ -326,7 +382,9 @@ function Popup({ loaded }: { loaded: Loaded }) {
     preset,
     presetNote: PRESET_NOTES[preset] ?? '',
     status,
-    power: powerLines(pagePower ?? resolvePower(settings.powerSource, powerOfAc(companion.state?.ac ?? null), batteryPower)),
+    power: powerLines(
+      pagePower ?? resolvePower(settings.powerSource, powerOfAc(companion.state?.ac ?? null), batteryPower),
+    ),
     saveMsg,
   };
 
@@ -336,15 +394,16 @@ function Popup({ loaded }: { loaded: Loaded }) {
     slide: (id, v) => update((s) => setV(s, latest.current.display, id, v), true),
     slideEnd: () => persist(false),
     encoding: (v) => setValue('encoding', v),
-    peakPreset: (v) => update((s) => {
-      const d = latest.current.display;
-      setV(s, d, 'peakAuto', v === 'auto');
-      const row = PEAK_PRESETS.find((r) => String(r[0]) === v);
-      if (row) {
-        setV(s, d, 'peakNits', row[0]);
-        setV(s, d, 'paperWhite', row[1]);
-      }
-    }),
+    peakPreset: (v) =>
+      update((s) => {
+        const d = latest.current.display;
+        setV(s, d, 'peakAuto', v === 'auto');
+        const row = PEAK_PRESETS.find((r) => String(r[0]) === v);
+        if (row) {
+          setV(s, d, 'peakNits', row[0]);
+          setV(s, d, 'paperWhite', row[1]);
+        }
+      }),
     companion: () => {
       // chrome.permissions.request needs the click's user gesture, so it must be the first call here.
       const perm: chrome.permissions.Permissions = { permissions: ['nativeMessaging'] };
@@ -353,12 +412,17 @@ function Popup({ loaded }: { loaded: Loaded }) {
         setCompanion((c) => (has ? { ...c, access: true } : { ...c, access: false, remembered: [], state: null }));
         void askCompanion();
       };
-      if (companion.access) chrome.permissions.remove(perm).then(() => done(false), () => done(true));
+      if (companion.access)
+        chrome.permissions.remove(perm).then(
+          () => done(false),
+          () => done(true),
+        );
       else chrome.permissions.request(perm).then(done, () => done(false));
     },
-    powerSource: (v) => update((s) => {
-      s.powerSource = POWER_SOURCES.find((p) => p === v) ?? 'auto'; // global, never per monitor
-    }),
+    powerSource: (v) =>
+      update((s) => {
+        s.powerSource = POWER_SOURCES.find((p) => p === v) ?? 'auto'; // global, never per monitor
+      }),
     preset: (v) => setValue('preset', v),
     profileOn: (v) => {
       if (!display) {

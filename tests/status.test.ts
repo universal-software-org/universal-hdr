@@ -8,25 +8,55 @@ import type { OverlayStatus, StatusFrame } from '../src/shared/types';
 
 function overlay(over: Partial<OverlayStatus> = {}): OverlayStatus {
   return {
-    w: 1920, h: 1080, srcW: 1280, srcH: 720, fps: 30, state: 'running',
-    hdrAvailable: true, toneMapping: true, sourceHdr: false, sourceTransfer: null,
-    colorSpace: 'srgb-linear', encoding: 'linear', upscaler: 'EASU', tier: 'low', hdrOn: true, vsrOn: true, upscalerNote: null, adaptive: 0.6, cleanup: 0.4,
+    w: 1920,
+    h: 1080,
+    srcW: 1280,
+    srcH: 720,
+    fps: 30,
+    state: 'running',
+    hdrAvailable: true,
+    toneMapping: true,
+    sourceHdr: false,
+    sourceTransfer: null,
+    colorSpace: 'srgb-linear',
+    encoding: 'linear',
+    upscaler: 'EASU',
+    tier: 'low',
+    hdrOn: true,
+    vsrOn: true,
+    upscalerNote: null,
+    adaptive: 0.6,
+    cleanup: 0.4,
     ...over,
   };
 }
 
 function frame(over: Partial<StatusFrame> = {}): StatusFrame {
   return {
-    frame: 'https://example.com/', supported: true, secureContext: true, platform: 'Windows', enabled: true,
-    display: null, profileActive: false, siteDisabled: false,
+    frame: 'https://example.com/',
+    supported: true,
+    secureContext: true,
+    platform: 'Windows',
+    enabled: true,
+    display: null,
+    profileActive: false,
+    siteDisabled: false,
     gpu: { vendor: 'nvidia', architecture: 'ada', device: '', description: 'RTX' },
-    gpuError: null, hdrAvailable: true, displayHdr: true, power: { state: 'plugged', source: 'battery-api' },
-    overlays: [overlay()], failures: [],
+    gpuError: null,
+    hdrAvailable: true,
+    displayHdr: true,
+    power: { state: 'plugged', source: 'battery-api' },
+    overlays: [overlay()],
+    failures: [],
     ...over,
   };
 }
 
-interface Row { key: string; value: string; cls: string }
+interface Row {
+  key: string;
+  value: string;
+  cls: string;
+}
 let blocks: StatusBlock[] = [];
 const show = (frames: StatusFrame[]): void => {
   blocks = statusBlocks(frames);
@@ -46,8 +76,15 @@ const topRows = (): Row[] => blocks.filter((b): b is StatusLine => !Array.isArra
 describe('SLIDERS formatters', () => {
   it('has exactly the nine slider keys', () => {
     expect(Object.keys(SLIDERS)).toEqual([
-      'paperWhite', 'peakNits', 'hdrStrength', 'saturation', 'blackFloor',
-      'shadowGamma', 'sharpness', 'adaptive', 'cleanup',
+      'paperWhite',
+      'peakNits',
+      'hdrStrength',
+      'saturation',
+      'blackFloor',
+      'shadowGamma',
+      'sharpness',
+      'adaptive',
+      'cleanup',
     ]);
   });
   it('nits sliders round to integers', () => {
@@ -109,7 +146,10 @@ describe('statusBlocks', () => {
 
   describe('unsupported WebGPU', () => {
     it('shows the first frame gpuError and stops', () => {
-      show([frame({ supported: false, gpuError: 'WebGPU requires a secure context (HTTPS)' }), frame({ supported: false, gpuError: 'other' })]);
+      show([
+        frame({ supported: false, gpuError: 'WebGPU requires a secure context (HTTPS)' }),
+        frame({ supported: false, gpuError: 'other' }),
+      ]);
       expect(rows()).toEqual([{ key: 'WebGPU', value: 'WebGPU requires a secure context (HTTPS)', cls: 'bad' }]);
     });
     it("falls back to 'not available'", () => {
@@ -132,7 +172,7 @@ describe('statusBlocks', () => {
       show([frame({ gpu: { vendor: 'amd', architecture: '', device: 'navi', description: '' } })]);
       expect(find('GPU')?.value).toBe('amd / navi');
     });
-    it("hidden-adapter message when all fields are empty", () => {
+    it('hidden-adapter message when all fields are empty', () => {
       show([frame({ gpu: { vendor: '', architecture: '', device: '', description: '' } })]);
       expect(find('GPU')?.value).toBe('WebGPU active (adapter details hidden by the browser)');
     });
@@ -141,7 +181,10 @@ describe('statusBlocks', () => {
       expect(find('GPU')).toEqual({ key: 'GPU', value: 'not initialised yet (no video eligible)', cls: 'warn' });
     });
     it('prefers the first frame that has a gpu', () => {
-      show([frame({ gpu: null, overlays: [] }), frame({ gpu: { vendor: 'intel', architecture: '', device: '', description: '' } })]);
+      show([
+        frame({ gpu: null, overlays: [] }),
+        frame({ gpu: { vendor: 'intel', architecture: '', device: '', description: '' } }),
+      ]);
       expect(find('GPU')?.value).toBe('intel');
     });
   });
@@ -153,7 +196,11 @@ describe('statusBlocks', () => {
     });
     it('display HDR off', () => {
       show([frame({ displayHdr: false })]);
-      expect(find('Display HDR')).toEqual({ key: 'Display HDR', value: 'off - HDR is disabled for this display in the OS, SDR output only', cls: 'warn' });
+      expect(find('Display HDR')).toEqual({
+        key: 'Display HDR',
+        value: 'off - HDR is disabled for this display in the OS, SDR output only',
+        cls: 'warn',
+      });
     });
     it('display HDR is on if any frame reports it', () => {
       show([frame({ displayHdr: false }), frame({ displayHdr: true })]);
@@ -166,7 +213,11 @@ describe('statusBlocks', () => {
     });
     it('tone mapping unavailable / HDR output inactive', () => {
       show([frame({ hdrAvailable: false, overlays: [overlay({ toneMapping: false })] })]);
-      expect(find('Extended tone mapping')).toEqual({ key: 'Extended tone mapping', value: 'unavailable', cls: 'warn' });
+      expect(find('Extended tone mapping')).toEqual({
+        key: 'Extended tone mapping',
+        value: 'unavailable',
+        cls: 'warn',
+      });
       expect(find('HDR output')).toEqual({ key: 'HDR output', value: 'inactive (SDR clamp)', cls: 'warn' });
     });
     it('no tone/HDR-output lines without overlays', () => {
@@ -191,7 +242,11 @@ describe('statusBlocks', () => {
     });
     it('disabled on this site', () => {
       show([frame({ siteDisabled: true, overlays: [] })]);
-      expect(topRows().find((r) => r.key === 'State')).toEqual({ key: 'State', value: 'disabled on this site', cls: 'warn' });
+      expect(topRows().find((r) => r.key === 'State')).toEqual({
+        key: 'State',
+        value: 'disabled on this site',
+        cls: 'warn',
+      });
     });
     it('"disabled" wins over site-disabled; any non-enabled frame counts', () => {
       show([frame(), frame({ enabled: false, siteDisabled: true })]);
@@ -236,7 +291,11 @@ describe('statusBlocks', () => {
     });
     it('native HDR source line (class ok), transfer uppercased', () => {
       show([frame({ overlays: [overlay({ sourceHdr: true, sourceTransfer: 'pq' })] })]);
-      expect(find('Source')).toEqual({ key: 'Source', value: 'native HDR (PQ) - overlay bypassed, played natively', cls: 'ok' });
+      expect(find('Source')).toEqual({
+        key: 'Source',
+        value: 'native HDR (PQ) - overlay bypassed, played natively',
+        cls: 'ok',
+      });
     });
     it('native HDR with HLG and with missing transfer', () => {
       show([frame({ overlays: [overlay({ sourceHdr: true, sourceTransfer: 'hlg' })] })]);
@@ -249,7 +308,10 @@ describe('statusBlocks', () => {
       expect(find('Source')).toBeUndefined();
     });
     it('numbers videos across frames', () => {
-      show([frame({ overlays: [overlay(), overlay()] }), frame({ overlays: [overlay({ srcW: 640, srcH: 360, w: 800, h: 450 })] })]);
+      show([
+        frame({ overlays: [overlay(), overlay()] }),
+        frame({ overlays: [overlay({ srcW: 640, srcH: 360, w: 800, h: 450 })] }),
+      ]);
       expect(items()).toHaveLength(3);
       expect(rows(items()[2])[0]).toEqual({ key: 'Video 3', value: '640x360 → 800x450', cls: '' });
     });
@@ -260,7 +322,11 @@ describe('statusBlocks', () => {
     });
     it('Videos: none processed when enabled, allowed and zero overlays', () => {
       show([frame({ overlays: [] })]);
-      expect(topRows().find((r) => r.key === 'Videos')).toEqual({ key: 'Videos', value: 'none processed', cls: 'warn' });
+      expect(topRows().find((r) => r.key === 'Videos')).toEqual({
+        key: 'Videos',
+        value: 'none processed',
+        cls: 'warn',
+      });
     });
     it('no "none processed" when disabled or site-disabled', () => {
       show([frame({ overlays: [], enabled: false })]);
@@ -286,7 +352,16 @@ describe('statusBlocks', () => {
       expect(items()).toHaveLength(1);
     });
     it('keeps failures that differ in src or reason', () => {
-      show([frame({ overlays: [], failures: [{ src: 'a', reason: 'r' }, { src: 'a', reason: 's' }, { src: 'b', reason: 'r' }] })]);
+      show([
+        frame({
+          overlays: [],
+          failures: [
+            { src: 'a', reason: 'r' },
+            { src: 'a', reason: 's' },
+            { src: 'b', reason: 'r' },
+          ],
+        }),
+      ]);
       expect(items()).toHaveLength(3);
     });
     it('failures render after videos', () => {
@@ -300,15 +375,29 @@ describe('statusBlocks', () => {
 
 describe('describePagePower', () => {
   it('names the state and which detector decided it', () => {
-    expect(describePagePower({ state: 'plugged', source: 'app' })).toEqual({ text: 'plugged in (companion app)', used: null });
-    expect(describePagePower({ state: 'battery', source: 'battery-api' })).toEqual({ text: 'on battery (browser)', used: null });
-    expect(describePagePower({ state: 'battery', source: 'setting' })).toEqual({ text: 'on battery (your setting)', used: null });
+    expect(describePagePower({ state: 'plugged', source: 'app' })).toEqual({
+      text: 'plugged in (companion app)',
+      used: null,
+    });
+    expect(describePagePower({ state: 'battery', source: 'battery-api' })).toEqual({
+      text: 'on battery (browser)',
+      used: null,
+    });
+    expect(describePagePower({ state: 'battery', source: 'setting' })).toEqual({
+      text: 'on battery (your setting)',
+      used: null,
+    });
   });
   it('says what happens when nothing detected the power state', () => {
-    expect(describePagePower({ state: 'unknown', source: 'none' })).toEqual({ text: 'not detected', used: 'treated as on battery (nothing detected)' });
+    expect(describePagePower({ state: 'unknown', source: 'none' })).toEqual({
+      text: 'not detected',
+      used: 'treated as on battery (nothing detected)',
+    });
   });
   it('powerLines adds the warning line only when nothing detected the state', () => {
-    expect(powerLines({ state: 'plugged', source: 'app' })).toEqual([{ key: 'Power', value: 'plugged in (companion app)' }]);
+    expect(powerLines({ state: 'plugged', source: 'app' })).toEqual([
+      { key: 'Power', value: 'plugged in (companion app)' },
+    ]);
     expect(powerLines({ state: 'unknown', source: 'none' })).toEqual([
       { key: 'Power', value: 'not detected' },
       { key: 'Power used', value: 'treated as on battery (nothing detected)', cls: 'warn' },

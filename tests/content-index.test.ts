@@ -38,8 +38,12 @@ function fakeChrome(stored: Record<string, unknown>) {
 }
 let chrome: ReturnType<typeof fakeChrome>;
 
-async function start(gpu: boolean) {
-  vi.stubGlobal('navigator', { userAgent: navigator.userAgent, gpu: gpu ? {} : undefined });
+async function start(gpu: boolean, battery?: EventTarget & { charging: boolean }) {
+  vi.stubGlobal('navigator', {
+    userAgent: navigator.userAgent,
+    gpu: gpu ? {} : undefined,
+    ...(battery ? { getBattery: () => Promise.resolve(battery) } : {}),
+  });
   const { startContent } = await import('../src/content/index');
   startContent();
   const { state } = await import('../src/content/state');
@@ -125,5 +129,24 @@ describe('updates from the extension', () => {
     state.rememberedDisplays = [{ id: 'a', name: '', primary: true, hdr: true, peakNits: 800, sdrWhiteNits: 200 }];
     chrome.storage.onChanged.fire({ 'uhdr-companion-displays': { newValue: undefined } }, 'local');
     expect(state.rememberedDisplays).toEqual([]);
+  });
+
+  it('re-applies the settings on a plug or unplug, so the battery settings can tear the overlays down and bring them back', async () => {
+    const battery = Object.assign(new EventTarget(), { charging: true });
+    chrome = fakeChrome({ uhdr: { enabled: true, batteryEnabled: false } });
+    vi.stubGlobal('chrome', chrome);
+    const state = await start(true, battery);
+    await vi.waitFor(() => expect(state.power).toBe('plugged'));
+    scanner.applyAllSettings.mockClear();
+    battery.charging = false;
+    battery.dispatchEvent(new Event('chargingchange'));
+    expect(state.settings.enabled).toBe(false);
+    expect(scanner.applyAllSettings).toHaveBeenCalledOnce();
+    battery.dispatchEvent(new Event('chargingchange')); // no change
+    expect(scanner.applyAllSettings).toHaveBeenCalledOnce();
+    battery.charging = true;
+    battery.dispatchEvent(new Event('chargingchange'));
+    expect(state.settings.enabled).toBe(true);
+    expect(scanner.applyAllSettings).toHaveBeenCalledTimes(2);
   });
 });

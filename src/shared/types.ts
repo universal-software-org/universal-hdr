@@ -27,6 +27,11 @@ export interface Settings {
   encoding: Encoding;
   preset: Preset;
   powerSource: PowerSource;
+  /** On battery (or when the power state is unknown): the upscaler used instead of `preset`, and which parts still run. Global, never per monitor. */
+  batteryPreset: Preset;
+  batteryVsr: boolean;
+  batteryHdr: boolean;
+  batteryEnabled: boolean;
   disabledSites: string[];
   profiles: Record<string, Profile>;
 }

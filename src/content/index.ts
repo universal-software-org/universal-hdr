@@ -116,7 +116,11 @@ function idOf(d: { id?: string | number | null } | null | undefined): string | n
 async function boot(): Promise<void> {
   state.rememberedDisplays = await loadRememberedDisplays();
   setStoredSettings(await loadSettings());
-  watchPower();
+  watchPower(() => {
+    if (stopped) return;
+    applyAllSettings(); // the battery settings can turn the extension off (tear down) or back on (scan again)
+    reportBadge();
+  });
 
   try {
     chrome.storage.onChanged.addListener((changes, area) => {

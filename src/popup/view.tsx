@@ -11,7 +11,7 @@ import { SLIDERS } from './status';
 import type { SliderKey, StatusBlock, StatusLine } from './status';
 
 export type Tab = 'Settings' | 'About';
-export type Check = 'enabled' | 'hdr' | 'vsr';
+export type Check = 'enabled' | 'hdr' | 'vsr' | 'batteryVsr' | 'batteryHdr' | 'batteryEnabled';
 
 /** What the popup shows, computed by app.tsx. */
 export interface PopupModel {
@@ -44,6 +44,8 @@ export interface PopupModel {
   encoding: string;
   preset: string;
   presetNote: string;
+  batteryPreset: string;
+  batteryPresetNote: string;
   status: StatusBlock[];
   power: StatusLine[];
   saveMsg: string;
@@ -61,6 +63,7 @@ export interface PopupActions {
   companion(): void;
   powerSource(v: string): void;
   preset(v: string): void;
+  batteryPreset(v: string): void;
   profileOn(on: boolean): void;
   siteOff(on: boolean): void;
   deleteProfile(id: string): void;
@@ -200,6 +203,9 @@ function SettingsTab({ m, on }: { m: PopupModel; on: PopupActions }) {
         <p class="hint" id="powerNote">
           {m.powerNote}
         </p>
+        <div class="row">
+          <Checkbox id="batteryEnabled" label="Run on battery" m={m} on={on} />
+        </div>
         {m.companionOffered && (
           <>
             <div class="row">
@@ -288,6 +294,9 @@ function SettingsTab({ m, on }: { m: PopupModel; on: PopupActions }) {
         <h2>HDR</h2>
         <div class="row switch">
           <Checkbox id="hdr" label="SDR to HDR" m={m} on={on} />
+        </div>
+        <div class="row">
+          <Checkbox id="batteryHdr" label="SDR to HDR on battery" m={m} on={on} />
         </div>
         <div class="row">
           <label class="name" for="peakPreset">
@@ -398,7 +407,7 @@ function SettingsTab({ m, on }: { m: PopupModel; on: PopupActions }) {
         </div>
         <div class="row">
           <label class="name" for="preset">
-            Upscaler
+            Upscaler (plugged in)
           </label>
           <select id="preset" value={m.preset} onChange={(e) => on.preset(val(e))}>
             {PRESET_OPTIONS.map(([v, label]) => (
@@ -410,6 +419,29 @@ function SettingsTab({ m, on }: { m: PopupModel; on: PopupActions }) {
         </div>
         <p class="hint" id="presetNote">
           {m.presetNote}
+        </p>
+        <div class="row">
+          <Checkbox id="batteryVsr" label="Upscale on battery" m={m} on={on} />
+        </div>
+        <div class="row">
+          <label class="name" for="batteryPreset">
+            Upscaler on battery
+          </label>
+          <select
+            id="batteryPreset"
+            value={m.batteryPreset}
+            disabled={!m.checks.batteryVsr}
+            onChange={(e) => on.batteryPreset(val(e))}
+          >
+            {PRESET_OPTIONS.map(([v, label]) => (
+              <option value={v} key={v}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </div>
+        <p class="hint" id="batteryPresetNote">
+          {m.batteryPresetNote}
         </p>
         <p class="hint">
           AI adds detail with a small neural network on the brightness channel and only kicks in when the picture is

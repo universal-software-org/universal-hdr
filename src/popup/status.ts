@@ -2,8 +2,9 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 import { parsePlatform, platformNote } from '../shared/platform';
+import { onBattery } from '../shared/power';
 import type { PagePower } from '../shared/power';
-import type { StatusFrame } from '../shared/types';
+import type { Settings, StatusFrame } from '../shared/types';
 
 function percent(v: number | string): string {
   return `${Math.round(Number(v) * 100)}%`;
@@ -123,8 +124,23 @@ export function statusBlocks(frames: StatusFrame[]): StatusBlock[] {
   return out;
 }
 
-/** The Power lines of the Status panel: what is used and which detector decided it, plus a warning line when nothing detected it. */
-export function powerLines(p: PagePower): StatusLine[] {
+/** What the battery settings change, for the Status panel while on battery. */
+export function batteryEffect(
+  s: Pick<Settings, 'batteryPreset' | 'batteryVsr' | 'batteryHdr' | 'batteryEnabled'>,
+): string {
+  if (!s.batteryEnabled) return 'extension off';
+  const parts = [s.batteryVsr ? `upscaler ${s.batteryPreset}` : 'upscaling off'];
+  if (!s.batteryHdr) parts.push('HDR off');
+  return parts.join(', ');
+}
+
+/**
+ * The Power lines of the Status panel: what is used and which detector decided it, a warning line when nothing detected it, and what the
+ * battery settings change while they apply.
+ */
+export function powerLines(p: PagePower, s: Settings): StatusLine[] {
   const { text, used } = describePagePower(p);
-  return used ? [ln('Power', text), ln('Power used', used, 'warn')] : [ln('Power', text)];
+  const out = used ? [ln('Power', text), ln('Power used', used, 'warn')] : [ln('Power', text)];
+  if (onBattery(p.state)) out.push(ln('On battery', batteryEffect(s), s.batteryEnabled ? undefined : 'warn'));
+  return out;
 }

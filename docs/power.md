@@ -115,11 +115,17 @@ Not measured: older Intel parts with a less efficient integrated GPU, and the Ap
 
 ## Knowing whether the machine is on battery
 
-Auto picks a lighter upscaler on battery (Lite at most). The state comes from, in order:
+On battery the popup's battery settings apply in place of the usual ones (`applyPower` in `src/shared/power.ts`, global, not per monitor):
+
+- **Upscale on battery** (off by default): with it off, no upscaler runs on battery.
+- **Upscaler on battery** (Auto by default): replaces the Upscaler setting. Auto there goes no higher than Lite and asks five times the dB per watt it asks when plugged in; a fixed pick runs as chosen.
+- **SDR to HDR on battery** and **Run on battery** (both on by default): turn the HDR conversion, or the whole extension, off on battery.
+
+A plug or unplug re-applies the settings on the open pages (the overlays are removed or brought back as needed), but the GPU adapter stays the one picked when the page started. The state comes from, in order:
 
 1. The **Power** setting in the popup, when it is set to Plugged in or On battery.
 2. The optional companion app, when connected ([companion.md](companion.md)).
-3. `navigator.getBattery()`. Brave and Firefox remove it, so there Auto cannot tell without 1 or 2. An unknown state is treated like battery (Lite at most, the battery weighting): a laptop that cannot be told from a desktop should not run the heavy networks, and a desktop user picks Plugged in. The GPU adapter request is unchanged for an unknown state (high-performance), because a low-power request would send a desktop with an integrated GPU to the weaker one.
+3. `navigator.getBattery()`. Brave and Firefox remove it, so there Auto cannot tell without 1 or 2. An unknown state is treated like battery (the battery settings apply): a laptop that cannot be told from a desktop should not run the heavy networks, and a desktop user picks Plugged in. The GPU adapter request is unchanged for an unknown state (high-performance), because a low-power request would send a desktop with an integrated GPU to the weaker one.
 
 The wire format, registration and what is stored are in [companion.md](companion.md).
 

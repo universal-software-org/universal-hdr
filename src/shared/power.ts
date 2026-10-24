@@ -2,6 +2,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 // Whether the machine is plugged in, and which detector says so. One rule for the page and the popup.
+import type { Settings } from './types';
 
 export type PowerState = 'plugged' | 'battery' | 'unknown';
 
@@ -20,6 +21,21 @@ export function resolvePower(source: PowerSource, fromApp: PowerState, fromBatte
   if (fromApp !== 'unknown') return { state: fromApp, source: 'app' };
   if (fromBattery !== 'unknown') return { state: fromBattery, source: 'battery-api' };
   return { state: 'unknown', source: 'none' };
+}
+
+/** Battery settings apply on battery and when nothing detected the state (a laptop that cannot be told from a desktop counts as one on battery). */
+export const onBattery = (state: PowerState): boolean => state !== 'plugged';
+
+/** The settings in effect for a power state: on battery the battery upscaler replaces `preset`, and the battery switches can turn parts off. */
+export function applyPower(s: Settings, state: PowerState): Settings {
+  if (!onBattery(state)) return s;
+  return {
+    ...s,
+    preset: s.batteryPreset,
+    vsr: s.vsr && s.batteryVsr,
+    hdr: s.hdr && s.batteryHdr,
+    enabled: s.enabled && s.batteryEnabled,
+  };
 }
 
 /** The companion app's AC flag as a power state (null: no report). */

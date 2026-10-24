@@ -36,6 +36,10 @@ const OLD_DEFAULTS = {
   encoding: 'auto',
   preset: 'auto',
   powerSource: 'auto',
+  batteryPreset: 'auto',
+  batteryVsr: false,
+  batteryHdr: true,
+  batteryEnabled: true,
   disabledSites: [],
   profiles: {},
 };
@@ -68,6 +72,11 @@ describe('constants', () => {
 });
 
 describe('mergeSettings', () => {
+  it('the battery settings are global (never copied into a monitor profile) and upscaling is off on battery by default', () => {
+    expect(DEFAULTS.batteryVsr).toBe(false);
+    for (const k of ['batteryPreset', 'batteryVsr', 'batteryHdr', 'batteryEnabled'])
+      expect(PROFILE_KEYS as readonly string[], k).not.toContain(k);
+  });
   it('repairs an unknown powerSource to auto and keeps a valid one', () => {
     expect(mergeSettings({ powerSource: 'solar' }).powerSource).toBe('auto');
     expect(mergeSettings({ powerSource: 'battery' }).powerSource).toBe('battery');

@@ -98,6 +98,28 @@ describe('popup app', () => {
     await vi.waitFor(() => expect($(root, 'hdrSection').classList.contains('off')).toBe(false));
   });
 
+  it('saves the battery settings and says what they change in the Status panel', async () => {
+    const root = await mount();
+    const vsr = $<HTMLInputElement>(root, 'batteryVsr');
+    expect(vsr.checked).toBe(false);
+    expect($<HTMLSelectElement>(root, 'batteryPreset').disabled).toBe(true);
+    vsr.checked = true;
+    vsr.dispatchEvent(new Event('change', { bubbles: true }));
+    await vi.waitFor(() => expect(saved.at(-1)?.[SETTINGS_KEY]).toMatchObject({ batteryVsr: true }));
+    const select = $<HTMLSelectElement>(root, 'batteryPreset');
+    await vi.waitFor(() => expect(select.disabled).toBe(false));
+    select.value = 'low';
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+    await vi.waitFor(() => expect(saved.at(-1)?.[SETTINGS_KEY]).toMatchObject({ batteryPreset: 'low' }));
+    const off = $<HTMLInputElement>(root, 'batteryEnabled');
+    off.checked = false;
+    off.dispatchEvent(new Event('change', { bubbles: true }));
+    await vi.waitFor(() =>
+      expect(saved.at(-1)?.[SETTINGS_KEY]).toMatchObject({ batteryEnabled: false, enabled: true }),
+    );
+    expect($(root, 'powerStatus').textContent).toContain('On battery: extension off');
+  });
+
   it('saves the last value of a slider drag', async () => {
     const root = await mount();
     const slider = $<HTMLInputElement>(root, 'sharpness');

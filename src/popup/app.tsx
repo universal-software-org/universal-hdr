@@ -24,16 +24,16 @@ import { followBattery, hasBatteryApi, powerOfAc, resolvePower } from '../shared
 import type { PagePower, PowerState } from '../shared/power';
 import { REMEMBERED_DISPLAYS_KEY, matchCompanionDisplay, parseRememberedDisplays } from '../shared/companion';
 import type { CompanionDisplay, CompanionState, CompanionStatus } from '../shared/companion';
-import type { DisplayRef, ProfileKey, RuntimeMessage, Settings, StatusFrame } from '../shared/types';
+import type { DisplayRef, Preset, ProfileKey, RuntimeMessage, Settings, StatusFrame } from '../shared/types';
 import { SLIDERS, powerLines, statusBlocks } from './status';
 import type { SliderKey, StatusBlock } from './status';
 import { PopupView } from './view';
 import type { PopupActions, PopupModel, Tab } from './view';
 
 const ENCODINGS = ['auto', 'srgb', 'linear'];
-const PRESETS = ['auto', 'low', 'lite', 'medium', 'high', 'max'];
+const PRESETS: readonly Preset[] = ['auto', 'low', 'lite', 'medium', 'high', 'max'];
 const PRESET_NOTES: Record<string, string> = {
-  auto: 'Chooses for you, by how much picture quality each extra watt buys. Small upscales get Lite, small or slow videos get Medium or High when plugged in, and big or fast ones fall back to plain EASU (Low). On battery, or when the power state is unknown, it never goes above Lite. Never Max.',
+  auto: 'Chooses for you, by how much picture quality each extra watt buys. Small upscales get Lite, small or slow videos get Medium or High, and big or fast ones fall back to plain EASU (Low). Never Max. Used while plugged in; the upscaler on battery is set below.',
   low: 'Plain EASU upscaling: fastest, and best left on for clean, sharp footage you do not need to enhance.',
   lite: "A tiny one-pass network that replaces EASU itself (no extra passes). Roughly a quarter of Medium's extra GPU power and a bit less sharp; best at modest upscales of about 1.3x to 1.6x, where the bigger networks gain little more.",
   medium:
@@ -42,10 +42,16 @@ const PRESET_NOTES: Record<string, string> = {
   max: 'The largest network (ArtCNN, the sharpening version). Best quality on text, screen content and modest upscales, but the heaviest: it may stutter on weaker GPUs.',
 };
 const POWER_NOTES: Record<string, string> = {
-  auto: 'Detected for you: from the companion app if it is connected, otherwise from the browser. On battery, the Auto upscaler goes no higher than Lite.',
-  plugged: 'Always treated as plugged in, so the Auto upscaler may use Medium or High.',
-  battery: 'Always treated as on battery, so the Auto upscaler goes no higher than Lite.',
+  auto: 'Detected for you: from the companion app if it is connected, otherwise from the browser. On battery the battery options apply (Run on battery below, and the ones in the HDR and Super Resolution sections).',
+  plugged: 'Always treated as plugged in: the battery options are not used.',
+  battery: 'Always treated as on battery: the battery options apply.',
 };
+/** The notes under the battery upscaler: Auto keeps to the lighter tiers there, a fixed pick runs as chosen. */
+const BATTERY_AUTO_NOTE =
+  'Auto on battery goes no higher than Lite and asks five times the picture gain per watt it does when plugged in.';
+const BATTERY_OFF_NOTE =
+  'Upscaling is off on battery, which saves the most power. Tick Upscale on battery to pick an upscaler.';
+const BATTERY_CHECKS = ['batteryVsr', 'batteryHdr', 'batteryEnabled'] as const;
 const COMPANION_TEXT: Record<CompanionStatus, string> = {
   off: 'off',
   connecting: 'connecting...',
@@ -325,7 +331,7 @@ function Popup({ loaded }: { loaded: Loaded }) {
     if (settings.powerSource !== 'auto') return base;
     return hasBatteryApi() || companion.state
       ? base
-      : 'This browser has no battery information and the companion app is not connected, so the power state is treated as on battery (the Auto upscaler goes no higher than Lite). Pick Plugged in, or connect the companion app.';
+      : 'This browser has no battery information and the companion app is not connected, so the power state is treated as on battery and the battery options apply. Pick Plugged in, or connect the companion app.';
   };
 
   /** The note under the peak preset: where Auto's numbers come from, or why it uses the sliders. */
@@ -343,6 +349,7 @@ function Popup({ loaded }: { loaded: Loaded }) {
   const pi = matchingPreset(effective('peakNits'), effective('paperWhite'));
   const enc = getValue('encoding');
   const preset = PRESETS.includes(getValue('preset')) ? getValue('preset') : 'auto';
+  const batteryPreset = PRESETS.includes(settings.batteryPreset) ? settings.batteryPreset : 'auto';
   // Why it is not connected: the browser's own error, or what the background found (it is not asked when the permission is missing).
   // The app only talks to extension IDs it was registered for, and an unpacked build's ID depends on where it was loaded from.
   const idNote =
@@ -371,7 +378,14 @@ function Popup({ loaded }: { loaded: Loaded }) {
     siteLabel: loaded.host ? `Disable on ${loaded.host}` : 'Disable on this site',
     siteOff: !!loaded.host && settings.disabledSites.includes(loaded.host),
     siteOffDisabled: !loaded.host,
-    checks: { enabled: !!getValue('enabled'), hdr: !!getValue('hdr'), vsr: !!getValue('vsr') },
+    checks: {
+      enabled: !!getValue('enabled'),
+      hdr: !!getValue('hdr'),
+      vsr: !!getValue('vsr'),
+      batteryVsr: settings.batteryVsr,
+      batteryHdr: settings.batteryHdr,
+      batteryEnabled: settings.batteryEnabled,
+    },
     sliders: Object.fromEntries(
       SLIDER_IDS.map((id) => [id, id === 'peakNits' || id === 'paperWhite' ? effective(id) : getValue(id)]),
     ) as Record<SliderKey, number>,
@@ -383,16 +397,30 @@ function Popup({ loaded }: { loaded: Loaded }) {
     encoding: ENCODINGS.includes(enc) ? enc : 'auto',
     preset,
     presetNote: PRESET_NOTES[preset] ?? '',
+    batteryPreset,
+    batteryPresetNote: !settings.batteryVsr
+      ? BATTERY_OFF_NOTE
+      : batteryPreset === 'auto'
+        ? BATTERY_AUTO_NOTE
+        : (PRESET_NOTES[batteryPreset] ?? ''),
     status,
     power: powerLines(
       pagePower ?? resolvePower(settings.powerSource, powerOfAc(companion.state?.ac ?? null), batteryPower),
+      settings,
     ),
     saveMsg,
   };
 
   const on: PopupActions = {
     tab: setTab,
-    check: (id, v) => setValue(id, v),
+    check: (id, v) => {
+      const battery = BATTERY_CHECKS.find((k) => k === id);
+      if (battery)
+        update((s) => {
+          s[battery] = v; // global, never per monitor
+        });
+      else setValue(id as ProfileKey | 'enabled', v);
+    },
     slide: (id, v) => update((s) => setV(s, latest.current.display, id, v), true),
     slideEnd: () => persist(false),
     encoding: (v) => setValue('encoding', v),
@@ -426,6 +454,10 @@ function Popup({ loaded }: { loaded: Loaded }) {
         s.powerSource = POWER_SOURCES.find((p) => p === v) ?? 'auto'; // global, never per monitor
       }),
     preset: (v) => setValue('preset', v),
+    batteryPreset: (v) =>
+      update((s) => {
+        s.batteryPreset = PRESETS.find((p) => p === v) ?? 'auto'; // global, never per monitor
+      }),
     profileOn: (v) => {
       if (!display) {
         // chrome.permissions.request needs the click's user gesture, so it must be the first call here.

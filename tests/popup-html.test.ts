@@ -30,7 +30,7 @@ function model(over: Partial<PopupModel> = {}): PopupModel {
     siteLabel: 'Disable on this site',
     siteOff: false,
     siteOffDisabled: true,
-    checks: { enabled: true, hdr: true, vsr: true },
+    checks: { enabled: true, hdr: true, vsr: true, batteryVsr: false, batteryHdr: true, batteryEnabled: true },
     sliders: {
       paperWhite: 203,
       peakNits: 1000,
@@ -50,6 +50,8 @@ function model(over: Partial<PopupModel> = {}): PopupModel {
     encoding: 'auto',
     preset: 'auto',
     presetNote: '',
+    batteryPreset: 'auto',
+    batteryPresetNote: '',
     status: [],
     power: [],
     saveMsg: '',
@@ -69,6 +71,7 @@ function actions(): PopupActions {
     companion: f(),
     powerSource: f(),
     preset: f(),
+    batteryPreset: f(),
     profileOn: f(),
     siteOff: f(),
     deleteProfile: f(),
@@ -163,7 +166,7 @@ describe('popup markup', () => {
   });
 
   it('the HDR and Super Resolution switches sit in a .switch row of their own section (they stay usable when the section dims)', () => {
-    const root = draw({ checks: { enabled: true, hdr: false, vsr: false } });
+    const root = draw({ checks: { ...model().checks, hdr: false, vsr: false } });
     for (const [sec, id] of [
       ['hdrSection', 'hdr'],
       ['vsrSection', 'vsr'],
@@ -171,9 +174,17 @@ describe('popup markup', () => {
       expect(byId(root, id)?.closest('.row.switch')?.closest('section')?.id, sec).toBe(sec);
       expect(byId(root, sec)?.classList.contains('off'), sec).toBe(true);
     }
-    expect(byId(draw({ checks: { enabled: false, hdr: true, vsr: true } }), 'hdrSection')?.className).toBe('disabled');
+    expect(byId(draw({ checks: { ...model().checks, enabled: false } }), 'hdrSection')?.className).toBe('disabled');
     expect(byId(draw(), 'hdrSection')?.hasAttribute('class')).toBe(false);
     expect(html).toMatch(/section\.off > :not\(h2\):not\(\.switch\)/);
+  });
+
+  it('the battery options sit in the section they belong to, and Run on battery under Power', () => {
+    const root = draw();
+    expect(byId(root, 'batteryHdr')?.closest('section')?.id).toBe('hdrSection');
+    for (const id of ['batteryVsr', 'batteryPreset'])
+      expect(byId(root, id)?.closest('section')?.id, id).toBe('vsrSection');
+    expect(byId(root, 'batteryEnabled')?.closest('section')).toBe(byId(root, 'powerSource')?.closest('section'));
   });
 
   it('shows the help text of the current platform only', () => {

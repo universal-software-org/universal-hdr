@@ -4,7 +4,7 @@
 import { SETTINGS_KEY, mergeSettings, resolveSettings } from '../shared/settings';
 import { matchCompanionDisplay } from '../shared/companion';
 import { autoPeak } from '../shared/presets';
-import { followBattery, powerOfAc, resolvePower } from '../shared/power';
+import { applyPower, followBattery, powerOfAc, resolvePower } from '../shared/power';
 import type { CompanionDisplay, CompanionState } from '../shared/companion';
 import type { PagePower, PowerState } from '../shared/power';
 import type { Overlay } from './overlay';
@@ -23,7 +23,7 @@ export const MAX_GPU_ERROR_LOGS = 10;
 
 /** Per-frame mutable state of the content script. */
 export const state = {
-  settings: mergeSettings(null), // effective (global + monitor profile)
+  settings: mergeSettings(null), // effective (global + monitor profile, then the battery settings when on battery)
   rawStore: mergeSettings(null), // as stored
   displayId: null as string | null,
   displayName: '',
@@ -67,6 +67,7 @@ export function recomputeSettings(): void {
   state.settings = r.settings;
   state.profileActive = r.profileActive;
   state.power = currentPower().state;
+  state.settings = applyPower(state.settings, state.power);
   if (state.settings.peakAuto) {
     const hint = state.displayId !== null ? { name: state.displayName, isPrimary: state.displayPrimary } : null;
     const auto = autoPeak(matchCompanionDisplay(state.companion?.displays ?? state.rememberedDisplays, hint));
@@ -131,16 +132,17 @@ export function forgetRememberedDisplays(): void {
   recomputeSettings();
 }
 
-/** The Battery API's answer. Re-renders the overlays when the effective power state changed, so Auto can switch model. */
-export function setBatteryPower(value: PowerState): void {
+/** The Battery API's answer. Returns whether the effective power state changed (the caller then re-applies the settings, so Auto and the battery settings follow). */
+export function setBatteryPower(value: PowerState): boolean {
   const before = state.power;
   state.powerFromBattery = value;
   recomputeSettings();
-  if (state.power === before) return;
-  for (const ov of Array.from(overlays)) ov.applySettings();
+  return state.power !== before;
 }
 
-/** Starts following the Battery API. */
-export function watchPower(): void {
-  followBattery(setBatteryPower);
+/** Starts following the Battery API; `onChange` runs after a plug or unplug changed the effective power state. */
+export function watchPower(onChange: () => void): void {
+  followBattery((value) => {
+    if (setBatteryPower(value)) onChange();
+  });
 }

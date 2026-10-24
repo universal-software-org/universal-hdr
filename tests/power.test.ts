@@ -1,13 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { followBattery, hasBatteryApi, powerOfAc, resolvePower } from '../src/shared/power';
+import { applyPower, followBattery, hasBatteryApi, onBattery, powerOfAc, resolvePower } from '../src/shared/power';
+import { DEFAULTS } from '../src/shared/settings';
 import {
   applyCompanionState,
   currentPower,
   forgetRememberedDisplays,
   recomputeSettings,
+  setBatteryPower,
   setDisplay,
   setStoredSettings,
   state,
+  watchPower,
 } from '../src/content/state';
 import type { CompanionDisplay } from '../src/shared/companion';
 
@@ -30,6 +33,33 @@ describe('resolvePower', () => {
     expect(powerOfAc(true)).toBe('plugged');
     expect(powerOfAc(false)).toBe('battery');
     expect(powerOfAc(null)).toBe('unknown');
+  });
+});
+
+describe('applyPower', () => {
+  const s = { ...DEFAULTS, preset: 'high' as const, batteryPreset: 'low' as const, batteryVsr: true };
+  it('changes nothing when plugged in', () => {
+    expect(applyPower(s, 'plugged')).toBe(s);
+    expect(onBattery('plugged')).toBe(false);
+  });
+  it('uses the battery upscaler on battery and when the state is unknown', () => {
+    for (const p of ['battery', 'unknown'] as const) {
+      expect(onBattery(p)).toBe(true);
+      expect(applyPower(s, p)).toMatchObject({ preset: 'low', vsr: true, hdr: true, enabled: true });
+    }
+  });
+  it('each battery switch turns its part off, and never turns on what is off', () => {
+    expect(applyPower({ ...s, batteryVsr: false }, 'battery').vsr).toBe(false);
+    expect(applyPower({ ...s, batteryHdr: false }, 'battery').hdr).toBe(false);
+    expect(applyPower({ ...s, batteryEnabled: false }, 'battery').enabled).toBe(false);
+    expect(applyPower({ ...s, vsr: false, hdr: false, enabled: false }, 'battery')).toMatchObject({
+      vsr: false,
+      hdr: false,
+      enabled: false,
+    });
+  });
+  it('upscaling is off on battery with the default settings', () => {
+    expect(applyPower(DEFAULTS, 'battery').vsr).toBe(false);
   });
 });
 
@@ -93,6 +123,32 @@ describe("the content script's power and Auto state", () => {
       forgetRememberedDisplays();
       expect(state.settings.peakNits).toBe(1000);
       expect(state.settings.paperWhite).toBe(203);
+    });
+  });
+
+  describe('the battery settings', () => {
+    it('apply to the effective settings, and follow a plug or unplug', () => {
+      setStoredSettings({ preset: 'high', batteryPreset: 'lite', batteryVsr: true, batteryEnabled: false });
+      expect(state.settings).toMatchObject({ preset: 'lite', enabled: false });
+      expect(setBatteryPower('plugged')).toBe(true);
+      expect(state.settings).toMatchObject({ preset: 'high', enabled: true });
+      expect(setBatteryPower('plugged')).toBe(false);
+      expect(state.rawStore.preset).toBe('high');
+    });
+    it('watchPower calls back only when the effective state changed', async () => {
+      const battery = new EventTarget() as EventTarget & { charging: boolean };
+      battery.charging = false;
+      vi.stubGlobal('navigator', { getBattery: () => Promise.resolve(battery) });
+      const onChange = vi.fn();
+      watchPower(onChange);
+      await vi.waitFor(() => expect(state.powerFromBattery).toBe('battery'));
+      expect(onChange).toHaveBeenCalledTimes(1); // unknown -> battery
+      battery.dispatchEvent(new Event('chargingchange'));
+      expect(onChange).toHaveBeenCalledTimes(1);
+      battery.charging = true;
+      battery.dispatchEvent(new Event('chargingchange'));
+      expect(onChange).toHaveBeenCalledTimes(2);
+      vi.unstubAllGlobals();
     });
   });
 

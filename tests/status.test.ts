@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { h, render } from 'preact';
 import { describe, expect, it } from 'vitest';
+import { DEFAULTS } from '../src/shared/settings';
 import { SLIDERS, describePagePower, powerLines, statusBlocks } from '../src/popup/status';
 import type { StatusBlock, StatusLine } from '../src/popup/status';
 import { Line, StatusLines } from '../src/popup/view';
@@ -395,12 +396,23 @@ describe('describePagePower', () => {
     });
   });
   it('powerLines adds the warning line only when nothing detected the state', () => {
-    expect(powerLines({ state: 'plugged', source: 'app' })).toEqual([
+    expect(powerLines({ state: 'plugged', source: 'app' }, DEFAULTS)).toEqual([
       { key: 'Power', value: 'plugged in (companion app)' },
     ]);
-    expect(powerLines({ state: 'unknown', source: 'none' })).toEqual([
+    expect(powerLines({ state: 'unknown', source: 'none' }, DEFAULTS)).toEqual([
       { key: 'Power', value: 'not detected' },
       { key: 'Power used', value: 'treated as on battery (nothing detected)', cls: 'warn' },
+      { key: 'On battery', value: 'upscaling off' },
     ]);
+  });
+  it('powerLines says what the battery settings change while on battery', () => {
+    const on = (over: Partial<typeof DEFAULTS>) =>
+      powerLines({ state: 'battery', source: 'setting' }, { ...DEFAULTS, ...over });
+    expect(on({}).at(-1)).toEqual({ key: 'On battery', value: 'upscaling off' });
+    expect(on({ batteryVsr: true, batteryPreset: 'low', batteryHdr: false }).at(-1)).toEqual({
+      key: 'On battery',
+      value: 'upscaler low, HDR off',
+    });
+    expect(on({ batteryEnabled: false }).at(-1)).toEqual({ key: 'On battery', value: 'extension off', cls: 'warn' });
   });
 });

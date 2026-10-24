@@ -16,10 +16,11 @@
     "package": "wxt zip",
     "package:sideload": "UHDR_SIDELOAD=1 wxt zip",
     "package:firefox": "wxt zip -b firefox --mv3",
-    "check": "npm run typecheck && npm run test && npm run build",
+    "check": "npm run format:check && npm run typecheck && npm run lint && npm run coverage && npm run build",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "lint": "oxlint --type-aware --deny-warnings"
+    "lint": "oxlint --type-aware --deny-warnings",
+    "coverage": "vitest run --coverage"
   },
   "devDependencies": {
     "@types/chrome": "^0.3.5",

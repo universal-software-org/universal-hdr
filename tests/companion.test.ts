@@ -37,6 +37,13 @@ describe('parseCompanion', () => {
   it('treats a missing display list as none', () => {
     expect(parseCompanion({ v: 1, ac: true })).toEqual({ ac: true, displays: [] });
   });
+  it('takes a display id from a string or a number only', () => {
+    const ids = (id: unknown) => parseCompanion({ v: 1, ac: true, displays: [{ ...DISPLAY, id }] })?.displays[0]?.id;
+    expect(ids('a')).toBe('a');
+    expect(ids(7)).toBe('7');
+    expect(ids({ x: 1 })).toBe('');
+    expect(ids(undefined)).toBe('');
+  });
 });
 
 function fakePort() {

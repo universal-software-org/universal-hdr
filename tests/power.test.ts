@@ -1,5 +1,5 @@
-import { beforeEach, describe, expect, it } from 'vitest';
-import { powerOfAc, resolvePower } from '../src/shared/power';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { followBattery, hasBatteryApi, powerOfAc, resolvePower } from '../src/shared/power';
 import {
   applyCompanionState,
   currentPower,
@@ -107,5 +107,38 @@ describe("the content script's power and Auto state", () => {
       setStoredSettings({ powerSource: 'plugged' });
       expect(currentPower()).toEqual({ state: 'plugged', source: 'setting' });
     });
+  });
+});
+
+describe('the Battery API', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('is missing where navigator.getBattery is', () => {
+    vi.stubGlobal('navigator', {});
+    expect(hasBatteryApi()).toBe(false);
+    const onChange = vi.fn();
+    followBattery(onChange);
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it('reports the charging state once read and on every change', async () => {
+    const battery = new EventTarget() as EventTarget & { charging: boolean };
+    battery.charging = true;
+    vi.stubGlobal('navigator', { getBattery: () => Promise.resolve(battery) });
+    expect(hasBatteryApi()).toBe(true);
+    const onChange = vi.fn();
+    followBattery(onChange);
+    await vi.waitFor(() => expect(onChange).toHaveBeenLastCalledWith('plugged'));
+    battery.charging = false;
+    battery.dispatchEvent(new Event('chargingchange'));
+    expect(onChange).toHaveBeenLastCalledWith('battery');
+  });
+
+  it('stays quiet when reading the battery fails', async () => {
+    vi.stubGlobal('navigator', { getBattery: () => Promise.reject(new Error('denied')) });
+    const onChange = vi.fn();
+    followBattery(onChange);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(onChange).not.toHaveBeenCalled();
   });
 });

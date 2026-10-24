@@ -5,3 +5,4 @@ node_modules
 universal-hdr-*.zip
 __pycache__/
 *.pyc
+coverage/

@@ -39,6 +39,8 @@ export const state = {
   powerFromBattery: 'unknown' as PowerState,
   /** The companion app's answer ('unknown' while it is not connected). */
   powerFromApp: 'unknown' as PowerState,
+  /** Host name of the tab's page as the background worker sees it ('' until it answers), for frames that cannot read their ancestors. */
+  topHost: '',
 };
 
 export const overlays = new Set<Overlay>();
@@ -90,6 +92,7 @@ export function setDisplay(
   recomputeSettings();
 }
 
+/** The host of the top page: from the frame's ancestors where the browser lists them (not Firefox), else as the background reported it. */
 function topHostname(): string {
   try {
     const ao = location.ancestorOrigins;
@@ -100,9 +103,17 @@ function topHostname(): string {
   } catch {
     /* ignore */
   }
-  return location.hostname;
+  return window === window.top ? location.hostname : state.topHost;
 }
 
+/** Records the top page's host from the background; returns whether it changed. */
+export function setTopHost(host: string): boolean {
+  if (host === state.topHost) return false;
+  state.topHost = host;
+  return true;
+}
+
+/** "Disable on this site" covers the page and every frame in it (an embedded player too). */
 export function siteDisabled(): boolean {
   const list = state.settings.disabledSites;
   if (!list.length) return false;

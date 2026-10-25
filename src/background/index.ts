@@ -5,7 +5,7 @@
 // can apply a per-monitor settings profile. Content scripts cannot use
 // chrome.system.display themselves. All listeners are registered at top level so the
 // MV3 service worker is woken for them; startBackground() (called from src/entrypoints/background.ts) does the rest.
-import type { ResolvedDisplay, RuntimeMessage } from '../shared/types';
+import type { ResolvedDisplay, RuntimeMessage, RuntimeReplies } from '../shared/types';
 import { TabBadges } from './badge';
 import { REMEMBERED_DISPLAYS_KEY } from '../shared/companion';
 import type { CompanionState } from '../shared/companion';
@@ -62,7 +62,16 @@ chrome.tabs.onUpdated.addListener((tabId, change) => {
 // Optional companion app (nativeMessaging is an optional permission, so connectNative may be absent until the popup asks for it).
 /** Why the companion link is not running, when the background decided that (not the connection's own error). */
 let companionNote = '';
-function companionMessage(): RuntimeMessage {
+/** The host name of a tab's URL ('' when there is none or it is not a URL). */
+function hostOf(url: string | undefined): string {
+  try {
+    return url ? new URL(url).hostname : '';
+  } catch {
+    return '';
+  }
+}
+
+function companionMessage(): RuntimeReplies['uhdr-get-companion'] {
   return {
     type: 'uhdr-companion',
     state: companion.state,
@@ -137,7 +146,7 @@ chrome.permissions.onRemoved.addListener((p) => {
 
 chrome.runtime.onMessage.addListener((msg: RuntimeMessage | null | undefined, sender, sendResponse) => {
   if (msg && msg.type === 'uhdr-get-companion') {
-    sendResponse(companionMessage());
+    sendResponse(companionMessage() satisfies RuntimeReplies['uhdr-get-companion']);
     return false;
   }
   if (msg && msg.type === 'uhdr-badge') {
@@ -149,7 +158,7 @@ chrome.runtime.onMessage.addListener((msg: RuntimeMessage | null | undefined, se
   if (sender && sender.tab && windowId !== undefined) lastDisplayByWindow.delete(windowId);
   void resolveFor(windowId).then((display) => {
     if (display && sender && sender.tab && windowId !== undefined) lastDisplayByWindow.set(windowId, display.id);
-    sendResponse({ display });
+    sendResponse({ display, topHost: hostOf(sender?.tab?.url) } satisfies RuntimeReplies['uhdr-get-display']);
   });
   return true; // async response
 });
@@ -202,10 +211,11 @@ chrome.permissions.onAdded.addListener((p) => {
 });
 
 // An installed or updated extension is not injected into pages that are already open (the old copy there is orphaned and dead): inject the
-// content script now so the user does not have to reload every tab. The new copy takes over from the old one (see src/content/index.ts).
-// Copies from before the takeover existed cannot be taken over (they keep scanning and would add a second overlay), so those pages are skipped
-// and still need one reload. They are recognised by `window.__uhdrLoaded` (no current copy sets it) or, if that world is not shared with this one,
-// by a leftover overlay canvas on a page whose <html> has no owner id.
+// content script now so the user does not have to reload every tab. The first script marks the page's world as re-injected, so the new copy
+// announces itself and the old one stops (see src/content/index.ts). Copies from before that announcement existed cannot be taken over (they keep
+// scanning and would add a second overlay), so those frames are skipped and still need one reload. They are recognised by `window.__uhdrLoaded`
+// (no current copy sets it) or, if that world is not shared with this one, by an overlay canvas without a takeover-aware owner: no
+// `data-uhdr-owner` on <html> (the copies of 2026-10-18 to 10-24) and not marked data-uhdr="2" (the copies since).
 chrome.runtime.onInstalled.addListener((details) => {
   if (details.reason !== 'install' && details.reason !== 'update') return;
   const file = chrome.runtime.getManifest().content_scripts?.[0]?.js?.[0];
@@ -215,23 +225,18 @@ chrome.runtime.onInstalled.addListener((details) => {
     .then((tabs) => {
       for (const tab of tabs) {
         if (tab.id === undefined || !tab.url || !/^(https?|file):/.test(tab.url)) continue;
-        const target = { tabId: tab.id, allFrames: true };
+        const tabId = tab.id;
+        const target = { tabId, allFrames: true };
         // Restricted pages (Web Store, chrome://, file URLs without access) reject: expected.
         chrome.scripting
-          .executeScript({
-            target,
-            func: () =>
-              !!(window as unknown as { __uhdrLoaded?: boolean }).__uhdrLoaded ||
-              (!document.documentElement.hasAttribute('data-uhdr-owner') &&
-                !!document.querySelector('canvas[data-uhdr]')),
-          })
+          .executeScript({ target, func: markReinjected })
           .then((results) => {
             const legacyFrames = new Set(results.filter((r) => r.result).map((r) => r.frameId));
             if (legacyFrames.size === 0) return chrome.scripting.executeScript({ target, files: [file] });
             // Inject only into the frames that have no legacy copy.
             const frameIds = results.filter((r) => !r.result).map((r) => r.frameId);
             return frameIds.length
-              ? chrome.scripting.executeScript({ target: { tabId: tab.id!, frameIds }, files: [file] })
+              ? chrome.scripting.executeScript({ target: { tabId, frameIds }, files: [file] })
               : undefined;
           })
           .catch(() => {});
@@ -240,8 +245,28 @@ chrome.runtime.onInstalled.addListener((details) => {
     .catch(() => {});
 });
 
-/** The start-up work that is not a listener: connect the companion and watch displays if their permissions are already granted. */
+/** Runs in each frame before the re-injection: marks this world as re-injected and says whether a legacy copy runs there. */
+export function markReinjected(): boolean {
+  (globalThis as { __uhdrReinjected?: boolean }).__uhdrReinjected = true;
+  return (
+    !!(window as unknown as { __uhdrLoaded?: boolean }).__uhdrLoaded ||
+    (!document.documentElement.hasAttribute('data-uhdr-owner') &&
+      !!document.querySelector('canvas[data-uhdr]:not([data-uhdr="2"])'))
+  );
+}
+
+/** The start-up work that is not a listener: connect the companion, watch displays if their permissions are already granted, collect the badges. */
 export function startBackground(): void {
   syncCompanion();
   watchDisplays();
+  // A (re)started worker has no badges: the frames report only changes, so ask every tab for its badge again.
+  void chrome.tabs.query({}).then(
+    (tabs) => {
+      for (const tab of tabs) {
+        if (tab.id !== undefined)
+          chrome.tabs.sendMessage(tab.id, { type: 'uhdr-report-badge' } satisfies RuntimeMessage).catch(() => {});
+      }
+    },
+    () => {},
+  );
 }

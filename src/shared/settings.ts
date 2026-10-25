@@ -30,7 +30,7 @@ export const DEFAULTS: Readonly<Settings> = Object.freeze({
   profiles: {},
 });
 
-export const PROFILE_KEYS: readonly ProfileKey[] = [
+export const PROFILE_KEYS = [
   'paperWhite',
   'peakNits',
   'peakAuto',
@@ -45,7 +45,7 @@ export const PROFILE_KEYS: readonly ProfileKey[] = [
   'vsr',
   'encoding',
   'preset',
-];
+] as const satisfies readonly (keyof Settings)[];
 
 export const POWER_SOURCES: readonly PowerSource[] = ['auto', 'plugged', 'battery'];
 export const ENCODINGS: readonly Encoding[] = ['auto', 'srgb', 'linear'];

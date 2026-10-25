@@ -15,7 +15,7 @@ class FakeOverlay {
 }
 vi.mock('../src/content/overlay', () => ({ Overlay: FakeOverlay }));
 
-const { consider, scan, destroyAll, onMutations, applyAllSettings, resetShadowRoots, watchShadowRoots } =
+const { consider, scan, destroyAll, onMutations, applyAllSettings, resetScanner, stopScanner, watchShadowRoots } =
   await import('../src/content/scanner');
 const { overlays, setStoredSettings } = await import('../src/content/state');
 
@@ -35,7 +35,7 @@ beforeEach(() => {
 afterEach(() => {
   overlays.clear();
   document.body.innerHTML = '';
-  resetShadowRoots();
+  resetScanner();
 });
 
 /** A host element with an open shadow root holding `children`. */
@@ -157,12 +157,40 @@ describe('onMutations', () => {
   });
 });
 
+describe('stopScanner', () => {
+  it('a stopped copy starts no overlay: not by a scan, a mutation, or a video that becomes ready later', () => {
+    let ready = 0;
+    const waiting = videoEl();
+    Object.defineProperty(waiting, 'readyState', { get: () => ready });
+    document.body.append(waiting);
+    consider(waiting);
+    stopScanner();
+    ready = 1;
+    waiting.dispatchEvent(new Event('playing'));
+    const fresh = videoEl();
+    document.body.append(fresh);
+    scan();
+    onMutations([{ addedNodes: [fresh], removedNodes: [] } as unknown as MutationRecord]);
+    consider(fresh);
+    expect(made).toHaveLength(0);
+  });
+});
+
 describe('applyAllSettings and destroyAll', () => {
-  it('re-applies the settings to every overlay while on', () => {
+  it('re-applies the settings to every overlay while on, and looks for videos only when turned on', () => {
     document.body.append(videoEl());
     scan();
+    applyAllSettings(); // the first call counts as turning on
+    const later = videoEl();
+    document.body.append(later);
     applyAllSettings();
-    expect(made[0]!.applySettings).toHaveBeenCalledOnce();
+    expect(made[0]!.applySettings).toHaveBeenCalledTimes(2);
+    expect(made).toHaveLength(1); // a settings change does not look for new videos
+    setStoredSettings({ enabled: false });
+    applyAllSettings();
+    setStoredSettings({ enabled: true });
+    applyAllSettings();
+    expect(made.map((o) => o.video)).toContain(later); // turned back on: scanned again
   });
 
   it('removes every overlay when turned off', () => {

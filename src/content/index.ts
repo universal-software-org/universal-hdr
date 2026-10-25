@@ -4,9 +4,9 @@
 import { badgeFor, sameBadge, type Badge } from '../shared/badge';
 import { REMEMBERED_DISPLAYS_KEY, parseRememberedDisplays } from '../shared/companion';
 import type { CompanionDisplay, CompanionState } from '../shared/companion';
-import type { RuntimeMessage, StatusFrame } from '../shared/types';
+import type { RuntimeMessage, RuntimeReplies, StatusFrame } from '../shared/types';
 import { gpuStatus } from './gpu';
-import { applyAllSettings, destroyAll, onMutations, scan, watchShadowRoots } from './scanner';
+import { applyAllSettings, destroyAll, onMutations, scan, stopScanner, watchShadowRoots } from './scanner';
 import {
   SCAN_INTERVAL_MS,
   SETTINGS_KEY,
@@ -14,6 +14,7 @@ import {
   forgetRememberedDisplays,
   setDisplay,
   setStoredSettings,
+  setTopHost,
   state,
   watchPower,
 } from './state';
@@ -23,16 +24,21 @@ declare global {
   // Read by the popup through chrome.scripting.executeScript.
   // eslint-disable-next-line no-var
   var __uhdrStatus: (() => StatusFrame) | undefined;
+  // Set by the background worker just before it injects this script into a page that was already open (src/background/index.ts).
+  // eslint-disable-next-line no-var
+  var __uhdrReinjected: boolean | undefined;
 }
 
 // --- Lifecycle ------------------------------------------------------------------------------------------------------------------
 // After the extension is updated or reloaded, the copy already running in a page is orphaned (its chrome.* calls throw) and Chrome does not inject
-// the new one into open pages; the background worker does that (onInstalled). A newer copy takes over by writing its id on <html> and firing an event
-// (the DOM is shared between copies even if their JS worlds are not); every older copy then removes its overlays and stops. A copy also stops by itself
-// once it notices that its extension is gone, so a page never keeps a dead overlay.
-const OWNER_ATTR = 'data-uhdr-owner';
+// the new one into open pages; the background worker does that (onInstalled). Such a re-injected copy announces itself with an event on the window
+// (the DOM is shared between copies even if their JS worlds are not), and every older copy whose extension is gone then removes its overlays and
+// stops at once. A copy also stops by itself once it notices that its extension is gone, so a page never keeps a dead overlay.
+// An ordinary page load announces nothing, so a page cannot tell the extension is there; and a page that fires the event itself cannot switch a
+// working copy off, because a copy only stops when its own extension context is gone.
 const TAKEOVER_EVENT = 'uhdr-takeover';
-const instanceId = Math.random().toString(36).slice(2);
+// Copies from before this scheme stop when <html> carries an owner id other than their own, so the announcement sets one for its duration.
+const LEGACY_OWNER_ATTR = 'data-uhdr-owner';
 let stopped = false;
 let scanTimer: ReturnType<typeof setInterval> | undefined;
 let observer: MutationObserver | undefined;
@@ -42,6 +48,7 @@ function shutdown(reason: string): void {
   stopped = true;
   clearInterval(scanTimer);
   observer?.disconnect();
+  stopScanner(); // also the videos still waiting to become eligible
   try {
     destroyAll(reason); // restores the videos and removes the canvases; must not stop the rest if one overlay throws
   } catch {
@@ -71,9 +78,18 @@ function reportBadge(): void {
   }
 }
 
+/** This copy's runtime, taken at load: every injection gets its own isolated world and `chrome`, and an update invalidates the old one (no id). */
+const ownRuntime: typeof chrome.runtime | undefined = (() => {
+  try {
+    return chrome.runtime;
+  } catch {
+    return undefined;
+  }
+})();
+
 function extensionAlive(): boolean {
   try {
-    return !!chrome.runtime.id;
+    return !!ownRuntime?.id;
   } catch {
     return false;
   }
@@ -152,6 +168,11 @@ async function boot(): Promise<void> {
         applyCompanion(msg.state);
         return;
       }
+      if (msg.type === 'uhdr-report-badge') {
+        lastBadge = undefined;
+        reportBadge();
+        return;
+      }
       if (msg.type !== 'uhdr-display') return;
       if (idOf(msg.display) === state.displayId) return;
       setDisplay(msg.display);
@@ -163,12 +184,13 @@ async function boot(): Promise<void> {
   try {
     chrome.runtime.sendMessage(
       { type: 'uhdr-get-display' } satisfies RuntimeMessage,
-      (res: { display?: { id?: string | number | null; name?: string } | null } | undefined) => {
+      (res: RuntimeReplies['uhdr-get-display'] | undefined) => {
         void chrome.runtime.lastError; // no background / no receiver
-        if (stopped || !res || !res.display) return;
-        if (idOf(res.display) === state.displayId) return;
-        setDisplay(res.display);
-        applyAllSettings();
+        if (stopped || !res) return;
+        const hostChanged = setTopHost(res.topHost);
+        const displayChanged = !!res.display && idOf(res.display) !== state.displayId;
+        if (res.display && displayChanged) setDisplay(res.display);
+        if (hostChanged || displayChanged) applyAllSettings();
       },
     );
   } catch {
@@ -178,7 +200,7 @@ async function boot(): Promise<void> {
   try {
     chrome.runtime.sendMessage(
       { type: 'uhdr-get-companion' } satisfies RuntimeMessage,
-      (res: Extract<RuntimeMessage, { type: 'uhdr-companion' }> | undefined) => {
+      (res: RuntimeReplies['uhdr-get-companion'] | undefined) => {
         void chrome.runtime.lastError;
         if (!stopped && res && res.type === 'uhdr-companion') applyCompanion(res.state);
       },
@@ -208,11 +230,15 @@ async function boot(): Promise<void> {
 
 /** Takes over from any older copy in this page, then starts. Called from src/entrypoints/content.ts. */
 export function startContent(): void {
-  document.documentElement.setAttribute(OWNER_ATTR, instanceId);
   window.addEventListener(TAKEOVER_EVENT, () => {
-    if (document.documentElement.getAttribute(OWNER_ATTR) !== instanceId) shutdown('replaced by a newer copy');
+    if (!extensionAlive()) shutdown('replaced by a newer copy');
   });
-  window.dispatchEvent(new Event(TAKEOVER_EVENT));
+  if (globalThis.__uhdrReinjected) {
+    const html = document.documentElement;
+    html.setAttribute(LEGACY_OWNER_ATTR, Math.random().toString(36).slice(2));
+    window.dispatchEvent(new Event(TAKEOVER_EVENT));
+    html.removeAttribute(LEGACY_OWNER_ATTR);
+  }
   globalThis.__uhdrStatus = buildStatus;
   void boot();
 }

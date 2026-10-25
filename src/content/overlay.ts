@@ -34,76 +34,114 @@ const CLEAR_BLACK = { r: 0, g: 0, b: 0, a: 1 };
 /** A second device loss within this long destroys the overlay (a GPU that keeps failing); a later one is recovered from like the first. */
 export const DEVICE_LOSS_WINDOW_MS = 60_000;
 
+/** Where an overlay is in its life: being set up (start), drawing, or gone for good (destroy). */
+type Phase = 'starting' | 'running' | 'destroyed';
+
+/** What the previous frames did, which decides what the next one may reuse and what the shader must start afresh. */
+class FrameHistory {
+  /** The clean-up pass ran last frame, so its output is a valid previous frame. */
+  cleanRan = false;
+  /** The scene analysis ran last frame, so its smoothed stats are current. */
+  statsRan = false;
+  aiRan = false;
+  /** The Lite (MicroSR) pass replaced EASU last frame. */
+  microRan = false;
+  /** The shader ignores the previous cleaned frame on the next clean-up pass. */
+  resetPrev = true;
+  /** The shader snaps the scene stats on the next analysis instead of smoothing. */
+  resetStats = true;
+  /** Seconds between the last two scene analyses (frame-rate independent smoothing), and when the last one ran. */
+  statsDt = 0;
+  statsStamp = 0;
+  /** Model, size and media time of the frame whose network output is in the AI feature maps. */
+  aiKey = '';
+
+  /** No frame was drawn: what the last one left behind is stale. */
+  skipped(): void {
+    this.cleanRan = false;
+    this.statsRan = false;
+    this.aiRan = false;
+    this.microRan = false;
+  }
+
+  /** A new source, a seek or a new device: nothing from earlier frames applies. */
+  restart(): void {
+    this.skipped();
+    this.resetPrev = true;
+    this.resetStats = true;
+  }
+}
+
 /** What upscales a frame. */
 type Upscale = { kind: 'easu' } | { kind: 'micro'; micro: MicroGpu } | { kind: 'ai'; ai: AiGpu; model: AiModel };
 
 export class Overlay {
   readonly video: HTMLVideoElement;
   readonly canvas: HTMLCanvasElement;
-  ctx: GPUCanvasContext | null = null;
+  private ctx: GPUCanvasContext | null = null;
   /** The GPU objects of this overlay on the current device (null before the first init and after a device loss or destroy). */
-  res: FrameResources | null = null;
-  readonly uniforms = new Float32Array(UNIFORM_FLOATS);
-  resetPrev = true; // ignore prevTex on the next clean pass
-  resetStats = true; // snap scene stats on the next analysis
-  cleanRanLast = false;
-  statsRanLast = false;
-  statsDt = 0; // seconds between the last two scene analyses (frame-rate independent stats smoothing)
-  statsStamp = 0;
-  aiRanLast = false;
-  microRanLast = false; // the Lite (MicroSR) pass replaced EASU last frame
-  /** Model, size and media time of the frame whose network output is in `res.ai`. */
-  aiKey = '';
-  lastScale = 0;
-  lastTier: Tier = 'low'; // what Auto picked last (hysteresis); forgotten when the source size changes
-  lastSrcKey = '';
-  resolved: Resolved | null = null; // what the preset means right now, for the status
-  aiFailed = false; // building the AI pipelines failed: stay on EASU until the settings change
-  aiError: string | null = null; // the reason, shown in the popup status
+  private res: FrameResources | null = null;
+  private readonly uniforms = new Float32Array(UNIFORM_FLOATS);
+  private readonly hist = new FrameHistory();
+  private lastScale = 0;
+  private lastTier: Tier = 'low'; // what Auto picked last (hysteresis); forgotten when the source size changes
+  private lastSrcKey = '';
+  private resolved: Resolved | null = null; // what the preset means right now, for the status
+  private aiFailed = false; // building the AI pipelines failed: stay on EASU until the settings change
+  private aiError: string | null = null; // the reason, shown in the popup status
 
-  destroyed = false;
-  starting = true;
-  suspended = false; // native video fullscreen
-  visible = true;
+  private phase: Phase = 'starting';
+  /** A frame has been drawn since start: until then the video stays visible (its poster or first frame) and the canvas hidden. */
+  private hasPicture = false;
+  private suspended = false; // native video fullscreen
+  private visible = true;
   /** When the GPU device was last lost (0 = never): a second loss soon after gives up instead of looping on a failing GPU. */
-  lastDeviceLoss = 0;
-  hdrAvailable = false;
-  toneModeOk = false;
-  encodeSrgb = false;
+  private lastDeviceLoss = 0;
+  private hdrAvailable = false;
+  private toneModeOk = false;
+  private encodeSrgb = false;
 
-  readonly pump: FramePump;
-  hdrProbeFails = 0;
-  lastFrameStamp = performance.now(); // when onFrame last ran (the watchdog re-arms the callback if it stops)
-  frames = 0;
-  fps = 0;
-  fpsStamp = performance.now();
+  private readonly pump: FramePump;
+  private hdrProbeFails = 0;
+  private lastFrameStamp = performance.now(); // when onFrame last ran (the watchdog re-arms the callback if it stops)
+  private frames = 0;
+  private fps = 0;
+  private fpsStamp = performance.now();
 
-  savedOpacity = '';
-  savedPriority = '';
-  videoHidden = false;
+  private savedOpacity = '';
+  private savedPriority = '';
+  private videoHidden = false;
 
-  lastVW = 0;
-  lastVH = 0;
-  cssW = 0; // video content-box size in CSS pixels
-  cssH = 0;
-  styleKey = '';
-  resyncPending = false;
-  placeStamp = 0;
-  hover = false; // pointer over a video with native controls
-  clipBottom = 0; // CSS px of canvas clipped to reveal native controls
-  readonly layout: Layout = emptyLayout({ x: 0, y: 0, w: 0, h: 0, u0: 0, v0: 0, u1: 1, v1: 1 });
+  private lastVW = 0;
+  private lastVH = 0;
+  private cssW = 0; // video content-box size in CSS pixels
+  private cssH = 0;
+  private styleKey = '';
+  private resyncPending = false;
+  private placeStamp = 0;
+  private hover = false; // pointer over a video with native controls
+  private clipBottom = 0; // CSS px of canvas clipped to reveal native controls
+  private readonly layout: Layout = emptyLayout({ x: 0, y: 0, w: 0, h: 0, u0: 0, v0: 0, u1: 1, v1: 1 });
 
-  sourceHdr = false;
+  private sourceHdr = false;
   // Native HDR (PQ / HLG) source: the browser already plays it as HDR, so the overlay steps aside (video shown, canvas hidden)
   // instead of upscaling the browser's tone-mapped SDR version of it.
-  sourceBypass = false;
-  sourceTransfer: string | null = null;
-  hdrProbeCount = 0;
-  hdrProbeSrc: string | undefined = undefined;
+  private sourceBypass = false;
+  private sourceTransfer: string | null = null;
+  private hdrProbeCount = 0;
+  private hdrProbeSrc: string | undefined = undefined;
 
-  resizeObserver: ResizeObserver | null = null;
-  intersectionObserver: IntersectionObserver | null = null;
-  styleObserver: MutationObserver | null = null;
+  private resizeObserver: ResizeObserver | null = null;
+  private intersectionObserver: IntersectionObserver | null = null;
+  private styleObserver: MutationObserver | null = null;
+
+  get destroyed(): boolean {
+    return this.phase === 'destroyed';
+  }
+
+  get starting(): boolean {
+    return this.phase === 'starting';
+  }
 
   constructor(video: HTMLVideoElement) {
     this.video = video;
@@ -113,7 +151,8 @@ export class Overlay {
       () => this.visible,
     );
     this.canvas = document.createElement('canvas');
-    this.canvas.setAttribute('data-uhdr', '1');
+    // '2': drawn by a copy that stops when a re-injected copy announces itself (the background tells such copies from older ones by it).
+    this.canvas.setAttribute('data-uhdr', '2');
   }
 
   // --- lifecycle ---------------------------------------------------------
@@ -150,7 +189,7 @@ export class Overlay {
       if (this.destroyed) return;
 
       this.attachObservers();
-      this.starting = false;
+      this.phase = 'running';
       this.updateControlsMode();
       this.updateLayout();
       this.writeUniforms();
@@ -169,8 +208,7 @@ export class Overlay {
     if (this.destroyed) return;
     const device = g.device;
     const ctx = this.ctx;
-    // Unreachable while not destroyed; the old code threw here (null.configure), which start() /
-    // onDeviceLost() turn into destroy(). Throw too, so the video is never left hidden.
+    // The context only goes away in destroy(), checked above; throwing makes the caller destroy the overlay, so the video is never left hidden.
     if (!ctx) throw new Error('canvas context missing');
 
     try {
@@ -219,12 +257,7 @@ export class Overlay {
     this.res?.destroy();
     this.res = null;
     this.res = new FrameResources(g, probe);
-    this.resetPrev = true;
-    this.resetStats = true;
-    this.cleanRanLast = false;
-    this.statsRanLast = false;
-    this.aiRanLast = false;
-    this.microRanLast = false;
+    this.hist.restart();
   }
 
   refreshHdrAvailable(): void {
@@ -282,7 +315,7 @@ export class Overlay {
       ['transform', cs.transform],
       ['transform-origin', origin],
       ['border-radius', cs.borderRadius],
-      ['display', cs.display === 'none' || this.sourceBypass ? 'none' : 'block'],
+      ['display', cs.display === 'none' || this.sourceBypass || !this.hasPicture ? 'none' : 'block'],
       ['visibility', cs.visibility === 'hidden' ? 'hidden' : 'visible'],
       ['clip-path', this.clipBottom > 0 ? `inset(0px 0px ${this.clipBottom}px 0px)` : 'none'],
     ];
@@ -424,8 +457,7 @@ export class Overlay {
   }
 
   onSeekedLike = (): void => {
-    this.resetPrev = true;
-    this.resetStats = true;
+    this.hist.restart();
     this.renderOnce();
   };
 
@@ -447,9 +479,10 @@ export class Overlay {
   updateControlsMode(): void {
     if (this.destroyed || this.starting || this.suspended || this.sourceBypass) return;
     const video = this.video;
-    const show = video.controls && (this.hover || video.paused);
-    const clip = show ? Math.min(CONTROLS_STRIP_PX, Math.floor(this.cssH)) : 0;
-    if (show) this.restoreVideo();
+    const controls = video.controls && (this.hover || video.paused);
+    const clip = controls ? Math.min(CONTROLS_STRIP_PX, Math.floor(this.cssH)) : 0;
+    // Until the first frame is drawn the canvas is hidden and the video shows its poster or first frame.
+    if (controls || !this.hasPicture) this.restoreVideo();
     else this.hideVideo();
     if (clip !== this.clipBottom) {
       this.clipBottom = clip;
@@ -503,7 +536,7 @@ export class Overlay {
 
   destroy(reason: string, permanent: boolean): void {
     if (this.destroyed) return;
-    this.destroyed = true;
+    this.phase = 'destroyed';
     const video = this.video;
     this.pump.cancel();
     this.detachObservers();
@@ -556,9 +589,9 @@ export class Overlay {
         sourceHdr: this.sourceHdr,
         hdrAvailable: this.hdrAvailable,
         canvasSrgbFallback: this.encodeSrgb,
-        resetPrev: this.resetPrev,
-        resetStats: this.resetStats,
-        statsDt: this.statsDt,
+        resetPrev: this.hist.resetPrev,
+        resetStats: this.hist.resetStats,
+        statsDt: this.hist.statsDt,
       },
       this.uniforms,
     );
@@ -593,8 +626,7 @@ export class Overlay {
     if (this.destroyed || this.starting) return;
     this.hdrProbeCount = 0;
     this.hdrProbeSrc = ''; // probe the new source's colour space on its first frame
-    this.resetPrev = true;
-    this.resetStats = true;
+    this.hist.restart();
     this.rearmFrameCallback();
     this.resyncPending = true; // redo placement and the canvas on the new video's first frame, once the site has laid it out
     this.renderOnce();
@@ -628,8 +660,7 @@ export class Overlay {
     console.warn('[Universal HDR] video frame callbacks stalled; re-arming');
     this.lastFrameStamp = performance.now();
     this.rearmFrameCallback();
-    this.resetPrev = true;
-    this.resetStats = true;
+    this.hist.restart();
     this.resync();
   }
 
@@ -671,18 +702,10 @@ export class Overlay {
     }
   }
 
-  /** No frame is drawn (paused drawing, offscreen, bypassed): the previous frame and the scene stats go stale, so the next frame starts fresh. */
-  private skipFrame(): void {
-    this.cleanRanLast = false;
-    this.statsRanLast = false;
-    this.aiRanLast = false;
-    this.microRanLast = false;
-  }
-
   draw(): void {
     if (this.destroyed || this.starting) return;
     if (this.suspended || !this.visible) {
-      this.skipFrame();
+      this.hist.skipped(); // the previous frame and the scene stats go stale
       return;
     }
     const video = this.video;
@@ -705,7 +728,7 @@ export class Overlay {
 
     this.detectSourceHdr(video);
     if (this.sourceBypass) {
-      this.skipFrame();
+      this.hist.skipped(); // the previous frame and the scene stats go stale
       return;
     }
 
@@ -778,13 +801,18 @@ export class Overlay {
 
     if (cleanActive) {
       res.cleanIdx = res.cleanIdx === 0 ? 1 : 0; // this frame's output becomes next frame's prev
-      this.resetPrev = false;
+      this.hist.resetPrev = false;
     }
-    if (adaptActive) this.resetStats = false;
-    this.cleanRanLast = cleanActive;
-    this.statsRanLast = adaptActive;
-    this.aiRanLast = up.kind === 'ai';
-    this.microRanLast = up.kind === 'micro';
+    if (adaptActive) this.hist.resetStats = false;
+    if (!this.hasPicture) {
+      this.hasPicture = true;
+      this.applyCanvasStyle();
+      this.updateControlsMode();
+    }
+    this.hist.cleanRan = cleanActive;
+    this.hist.statsRan = adaptActive;
+    this.hist.aiRan = up.kind === 'ai';
+    this.hist.microRan = up.kind === 'micro';
   }
 
   /**
@@ -799,18 +827,23 @@ export class Overlay {
       (u[U.ADAPTIVE] as number) > 0 && (u[U.HDR] as number) > 0.5 && (u[U.HDR_AVAILABLE] as number) > 0.5;
     if (cleanActive) {
       // Fresh textures hold no previous frame, and neither do kept ones after skipped frames.
-      if (res.ensureClean(video.videoWidth, video.videoHeight) || !this.cleanRanLast) this.resetPrev = true;
+      if (res.ensureClean(video.videoWidth, video.videoHeight) || !this.hist.cleanRan) this.hist.resetPrev = true;
     } else if (res.clean) {
       res.releaseClean();
     }
     if (adaptActive) {
-      if (!this.statsRanLast) this.resetStats = true;
+      if (!this.hist.statsRan) this.hist.resetStats = true;
       const t = performance.now();
-      this.statsDt = this.statsRanLast && this.statsStamp > 0 ? Math.min((t - this.statsStamp) / 1000, 0.25) : 0;
-      this.statsStamp = t;
+      this.hist.statsDt =
+        this.hist.statsRan && this.hist.statsStamp > 0 ? Math.min((t - this.hist.statsStamp) / 1000, 0.25) : 0;
+      this.hist.statsStamp = t;
     }
     // Re-upload when the reset flags changed or (adaptive on) every analysis, since the frame interval changes.
-    if (adaptActive || u[U.RESET_PREV] !== (this.resetPrev ? 1 : 0) || u[U.RESET_STATS] !== (this.resetStats ? 1 : 0))
+    if (
+      adaptActive ||
+      u[U.RESET_PREV] !== (this.hist.resetPrev ? 1 : 0) ||
+      u[U.RESET_STATS] !== (this.hist.resetStats ? 1 : 0)
+    )
       this.writeUniforms();
     return { cleanActive, adaptActive };
   }
@@ -925,7 +958,7 @@ export class Overlay {
       // frame (paused video: settings, resize, seek to the same time) keeps it and only redoes the resample and the final pass.
       // Clean-up writes a new texture every draw, so it never skips.
       const aiKey = `${up.model.id}|${video.videoWidth}x${video.videoHeight}|${video.currentTime}`;
-      if (cleanActive || !this.aiRanLast || !res.ai.ready || aiKey !== this.aiKey) {
+      if (cleanActive || !this.hist.aiRan || !res.ai.ready || aiKey !== this.hist.aiKey) {
         res.ai.encode(
           encoder,
           g,
@@ -937,7 +970,7 @@ export class Overlay {
           video.videoWidth,
           video.videoHeight,
         );
-        this.aiKey = aiKey;
+        this.hist.aiKey = aiKey;
       }
       res.ai.resample(encoder, g, up.ai, target, res.uniformBuffer, external, source);
       return;
@@ -1028,8 +1061,8 @@ export class Overlay {
     const r = this.resolved;
     const auto = state.settings.preset === 'auto';
     if (
-      this.aiRanLast ||
-      this.microRanLast ||
+      this.hist.aiRan ||
+      this.hist.microRan ||
       !r ||
       (r.upscaler === 'easu' && (auto || state.settings.preset === 'low'))
     )
@@ -1042,7 +1075,7 @@ export class Overlay {
 
   /** The status line for the upscaler (see upscalerStatus). */
   private upscalerLabel(): string {
-    return upscalerStatus(this.resolved, state.settings.preset, this.aiRanLast || this.microRanLast, !!this.aiError);
+    return upscalerStatus(this.resolved, state.settings.preset, this.hist.aiRan || this.hist.microRan, !!this.aiError);
   }
 
   status(): OverlayStatus {
@@ -1068,7 +1101,7 @@ export class Overlay {
       upscaler: this.upscalerLabel(),
       hdrOn: !!state.settings.hdr,
       vsrOn: !!state.settings.vsr,
-      tier: this.resolved && (this.aiRanLast || this.microRanLast) ? this.resolved.tier : 'low',
+      tier: this.resolved && (this.hist.aiRan || this.hist.microRan) ? this.resolved.tier : 'low',
       adaptive: this.uniforms[U.ADAPTIVE] as number,
       cleanup: this.uniforms[U.CLEANUP] as number,
       ...(this.res?.probe ? { probe: this.res.probe.values } : {}),

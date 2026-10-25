@@ -90,7 +90,12 @@ describe('runtime messages', () => {
   it('resolves the display of the sender window asynchronously', async () => {
     const { sync, reply } = send({ type: 'uhdr-get-display' }, { tab: { id: 11, windowId: 5 } });
     expect(sync).toBe(true);
-    expect(await reply).toEqual({ display: MAIN });
+    expect(await reply).toEqual({ display: MAIN, topHost: '' });
+    const fromPage = send(
+      { type: 'uhdr-get-display' },
+      { tab: { id: 11, windowId: 5, url: 'https://www.example.com/v' } },
+    );
+    expect(await fromPage.reply).toEqual({ display: MAIN, topHost: 'www.example.com' });
   });
 
   it('ignores unknown messages', () => {
@@ -206,6 +211,12 @@ describe('the companion app', () => {
   });
 });
 
+describe('start-up', () => {
+  it('asks every tab to report its badge again, since a restarted worker has none', async () => {
+    await vi.waitFor(() => expect(chrome.tabs.sendMessage).toHaveBeenCalledWith(11, { type: 'uhdr-report-badge' }));
+  });
+});
+
 describe('tabs and windows', () => {
   it("forgets a tab's frames when it navigates or closes, so an old frame's badge no longer counts", () => {
     const hdr = { kind: 'hdr', text: 'HDR' };
@@ -237,22 +248,26 @@ describe('tabs and windows', () => {
 });
 
 describe('install and update', () => {
-  it('the old-copy check looks for the old global or an unowned overlay canvas', async () => {
+  it('marks each frame as re-injected and finds the copies that cannot be taken over', async () => {
     chrome.runtime.onInstalled.fire({ reason: 'update' });
     await vi.waitFor(() => expect(chrome.scripting.executeScript).toHaveBeenCalled());
     const check = (chrome.scripting.executeScript.mock.calls[0]![0] as unknown as { func: () => boolean }).func;
-    const page = (loaded: boolean, owner: boolean, canvas: boolean) => {
+    /** A frame: the old global, the owner id of the 2026-10-18 copies on <html>, and the marker of the overlay canvas. */
+    const frame = (loaded: boolean, owner: boolean, canvas: '1' | '2' | null) => {
       vi.stubGlobal('window', { __uhdrLoaded: loaded });
       vi.stubGlobal('document', {
         documentElement: { hasAttribute: () => owner },
-        querySelector: () => (canvas ? {} : null),
+        querySelector: (sel: string) =>
+          canvas === '1' || (canvas === '2' && !sel.includes(':not([data-uhdr="2"])')) ? {} : null,
       });
       return check();
     };
-    expect(page(true, true, false)).toBe(true);
-    expect(page(false, false, true)).toBe(true);
-    expect(page(false, true, true)).toBe(false);
-    expect(page(false, false, false)).toBe(false);
+    expect(frame(true, false, null)).toBe(true); // the oldest copies
+    expect(frame(false, false, '1')).toBe(true); // an overlay of a copy without the takeover
+    expect(frame(false, true, '1')).toBe(false); // the 2026-10-18 copies take over by the owner id
+    expect(frame(false, false, '2')).toBe(false); // the current copies
+    expect(frame(false, false, null)).toBe(false);
+    expect((globalThis as { __uhdrReinjected?: boolean }).__uhdrReinjected).toBe(true);
   });
 
   it('injects the content script into open web pages without an old copy', async () => {

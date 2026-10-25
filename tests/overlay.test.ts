@@ -6,6 +6,7 @@ import { fakeDevice, fakeGpu, pipelineName } from './fakegpu';
 import type { FakeDevice } from './fakegpu';
 import type { GpuState } from '../src/content/gpu';
 import { MICRO_MODEL, aiShape } from '../src/content/aimath';
+import { U } from '../src/content/uniforms';
 import type { AiModel } from '../src/content/aimath';
 
 const gpu = vi.hoisted(() => ({
@@ -148,6 +149,20 @@ afterEach(() => {
 });
 
 describe('start', () => {
+  it('leaves the video (its poster) showing and the canvas hidden until the first frame is drawn', async () => {
+    const v = makeVideo();
+    v.set({ readyState: 1 }); // metadata only: nothing to draw yet
+    const { ov } = await startOverlay(v);
+    expect(fd.frames).toHaveLength(0);
+    expect(v.style.getPropertyValue('opacity')).toBe('');
+    expect(ov.canvas.style.display).toBe('none');
+    v.set({ readyState: 4 });
+    v.frame();
+    expect(fd.frames).toHaveLength(1);
+    expect(v.style.getPropertyValue('opacity')).toBe('0');
+    expect(ov.canvas.style.display).toBe('block');
+  });
+
   it('puts the canvas after the video, hides the video and draws a frame', async () => {
     const { ov, v } = await startOverlay();
     expect(v.nextSibling).toBe(ov.canvas);
@@ -292,11 +307,11 @@ describe('frames', () => {
   });
 
   it('clears the canvas when the picture lands outside it', async () => {
-    const { ov } = await startOverlay();
-    ov.layout.w = 0;
-    ov.lastVW = 320;
-    ov.lastVH = 180;
-    ov.renderOnce();
+    const { v } = await startOverlay();
+    v.style.objectFit = 'none';
+    v.style.objectPosition = '5000px 0px';
+    v.set({ videoWidth: 321 }); // a new intrinsic size makes the frame lay the picture out again
+    v.frame();
     expect(fd.frames.at(-1)!.map((p) => p.target)).toEqual(['canvas']);
     expect(fd.frames.at(-1)![0]!.draws).toBe(0);
   });
@@ -426,11 +441,14 @@ describe('the video element', () => {
   });
 
   it('a new source starts from fresh per-video state and re-arms the frame callback', async () => {
-    const { ov, v } = await startOverlay();
-    ov.resetPrev = false;
+    setStoredSettings({ preset: 'low', powerSource: 'plugged', cleanup: 0.5, adaptive: 0 });
+    const { v } = await startOverlay();
+    const resetPrev = () => (fd.writes.at(-1)!.data as Float32Array)[U.RESET_PREV];
+    v.frame();
+    expect(resetPrev()).toBe(0); // the clean-up has a previous frame now
     const calls = v.rvfc.mock.calls.length;
     v.dispatchEvent(new Event('loadstart'));
-    expect(ov.resetPrev).toBe(true);
+    expect(resetPrev()).toBe(1);
     expect(v.rvfc.mock.calls.length).toBeGreaterThan(calls);
   });
 
@@ -540,7 +558,6 @@ describe('device loss', () => {
     const first = fd;
     freshGpu();
     ov.onDeviceLost();
-    expect(ov.res).toBeNull();
     await Promise.resolve();
     await Promise.resolve();
     expect(first.live()).toEqual([]);

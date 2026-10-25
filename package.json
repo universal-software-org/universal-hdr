@@ -16,7 +16,7 @@
     "package": "wxt zip",
     "package:sideload": "UHDR_SIDELOAD=1 wxt zip",
     "package:firefox": "wxt zip -b firefox --mv3",
-    "check": "npm run format:check && npm run typecheck && npm run lint && npm run coverage && npm run build && playwright test",
+    "check": "npm run format:check && npm run typecheck && npm run lint && npm run coverage && playwright test",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "lint": "oxlint --type-aware --deny-warnings",

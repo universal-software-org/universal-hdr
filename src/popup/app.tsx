@@ -26,7 +26,7 @@ import { followBattery, hasBatteryApi, onBattery, powerOfAc, resolvePower } from
 import type { PagePower, PowerState } from '../shared/power';
 import { REMEMBERED_DISPLAYS_KEY, matchCompanionDisplay, parseRememberedDisplays } from '../shared/companion';
 import type { CompanionDisplay, CompanionState, CompanionStatus } from '../shared/companion';
-import type { DisplayRef, ProfileKey, RuntimeMessage, Settings, StatusFrame } from '../shared/types';
+import type { DisplayRef, ProfileKey, RuntimeMessage, RuntimeReplies, Settings, StatusFrame } from '../shared/types';
 import { SLIDERS, powerLines, statusBlocks } from './status';
 import type { SliderKey, StatusBlock } from './status';
 import { PopupView } from './view';
@@ -80,15 +80,12 @@ function queryDisplay(windowId: number | undefined): Promise<DisplayRef | null> 
   return new Promise((resolve) => {
     try {
       const msg: RuntimeMessage = { type: 'uhdr-get-display', ...(windowId !== undefined ? { windowId } : {}) };
-      chrome.runtime.sendMessage(
-        msg,
-        (res: { display?: { id: string | number; name?: string; isPrimary?: boolean } | null } | undefined) => {
-          void chrome.runtime.lastError; // no background worker / permission denied
-          const d = res && res.display;
-          if (!d) return resolve(null);
-          resolve({ id: d.id, name: d.name || '', ...(d.isPrimary ? { detail: 'primary', isPrimary: true } : {}) });
-        },
-      );
+      chrome.runtime.sendMessage(msg, (res: RuntimeReplies['uhdr-get-display'] | undefined) => {
+        void chrome.runtime.lastError; // no background worker / permission denied
+        const d = res && res.display;
+        if (!d) return resolve(null);
+        resolve({ id: d.id, name: d.name || '', ...(d.isPrimary ? { detail: 'primary', isPrimary: true } : {}) });
+      });
     } catch {
       resolve(null);
     }
@@ -236,7 +233,7 @@ function Popup({ loaded }: { loaded: Loaded }) {
 
   const askCompanion = async (): Promise<void> => {
     try {
-      const res: RuntimeMessage | undefined = await chrome.runtime.sendMessage({
+      const res: RuntimeReplies['uhdr-get-companion'] | undefined = await chrome.runtime.sendMessage({
         type: 'uhdr-get-companion',
       } satisfies RuntimeMessage);
       if (res?.type === 'uhdr-companion') applyCompanion(res);

@@ -7,6 +7,7 @@ const scanner = vi.hoisted(() => ({
   destroyAll: vi.fn(),
   onMutations: vi.fn(),
   scan: vi.fn(),
+  stopScanner: vi.fn(),
   watchShadowRoots: vi.fn(),
 }));
 vi.mock('../src/content/scanner', () => scanner);
@@ -21,7 +22,7 @@ const event = () => {
 
 function fakeChrome(stored: Record<string, unknown>) {
   const answers: Record<string, unknown> = {
-    'uhdr-get-display': { display: { id: 9, name: 'Side' } },
+    'uhdr-get-display': { display: { id: 9, name: 'Side' }, topHost: 'top.example' },
     'uhdr-get-companion': undefined,
   };
   return {
@@ -62,8 +63,8 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
-  document.documentElement.removeAttribute('data-uhdr-owner');
   globalThis.__uhdrStatus = undefined;
+  globalThis.__uhdrReinjected = undefined;
 });
 
 describe('startContent', () => {
@@ -94,15 +95,59 @@ describe('startContent', () => {
     expect(scanner.scan).toHaveBeenCalledOnce();
   });
 
-  it('hands over to a newer copy in the same page', async () => {
+  it('a re-injected copy takes over from the orphaned one, which stops scanning and watching videos', async () => {
     await start(true);
+    const oldChrome = chrome;
     vi.resetModules();
+    chrome = fakeChrome({ uhdr: { enabled: true } });
+    vi.stubGlobal('chrome', chrome);
+    oldChrome.runtime.id = undefined; // the old copy's extension context is gone
+    // The copies of 2026-10-18 stop when they see another owner id on <html> during the announcement.
+    let ownerDuringAnnouncement: string | null = null;
+    window.addEventListener('uhdr-takeover', () => {
+      ownerDuringAnnouncement = document.documentElement.getAttribute('data-uhdr-owner');
+    });
+    globalThis.__uhdrReinjected = true;
     await start(true);
     expect(scanner.destroyAll).toHaveBeenCalledWith('replaced by a newer copy');
+    expect(scanner.stopScanner).toHaveBeenCalledOnce();
+    expect(ownerDuringAnnouncement).toMatch(/^[a-z0-9]+$/);
+    expect(document.documentElement.hasAttribute('data-uhdr-owner')).toBe(false);
+  });
+
+  it('an ordinary page load announces nothing, and an announcement cannot stop a working copy', async () => {
+    const heard = vi.fn();
+    window.addEventListener('uhdr-takeover', heard);
+    await start(true);
+    expect(heard).not.toHaveBeenCalled();
+    expect(document.documentElement.hasAttribute('data-uhdr-owner')).toBe(false);
+    window.dispatchEvent(new Event('uhdr-takeover')); // a page pretending to be a newer copy
+    expect(scanner.destroyAll).not.toHaveBeenCalled();
+    expect(scanner.stopScanner).not.toHaveBeenCalled();
+    window.removeEventListener('uhdr-takeover', heard);
   });
 });
 
 describe('updates from the extension', () => {
+  it('reports its badge again when a restarted background asks', async () => {
+    chrome = fakeChrome({ uhdr: { enabled: false } });
+    vi.stubGlobal('chrome', chrome);
+    await start(true);
+    await vi.advanceTimersByTimeAsync(2000);
+    const badges = () => chrome.runtime.sendMessage.mock.calls.filter(([m]) => m.type === 'uhdr-badge');
+    expect(badges()).toHaveLength(1); // 'OFF', sent once
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(badges()).toHaveLength(1); // unchanged: not sent again
+    chrome.runtime.onMessage.fire({ type: 'uhdr-report-badge' });
+    expect(badges()).toHaveLength(2);
+    expect(badges()[1]![0]).toEqual({ type: 'uhdr-badge', badge: { kind: 'off', text: 'OFF' } });
+  });
+
+  it("takes the top page's host from the background, for frames that cannot read their ancestors", async () => {
+    const state = await start(true);
+    expect(state.topHost).toBe('top.example');
+  });
+
   it('applies changed settings from local storage only', async () => {
     const state = await start(true);
     scanner.applyAllSettings.mockClear();

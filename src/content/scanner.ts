@@ -14,23 +14,28 @@ function eligible(video: HTMLVideoElement): boolean {
   return w >= MIN_W && h >= MIN_H;
 }
 
+/** Set by stopScanner: this copy of the content script has stopped, so nothing may start an overlay any more. */
+let stopped = false;
+/** The listeners on videos that are waiting to become eligible, so stopScanner can remove them. */
+const waiting = new Set<AbortController>();
+
 export function consider(video: Element): void {
-  if (!isActive()) return;
+  if (stopped || !isActive()) return;
   if (!(video instanceof HTMLVideoElement)) return;
   if (overlayByVideo.has(video) || failedVideos.has(video)) return;
   if (!eligible(video)) {
     if (!watching.has(video)) {
       watching.add(video);
+      const listeners = new AbortController();
+      waiting.add(listeners);
       const recheck = (): void => {
-        video.removeEventListener('loadedmetadata', recheck);
-        video.removeEventListener('resize', recheck);
-        video.removeEventListener('playing', recheck);
+        listeners.abort();
+        waiting.delete(listeners);
         watching.delete(video);
         consider(video);
       };
-      video.addEventListener('loadedmetadata', recheck, { once: true });
-      video.addEventListener('resize', recheck, { once: true });
-      video.addEventListener('playing', recheck, { once: true });
+      for (const type of ['loadedmetadata', 'resize', 'playing'])
+        video.addEventListener(type, recheck, { signal: listeners.signal });
     }
     return;
   }
@@ -79,6 +84,7 @@ function collectVideos(): HTMLVideoElement[] {
 }
 
 export function scan(): void {
+  if (stopped) return;
   for (const ov of Array.from(overlays)) {
     if (!ov.video.isConnected) ov.destroy('video removed', false);
     else {
@@ -90,8 +96,17 @@ export function scan(): void {
   for (const v of collectVideos()) consider(v);
 }
 
-/** Forgets the shadow roots and starts the walk count over (tests). */
-export function resetShadowRoots(): void {
+/** This copy of the content script stops for good: no more scans, and the videos waiting to become eligible are no longer watched. */
+export function stopScanner(): void {
+  stopped = true;
+  for (const listeners of waiting) listeners.abort();
+  waiting.clear();
+}
+
+/** Back to the state of a fresh content script (tests). */
+export function resetScanner(): void {
+  stopped = false;
+  wasActive = false;
   shadowRoots.clear();
   scans = 0;
   observeRoot = null;
@@ -102,6 +117,7 @@ export function destroyAll(reason: string): void {
 }
 
 export function onMutations(records: MutationRecord[]): void {
+  if (stopped) return;
   let removed = false;
   for (const m of records) {
     if (m.removedNodes.length) removed = true;
@@ -121,11 +137,21 @@ export function onMutations(records: MutationRecord[]): void {
 
 // --- Settings sync -----------------------------------------------------------------
 
+/** Whether the extension was on for this page at the last applyAllSettings. */
+let wasActive = false;
+
+/**
+ * Brings every overlay up to date with the settings in `state`. Turning off removes the overlays, turning (back) on looks for videos; any other
+ * change only re-applies the settings (a slider drag changes them many times a second, which must not rescan the page each time).
+ */
 export function applyAllSettings(): void {
-  if (!isActive()) {
+  const active = isActive();
+  const activated = active && !wasActive;
+  wasActive = active;
+  if (!active) {
     destroyAll('disabled');
     return;
   }
   for (const ov of Array.from(overlays)) ov.applySettings();
-  scan();
+  if (activated) scan();
 }

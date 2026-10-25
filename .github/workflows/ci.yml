@@ -4,6 +4,9 @@ on:
   push:
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   extension:
     runs-on: ubuntu-latest
@@ -17,9 +20,8 @@ jobs:
       - run: npm run format:check
       - run: npm run typecheck
       - run: npm run lint
-      # Includes tests/build.test.ts, which builds the Chrome and Firefox packages.
+      # Includes tests/build.test.ts, which builds the Chrome and Firefox packages (so there is no separate build step).
       - run: npm run coverage
-      - run: npm run build
       - uses: actions/upload-artifact@v4
         with:
           name: lcov

@@ -2,8 +2,10 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 // Types shared by the content script (producer), popup (consumer) and background worker.
+import type { Badge } from './badge';
 import type { CompanionState, CompanionStatus } from './companion';
 import type { PagePower, PowerSource } from './power';
+import type { PROFILE_KEYS } from './settings';
 
 export type Encoding = 'auto' | 'srgb' | 'linear';
 /** Upscaling quality: 'auto' picks from the upscale factor, the video's pixel rate and the power state; 'low' is plain EASU, 'lite' is the one-pass MicroSR kernel predictor in place of EASU, 'medium' / 'high' / 'max' run a neural net. */
@@ -35,21 +37,8 @@ export interface Settings {
   profiles: Record<string, Profile>;
 }
 
-export type ProfileKey =
-  | 'paperWhite'
-  | 'peakNits'
-  | 'peakAuto'
-  | 'hdrStrength'
-  | 'saturation'
-  | 'blackFloor'
-  | 'shadowGamma'
-  | 'sharpness'
-  | 'adaptive'
-  | 'cleanup'
-  | 'hdr'
-  | 'vsr'
-  | 'encoding'
-  | 'preset';
+/** A setting a display profile can override: one list, PROFILE_KEYS in settings.ts. */
+export type ProfileKey = (typeof PROFILE_KEYS)[number];
 
 export type ProfileValues = Partial<Pick<Settings, ProfileKey>>;
 
@@ -83,7 +72,16 @@ export type RuntimeMessage =
   | { type: 'uhdr-companion'; state: CompanionState | null; status: CompanionStatus; detail?: string }
   | { type: 'uhdr-get-display'; windowId?: number }
   | { type: 'uhdr-display'; display: ResolvedDisplay | DisplayRef | null }
-  | { type: 'uhdr-badge'; badge: { kind: 'hdr' | 'sdr' | 'bypass' | 'off' | 'error'; text: string } | null };
+  | { type: 'uhdr-badge'; badge: Badge | null }
+  /** From a (re)started background worker: its badge map is empty, so every frame reports its badge again. */
+  | { type: 'uhdr-report-badge' };
+
+/** What the background answers to each request; the other messages get no answer. */
+export interface RuntimeReplies {
+  'uhdr-get-companion': Extract<RuntimeMessage, { type: 'uhdr-companion' }>;
+  /** `topHost` is the host name of the sender tab's page ('' for the popup), for a frame that cannot read its ancestors' origins. */
+  'uhdr-get-display': { display: ResolvedDisplay | null; topHost: string };
+}
 
 export interface GpuInfo {
   vendor: string;

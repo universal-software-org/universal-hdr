@@ -85,6 +85,34 @@ async function openPage(): Promise<Page> {
   return page;
 }
 
+/** chrome://gpu's feature status and GPU process log, as text: what the browser could not set up on this machine. */
+async function gpuReport(): Promise<string> {
+  const page = await context.newPage();
+  try {
+    await page.goto('chrome://gpu');
+    await page.waitForTimeout(1000); // the page fills itself in
+    const text = await page.evaluate(() => {
+      const walk = (n: Node): string =>
+        (n instanceof Element && n.shadowRoot ? walk(n.shadowRoot) : '') +
+        [...n.childNodes].map((c) => (c.nodeType === Node.TEXT_NODE ? c.textContent : walk(c))).join(' ');
+      return walk(document.body).replace(/\s+/g, ' ');
+    });
+    const between = (from: string, to: string): string => {
+      const i = text.indexOf(from);
+      if (i < 0) return '';
+      const j = text.indexOf(to, i);
+      return text.slice(i, j < 0 ? i + 2000 : j).slice(0, 2000);
+    };
+    return [
+      between('Graphics Feature Status', 'Version Information'),
+      between('Problems Detected', 'Version Information'),
+      between('Log Messages', 'Download'),
+    ].join('\n');
+  } finally {
+    await page.close();
+  }
+}
+
 /** Waits until one overlay runs with the popup's upscaler label `upscaler`, then returns its status. */
 async function running(upscaler: string) {
   try {
@@ -94,9 +122,11 @@ async function running(upscaler: string) {
   } catch (err) {
     // The page's own account (WebGPU support, the GPU error, failed videos) says why no overlay ran, which the poll alone does not.
     const s = await status().catch((e: unknown) => String(e));
-    throw new Error(`${err instanceof Error ? err.message : String(err)}\nstatus: ${JSON.stringify(s, null, 2)}`, {
-      cause: err,
-    });
+    const gpu = await gpuReport().catch((e: unknown) => String(e));
+    throw new Error(
+      `${err instanceof Error ? err.message : String(err)}\nstatus: ${JSON.stringify(s, null, 2)}\nchrome://gpu: ${gpu}`,
+      { cause: err },
+    );
   }
   return (await status())!.overlays[0]!;
 }

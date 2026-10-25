@@ -1,7 +1,7 @@
 // This Source Code Form is subject to the terms of the Mozilla Public
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
-import WGSL from 'virtual:wgsl';
+import { loadAssets } from './assets';
 import { errMessage } from '../shared/errors';
 import type { GpuInfo } from '../shared/types';
 import { createAiGpu } from './ai';
@@ -46,6 +46,8 @@ export interface GpuState {
 // GPU singleton (one per frame)
 let gpuPromise: Promise<GpuState> | null = null;
 let gpuState: GpuState | null = null; // resolved singleton
+/** Devices whose `lost` has resolved: one lost while the pipelines were still being built must not become the singleton. */
+const lostDevices = new WeakSet<GPUDevice>();
 let gpuErrorMsg: string | null = null;
 let adapterInfoCache: GpuInfo | null = null;
 
@@ -89,6 +91,15 @@ async function createGPU(): Promise<GpuState> {
 
   const wantTiming = timingRequested() && adapter.features.has('timestamp-query');
   const device = await adapter.requestDevice(wantTiming ? { requiredFeatures: ['timestamp-query'] } : undefined);
+  // Watched from the start: building the pipelines can succeed on a device that is already lost.
+  void device.lost.then((lostInfo) => {
+    lostDevices.add(device);
+    if (gpuState?.device !== device) return; // still being set up: getGPU sees lostDevices and fails instead
+    gpuState = null;
+    gpuPromise = null;
+    console.warn('[Universal HDR] GPU device lost:', lostInfo && lostInfo.message);
+    for (const ov of Array.from(overlays)) ov.onDeviceLost();
+  });
   let errorLogs = 0;
   device.addEventListener('uncapturederror', (ev) => {
     if (errorLogs >= MAX_GPU_ERROR_LOGS) return;
@@ -96,7 +107,7 @@ async function createGPU(): Promise<GpuState> {
     console.warn('[Universal HDR] WebGPU error:', ev.error && ev.error.message);
   });
 
-  const module = device.createShaderModule({ label: 'uhdr', code: WGSL });
+  const module = device.createShaderModule({ label: 'uhdr', code: (await loadAssets()).wgsl });
   const compilation = await module.getCompilationInfo();
   const errors = compilation.messages.filter((m) => m.type === 'error');
   if (errors.length) {
@@ -233,34 +244,24 @@ async function createGPU(): Promise<GpuState> {
     toneLutPipeline,
   };
 
-  void device.lost.then((lostInfo) => {
-    if (gpuState === g) {
-      gpuState = null;
-      gpuPromise = null;
-      console.warn('[Universal HDR] GPU device lost:', lostInfo && lostInfo.message);
-      for (const ov of Array.from(overlays)) ov.onDeviceLost();
-    }
-  });
-
   return g;
 }
 
 export function getGPU(): Promise<GpuState> {
   if (gpuState) return Promise.resolve(gpuState);
-  if (!gpuPromise) {
-    gpuPromise = createGPU().then(
-      (g) => {
-        gpuState = g;
-        gpuErrorMsg = null;
-        return g;
-      },
-      (err: unknown) => {
-        gpuPromise = null;
-        gpuErrorMsg = errMessage(err);
-        throw err;
-      },
-    );
-  }
+  gpuPromise ??= (async () => {
+    try {
+      const g = await createGPU();
+      if (lostDevices.has(g.device)) throw new Error('GPU device lost during setup');
+      gpuState = g;
+      gpuErrorMsg = null;
+      return g;
+    } catch (err) {
+      gpuPromise = null; // the next call tries again
+      gpuErrorMsg = errMessage(err);
+      throw err;
+    }
+  })();
   return gpuPromise;
 }
 

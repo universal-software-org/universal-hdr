@@ -73,6 +73,8 @@ export type RuntimeMessage =
   | { type: 'uhdr-get-display'; windowId?: number }
   | { type: 'uhdr-display'; display: ResolvedDisplay | DisplayRef | null }
   | { type: 'uhdr-badge'; badge: Badge | null }
+  /** From a frame setting up its GPU: the shaders and weights, which are kept out of the content script (src/content/assets.ts). */
+  | { type: 'uhdr-get-assets' }
   /** From a (re)started background worker: its badge map is empty, so every frame reports its badge again. */
   | { type: 'uhdr-report-badge' };
 
@@ -81,6 +83,8 @@ export interface RuntimeReplies {
   'uhdr-get-companion': Extract<RuntimeMessage, { type: 'uhdr-companion' }>;
   /** `topHost` is the host name of the sender tab's page ('' for the popup), for a frame that cannot read its ancestors' origins. */
   'uhdr-get-display': { display: ResolvedDisplay | null; topHost: string };
+  /** The WGSL source, and the base64 weight blob of every network by model id. */
+  'uhdr-get-assets': { wgsl: string; weights: Readonly<Record<string, string>> };
 }
 
 export interface GpuInfo {

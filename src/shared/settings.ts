@@ -100,17 +100,18 @@ type Id = string | number | null | undefined;
 
 /** Merges stored settings over DEFAULTS, replacing invalid values with the default (see validValue). Never aliases DEFAULTS' containers. */
 export function mergeSettings(raw: unknown): Settings {
-  const stored = raw && typeof raw === 'object' ? (raw as Partial<Settings>) : {};
-  const s: Settings = { ...DEFAULTS, ...stored };
+  const stored = (raw && typeof raw === 'object' ? raw : {}) as Partial<Record<keyof Settings, unknown>>;
+  const s: Settings = { ...DEFAULTS, disabledSites: [], profiles: {} }; // only known keys: anything else stored is dropped
   const fields = s as unknown as Record<string, unknown>; // keyed writes across heterogeneous fields
   for (const k of Object.keys(DEFAULTS) as (keyof Settings)[]) {
     if (k === 'disabledSites' || k === 'profiles') continue;
-    const v = validValue(k, s[k]);
-    fields[k] = v === undefined ? DEFAULTS[k] : v;
+    const v = validValue(k, stored[k]);
+    if (v !== undefined) fields[k] = v;
   }
-  s.disabledSites = Array.isArray(s.disabledSites) ? s.disabledSites.filter((h) => typeof h === 'string') : [];
-  if (!s.profiles || typeof s.profiles !== 'object' || Array.isArray(s.profiles)) s.profiles = {};
-  else if (s.profiles === DEFAULTS.profiles) s.profiles = {};
+  if (Array.isArray(stored.disabledSites)) s.disabledSites = stored.disabledSites.filter((h) => typeof h === 'string');
+  const profiles = stored.profiles;
+  if (profiles && typeof profiles === 'object' && !Array.isArray(profiles))
+    s.profiles = profiles as Settings['profiles'];
   return s;
 }
 
@@ -165,7 +166,8 @@ export function isProfileActive(s: Settings, display: DisplayRef | null): boolea
 /** Effective value as the content script would resolve it ('enabled' is always global). */
 export function getValue<K extends keyof Settings>(s: Settings, display: DisplayRef | null, key: K): Settings[K] {
   if (key !== 'enabled' && isProfileActive(s, display)) {
-    const v = (currentProfile(s, display)?.values as Record<string, unknown> | undefined)?.[key];
+    const raw = (currentProfile(s, display)?.values as Record<string, unknown> | undefined)?.[key];
+    const v = validValue(key, raw); // as the content script reads it (validProfileValues)
     if (v !== undefined) return v as Settings[K]; // profile values are keyed by the same names
   }
   return s[key];

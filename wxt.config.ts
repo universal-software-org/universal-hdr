@@ -2,8 +2,8 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 // Builds the extension into .output/<browser>-mv3/ (load .output/chrome-mv3 unpacked in chrome://extensions).
-// Entrypoints are in src/entrypoints/; the WGSL and the AI weights are embedded in the content script via the
-// virtual:wgsl / virtual:ai-weights modules (scripts/assets.mjs).
+// Entrypoints are in src/entrypoints/; the WGSL and the AI weights are embedded in the background worker via the
+// virtual:wgsl / virtual:ai-weights modules (scripts/assets.mjs), which sends them to the content script on request.
 // UHDR_SIDELOAD=1 adds static/sideload-key.pub as the manifest "key" so unpacked installs get a stable extension ID (a
 // sideloaded copy then replaces the previous one and keeps its saved settings). Never ship that build to the Web Store.
 // `-b firefox --mv3` drops the Chrome-only keys and adds the gecko id (Firefox 141+, WebGPU required); WXT turns the

@@ -1,7 +1,7 @@
 // This Source Code Form is subject to the terms of the Mozilla Public
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// The build-time assets embedded in the content script (wxt.config.ts) and in tools/ai-browser-check.
+// The build-time assets embedded in the background worker (wxt.config.ts) and in tools/ai-browser-check.
 // The WGSL is shared/prelude_web.wgsl followed by shared/shaders.wgsl (web prelude first).
 import fs from 'node:fs';
 import path from 'node:path';

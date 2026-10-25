@@ -6,7 +6,7 @@
 // bicubic base for residual networks); `fs_easu_ai` then resamples that and swaps it into the normal upscale (chroma is kept).
 // See shared/shaders.wgsl (fs_ai_*) for the networks. Pipelines are per network shape; switching between models of one shape only
 // rewrites the weights buffer.
-import WEIGHTS from 'virtual:ai-weights';
+import { loadedAssets } from './assets';
 import { AI_MAX_VEC4S, aiGroups, aiShape, decodeWeights } from './aimath';
 import type { AiModel } from './aimath';
 import type { GpuState } from './gpu';
@@ -33,7 +33,7 @@ export interface AiGpu {
 }
 
 function weightsOf(model: AiModel): Float32Array {
-  const b64 = WEIGHTS[model.id];
+  const b64 = loadedAssets().weights[model.id];
   if (!b64) throw new Error(`AI weights for ${model.id} are not bundled`);
   return decodeWeights(b64, model);
 }

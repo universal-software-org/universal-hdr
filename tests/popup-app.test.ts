@@ -18,6 +18,11 @@ let companionRes: Record<string, unknown>;
 let saveError: string | undefined;
 /** Whether chrome.permissions.request grants what it is asked for. */
 let grantRequests: boolean;
+type StorageListener = (changes: Record<string, { newValue?: unknown }>, area: string) => void;
+let storageListeners: StorageListener[];
+/** A change to local storage, as chrome.storage.onChanged reports it (to every listener, for our own writes too). */
+const storageChange = (key: string, newValue: unknown): void =>
+  storageListeners.forEach((l) => l({ [key]: { newValue } }, 'local'));
 
 beforeEach(() => {
   stored = { [SETTINGS_KEY]: { hdr: false } };
@@ -29,6 +34,7 @@ beforeEach(() => {
   permissions = new Set(['nativeMessaging']);
   executeScript = vi.fn(async () => [{ result: null }]);
   listeners = [];
+  storageListeners = [];
   const runtime = {
     onMessage: {
       addListener: (cb: (msg: unknown) => void) => listeners.push(cb),
@@ -56,7 +62,12 @@ beforeEach(() => {
           else saved.push(structuredClone(v));
           cb?.();
           runtime.lastError = undefined;
+          if (!saveError) for (const [key, value] of Object.entries(v)) storageChange(key, structuredClone(value));
         }),
+      },
+      onChanged: {
+        addListener: (l: StorageListener) => storageListeners.push(l),
+        removeListener: (l: StorageListener) => storageListeners.splice(storageListeners.indexOf(l), 1),
       },
     },
     tabs: { query: vi.fn(async () => [{ id: 5, url: 'https://example.com/watch' }]) },
@@ -114,6 +125,17 @@ describe('popup app', () => {
     expect($<HTMLInputElement>(root, 'vsr').checked).toBe(true);
     expect($(root, 'siteLabel').textContent).toBe('Disable on example.com');
     expect($(root, 'aboutVersion').textContent).toBe('v1.2.3');
+  });
+
+  it('takes over settings changed elsewhere (another popup), and stops listening once closed', async () => {
+    const root = await mount();
+    expect($<HTMLInputElement>(root, 'hdr').checked).toBe(false);
+    storageChange(SETTINGS_KEY, { hdr: true, saturation: 1.2 });
+    await vi.waitFor(() => expect($<HTMLInputElement>(root, 'hdr').checked).toBe(true));
+    choose(root, 'vsr', false); // our next save carries the other popup's change
+    await vi.waitFor(() => expect(lastSaved()).toMatchObject({ hdr: true, saturation: 1.2, vsr: false }));
+    render(null, root);
+    await vi.waitFor(() => expect(storageListeners).toEqual([]));
   });
 
   it('saves a change at once and draws it', async () => {

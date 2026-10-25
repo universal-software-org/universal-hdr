@@ -12,8 +12,11 @@ export interface Badge {
   text: string;
 }
 
-/** Shown first when frames of one tab disagree. */
-const PRIORITY: readonly BadgeKind[] = ['error', 'hdr', 'sdr', 'bypass', 'off'];
+/**
+ * Shown first when frames of one tab disagree: a working overlay wins over another frame's failure (a broken player in an ad iframe must not
+ * turn a tab red whose main video runs fine), a failure over nothing working.
+ */
+const PRIORITY: readonly BadgeKind[] = ['hdr', 'sdr', 'bypass', 'error', 'off'];
 
 export const BADGE_STYLE: Readonly<Record<BadgeKind, { color: string; textColor: string }>> = {
   hdr: { color: '#2e7d32', textColor: '#ffffff' }, // overlay running, HDR output active

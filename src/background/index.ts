@@ -5,6 +5,8 @@
 // can apply a per-monitor settings profile. Content scripts cannot use
 // chrome.system.display themselves. All listeners are registered at top level so the
 // MV3 service worker is woken for them; startBackground() (called from src/entrypoints/background.ts) does the rest.
+import WGSL from 'virtual:wgsl';
+import WEIGHTS from 'virtual:ai-weights';
 import type { ResolvedDisplay, RuntimeMessage, RuntimeReplies } from '../shared/types';
 import { TabBadges } from './badge';
 import { REMEMBERED_DISPLAYS_KEY } from '../shared/companion';
@@ -145,6 +147,10 @@ chrome.permissions.onRemoved.addListener((p) => {
 });
 
 chrome.runtime.onMessage.addListener((msg: RuntimeMessage | null | undefined, sender, sendResponse) => {
+  if (msg && msg.type === 'uhdr-get-assets') {
+    sendResponse({ wgsl: WGSL, weights: WEIGHTS } satisfies RuntimeReplies['uhdr-get-assets']);
+    return false;
+  }
   if (msg && msg.type === 'uhdr-get-companion') {
     sendResponse(companionMessage() satisfies RuntimeReplies['uhdr-get-companion']);
     return false;

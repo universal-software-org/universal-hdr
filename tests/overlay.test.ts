@@ -7,6 +7,8 @@ import type { FakeDevice } from './fakegpu';
 import type { GpuState } from '../src/content/gpu';
 import { MICRO_MODEL, aiShape } from '../src/content/aimath';
 import { U } from '../src/content/uniforms';
+import { provideAssets } from '../src/content/assets';
+import WEIGHTS from 'virtual:ai-weights';
 import type { AiModel } from '../src/content/aimath';
 
 const gpu = vi.hoisted(() => ({
@@ -114,6 +116,8 @@ async function startOverlay(v = makeVideo()) {
 
 /** The pipelines of the last submitted frame, in pass order. */
 const lastFrame = (): string[] => (fd.frames.at(-1) ?? []).map(pipelineName);
+
+provideAssets({ wgsl: '', weights: WEIGHTS }); // what the background sends (the AI layers upload the real weights)
 
 beforeEach(() => {
   freshGpu();

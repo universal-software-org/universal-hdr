@@ -90,8 +90,8 @@ describe('mergeSettings', () => {
     expect(s.enabled).toBe(false);
     expect(s.paperWhite).toBe(203);
   });
-  it('keeps unknown keys (spread semantics of the old code)', () => {
-    expect((mergeSettings({ foo: 1 }) as unknown as Record<string, unknown>).foo).toBe(1);
+  it('drops unknown keys, so they are not written back', () => {
+    expect(Object.keys(mergeSettings({ foo: 1, hdr: false })).sort()).toEqual(Object.keys(DEFAULTS).sort());
   });
   it.each([null, 'a', 7, {}, true])('replaces non-array disabledSites (%s) with []', (v) => {
     expect(mergeSettings({ disabledSites: v }).disabledSites).toEqual([]);
@@ -279,6 +279,11 @@ describe('getValue / setValue', () => {
     const s = withProfile('3', { name: 'Dell', enabled: true, values: { hdr: false } });
     expect(getValue(s, D, 'hdr')).toBe(false);
     expect(getValue(s, D, 'vsr')).toBe(true);
+  });
+  it('getValue reads a profile value as the content script does: clamped, and a malformed one falls back to global', () => {
+    const s = withProfile('3', { name: 'Dell', enabled: true, values: { peakNits: 99999, hdr: 'yes' as never } });
+    expect(getValue(s, D, 'peakNits')).toBe(4000);
+    expect(getValue(s, D, 'hdr')).toBe(true);
   });
   it("'enabled' is always global", () => {
     const s = withProfile('3', { name: 'Dell', enabled: true, values: { enabled: false } });

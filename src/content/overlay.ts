@@ -190,7 +190,7 @@ export class Overlay {
 
       this.attachObservers();
       this.phase = 'running';
-      this.updateControlsMode();
+      this.present();
       this.updateLayout();
       this.writeUniforms();
       this.pump.arm();
@@ -272,7 +272,7 @@ export class Overlay {
 
   // The canvas covers the video's content box (where the video actually paints),
   // in the same containing block: absolute for in-flow/absolute videos, fixed for fixed ones.
-  applyCanvasStyle(): void {
+  private applyCanvasStyle(): void {
     const video = this.video;
     const cs = getComputedStyle(video);
     const pl = parseFloat(cs.paddingLeft) || 0;
@@ -315,7 +315,7 @@ export class Overlay {
       ['transform', cs.transform],
       ['transform-origin', origin],
       ['border-radius', cs.borderRadius],
-      ['display', cs.display === 'none' || this.sourceBypass || !this.hasPicture ? 'none' : 'block'],
+      ['display', cs.display === 'none' || !this.showsPicture() ? 'none' : 'block'],
       ['visibility', cs.visibility === 'hidden' ? 'hidden' : 'visible'],
       ['clip-path', this.clipBottom > 0 ? `inset(0px 0px ${this.clipBottom}px 0px)` : 'none'],
     ];
@@ -335,7 +335,7 @@ export class Overlay {
     this.applyCanvasStyle();
   }
 
-  hideVideo(): void {
+  private hideVideo(): void {
     const st = this.video.style;
     if (!this.videoHidden) {
       this.savedOpacity = st.getPropertyValue('opacity');
@@ -345,7 +345,7 @@ export class Overlay {
     st.setProperty('opacity', '0', 'important');
   }
 
-  restoreVideo(): void {
+  private restoreVideo(): void {
     if (!this.videoHidden) return;
     const st = this.video.style;
     if (this.savedOpacity) st.setProperty('opacity', this.savedOpacity, this.savedPriority);
@@ -467,27 +467,34 @@ export class Overlay {
 
   onPointer = (ev: Event): void => {
     this.hover = ev.type === 'pointerenter';
-    this.updateControlsMode();
+    this.present();
   };
 
   onPlayState = (): void => {
-    this.updateControlsMode();
+    this.present();
   };
 
-  // Native <video controls> are painted by the video itself, so opacity 0 would make them
-  // invisible. While hovered or paused, show the video and clip the canvas off the bottom strip.
-  updateControlsMode(): void {
-    if (this.destroyed || this.starting || this.suspended || this.sourceBypass) return;
-    const video = this.video;
-    const controls = video.controls && (this.hover || video.paused);
-    const clip = controls ? Math.min(CONTROLS_STRIP_PX, Math.floor(this.cssH)) : 0;
-    // Until the first frame is drawn the canvas is hidden and the video shows its poster or first frame.
-    if (controls || !this.hasPicture) this.restoreVideo();
-    else this.hideVideo();
-    if (clip !== this.clipBottom) {
-      this.clipBottom = clip;
-      this.applyCanvasStyle();
-    }
+  /**
+   * Whether the canvas shows the picture: not before the first frame is drawn (the video shows its poster), in native fullscreen (the
+   * browser shows the video itself) or for a native HDR source (the browser plays it as HDR).
+   */
+  private showsPicture(): boolean {
+    return this.phase === 'running' && this.hasPicture && !this.suspended && !this.sourceBypass;
+  }
+
+  /**
+   * The one place that decides what is seen, from the state above: the canvas, or the video, or both for native controls. The video's own
+   * <video controls> are painted by the video, so opacity 0 would hide them: while hovered or paused the video shows and the canvas is clipped
+   * off the bottom strip.
+   */
+  private present(): void {
+    if (this.destroyed) return;
+    const picture = this.showsPicture();
+    const controls = picture && this.video.controls && (this.hover || this.video.paused);
+    if (picture && !controls) this.hideVideo();
+    else this.restoreVideo();
+    this.clipBottom = controls ? Math.min(CONTROLS_STRIP_PX, Math.floor(this.cssH)) : 0;
+    this.applyCanvasStyle(); // writes only what changed
   }
 
   onFullscreen = (): void => {
@@ -497,11 +504,10 @@ export class Overlay {
     const fsEl = document.fullscreenElement || doc.webkitFullscreenElement || null;
     if (fsEl === this.video) {
       this.suspended = true;
-      this.restoreVideo();
+      this.present();
     } else if (this.suspended) {
       this.suspended = false;
-      this.updateControlsMode();
-      this.applyCanvasStyle();
+      this.present();
       this.updateLayout();
       this.writeUniforms();
       this.renderOnce();
@@ -806,8 +812,7 @@ export class Overlay {
     if (adaptActive) this.hist.resetStats = false;
     if (!this.hasPicture) {
       this.hasPicture = true;
-      this.applyCanvasStyle();
-      this.updateControlsMode();
+      this.present();
     }
     this.hist.cleanRan = cleanActive;
     this.hist.statsRan = adaptActive;
@@ -1043,16 +1048,10 @@ export class Overlay {
   setSourceBypass(on: boolean): void {
     if (on === this.sourceBypass) return;
     this.sourceBypass = on;
-    if (on) {
-      this.restoreVideo();
-      this.applyCanvasStyle();
-    } else if (!this.suspended) {
-      this.updateControlsMode();
-      this.applyCanvasStyle();
+    this.present();
+    if (!on && !this.suspended) {
       this.updateLayout();
       this.renderOnce();
-    } else {
-      this.applyCanvasStyle();
     }
   }
 

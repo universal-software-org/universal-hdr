@@ -2,11 +2,15 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 import WGSL from 'virtual:wgsl';
+import WEIGHTS from 'virtual:ai-weights';
 import golden from '../../shared/ai/golden.json';
 import { AiTextures, createAiGpu } from '../../src/content/ai';
+import { provideAssets } from '../../src/content/assets';
 import type { AiGpu } from '../../src/content/ai';
 import { AI_MODELS, aiShape } from '../../src/content/aimath';
 import type { AiModel } from '../../src/content/aimath';
+
+provideAssets({ wgsl: WGSL, weights: WEIGHTS }); // no background worker here
 
 const out: string[] = [];
 const log = (s: string) => {

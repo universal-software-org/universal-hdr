@@ -1,12 +1,14 @@
 // @vitest-environment happy-dom
 // The content script's start-up against a fake `chrome`: settings and display loading, the scan loop, and handing over to a newer copy.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { RuntimeMessage } from '../src/shared/types';
 
 const scanner = vi.hoisted(() => ({
   applyAllSettings: vi.fn(),
   destroyAll: vi.fn(),
   onMutations: vi.fn(),
   scan: vi.fn(),
+  startScanner: vi.fn(),
   stopScanner: vi.fn(),
   watchShadowRoots: vi.fn(),
 }));
@@ -61,6 +63,9 @@ beforeEach(() => {
   vi.stubGlobal('chrome', chrome);
 });
 afterEach(() => {
+  // Ends this test's copy the way an update does, so its window listeners do not answer in the next tests.
+  chrome.runtime.id = undefined;
+  window.dispatchEvent(new Event('uhdr-takeover'));
   vi.useRealTimers();
   vi.unstubAllGlobals();
   globalThis.__uhdrStatus = undefined;
@@ -73,13 +78,13 @@ describe('startContent', () => {
     expect(state.settings.hdr).toBe(false);
     expect(state.displayName).toBe('Side');
     expect(typeof globalThis.__uhdrStatus).toBe('function');
-    expect(scanner.scan).toHaveBeenCalled();
+    expect(scanner.startScanner).toHaveBeenCalledOnce();
   });
 
   it('notes a missing WebGPU and does not scan', async () => {
     await start(false);
     expect(gpuStatus.error).toMatch(/WebGPU/);
-    expect(scanner.scan).not.toHaveBeenCalled();
+    expect(scanner.startScanner).not.toHaveBeenCalled();
   });
 
   it('scans periodically and stops once the extension is gone', async () => {
@@ -141,6 +146,23 @@ describe('updates from the extension', () => {
     chrome.runtime.onMessage.fire({ type: 'uhdr-report-badge' });
     expect(badges()).toHaveLength(2);
     expect(badges()[1]![0]).toEqual({ type: 'uhdr-badge', badge: { kind: 'off', text: 'OFF' } });
+  });
+
+  it('withdraws its badge when the frame goes away, and reports it again when it comes back', async () => {
+    chrome = fakeChrome({ uhdr: { enabled: false } });
+    vi.stubGlobal('chrome', chrome);
+    await start(true);
+    await vi.advanceTimersByTimeAsync(2000);
+    const badges = () =>
+      chrome.runtime.sendMessage.mock.calls
+        .filter(([m]) => m.type === 'uhdr-badge')
+        .map(([m]) => (m as Extract<RuntimeMessage, { type: 'uhdr-badge' }>).badge);
+    expect(badges()).toEqual([{ kind: 'off', text: 'OFF' }]);
+    window.dispatchEvent(new Event('pagehide'));
+    window.dispatchEvent(new Event('pagehide')); // once
+    expect(badges()).toEqual([{ kind: 'off', text: 'OFF' }, null]);
+    window.dispatchEvent(new Event('pageshow'));
+    expect(badges()).toEqual([{ kind: 'off', text: 'OFF' }, null, { kind: 'off', text: 'OFF' }]);
   });
 
   it("takes the top page's host from the background, for frames that cannot read their ancestors", async () => {

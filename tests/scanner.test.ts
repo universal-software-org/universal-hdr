@@ -15,8 +15,17 @@ class FakeOverlay {
 }
 vi.mock('../src/content/overlay', () => ({ Overlay: FakeOverlay }));
 
-const { consider, scan, destroyAll, onMutations, applyAllSettings, resetScanner, stopScanner, watchShadowRoots } =
-  await import('../src/content/scanner');
+const {
+  consider,
+  scan,
+  destroyAll,
+  onMutations,
+  applyAllSettings,
+  resetScanner,
+  startScanner,
+  stopScanner,
+  watchShadowRoots,
+} = await import('../src/content/scanner');
 const { overlays, setStoredSettings } = await import('../src/content/state');
 
 /** A <video> with metadata and a layout size (happy-dom does no layout). */
@@ -30,6 +39,7 @@ function videoEl(w = 640, h = 360, readyState = 1): HTMLVideoElement {
 
 beforeEach(() => {
   setStoredSettings({ enabled: true });
+  startScanner();
   made.length = 0;
 });
 afterEach(() => {
@@ -157,7 +167,32 @@ describe('onMutations', () => {
   });
 });
 
-describe('stopScanner', () => {
+describe('startScanner and stopScanner', () => {
+  it('an idle scanner (no WebGPU) starts no overlay, also when the settings are applied', () => {
+    resetScanner();
+    const v = videoEl();
+    document.body.append(v);
+    applyAllSettings();
+    scan();
+    consider(v);
+    expect(made).toHaveLength(0);
+    startScanner();
+    scan();
+    expect(made.map((o) => o.video)).toEqual([v]);
+  });
+
+  it('lets go of a waiting video that left the page, and looks at it afresh when it comes back', () => {
+    const v = videoEl(640, 360, 0);
+    document.body.append(v);
+    consider(v);
+    v.remove();
+    scan();
+    const add = vi.spyOn(v, 'addEventListener');
+    document.body.append(v);
+    consider(v);
+    expect(add).toHaveBeenCalledTimes(3); // watched again: it was forgotten, not still marked as watched
+  });
+
   it('a stopped copy starts no overlay: not by a scan, a mutation, or a video that becomes ready later', () => {
     let ready = 0;
     const waiting = videoEl();

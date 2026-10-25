@@ -171,6 +171,7 @@ function Popup({ loaded }: { loaded: Loaded }) {
   const save = useRef({ last: 0, timer: undefined as ReturnType<typeof setTimeout> | undefined });
   const writeNow = (): void => {
     save.current.last = Date.now();
+    save.current.timer = undefined;
     chrome.storage.local.set({ [SETTINGS_KEY]: latest.current.settings }, () => {
       const err = chrome.runtime.lastError;
       setSaveMsg(err ? `Could not save: ${err.message}` : '');
@@ -271,12 +272,25 @@ function Popup({ loaded }: { loaded: Loaded }) {
       if (msg?.type === 'uhdr-companion') applyCompanion(msg);
     };
     chrome.runtime.onMessage.addListener(onMessage);
+    // Settings changed elsewhere (another popup, a second window) are taken over, unless a change of ours is still waiting to be written;
+    // our own writes come back here too and are equal.
+    const onStorage = (changes: Record<string, chrome.storage.StorageChange>, area: string): void => {
+      const change = changes[SETTINGS_KEY];
+      if (area !== 'local' || !change || save.current.timer !== undefined) return;
+      const next = mergeSettings(change.newValue);
+      if (JSON.stringify(next) === JSON.stringify(latest.current.settings)) return;
+      latest.current.settings = next;
+      setSettings(next);
+    };
+    chrome.storage.onChanged.addListener(onStorage);
     let timer: ReturnType<typeof setInterval> | undefined;
+    let unmounted = false;
     void (async () => {
       // The companion's numbers decide what Auto shows, so have them before the first draw (a stalled background must not hold the popup up).
       if (loaded.companionAccess)
         await Promise.race([askCompanion(), new Promise((r) => setTimeout(r, COMPANION_FIRST_ANSWER_MS))]);
       await updateDisplay();
+      if (unmounted) return;
       setReady(true);
       void pollStatus();
       // The page status and the monitor are not sent: read them every second.
@@ -286,8 +300,10 @@ function Popup({ loaded }: { loaded: Loaded }) {
       }, 1000);
     })();
     return () => {
+      unmounted = true;
       clearInterval(timer);
       chrome.runtime.onMessage.removeListener(onMessage);
+      chrome.storage.onChanged.removeListener(onStorage);
     };
     // Runs once on mount; the callbacks read the latest state through refs.
     // oxlint-disable-next-line react/exhaustive-deps

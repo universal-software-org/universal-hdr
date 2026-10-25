@@ -3,6 +3,7 @@
 // that checks every entry point against the real WGSL (tests/fakegpu.ts).
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import WGSL from 'virtual:wgsl';
+import WEIGHTS from 'virtual:ai-weights';
 import { fakeDevice } from './fakegpu';
 import type { FakeDevice } from './fakegpu';
 import { AI_MAX_VEC4S, AI_MODELS, MICRO_MODEL, aiShape } from '../src/content/aimath';
@@ -16,10 +17,13 @@ let deviceOptions: (GPUDeviceDescriptor | undefined)[];
 let adapter: { info: Partial<GPUAdapterInfo>; features: Set<string>; requestDevice: ReturnType<typeof vi.fn> } | null;
 /** Whether the scratch canvas refuses rgba16float, as Firefox does. */
 let noFloatCanvas: boolean;
+/** Makes the next device be lost as soon as it is handed out (while the pipelines are still being built). */
+let loseOnRequest: boolean;
 
 /** gpu.ts and state.ts afresh (the device is a module-level singleton). */
 async function load(): Promise<{ gpu: GpuModule; state: StateModule }> {
   vi.resetModules();
+  (await import('../src/content/assets')).provideAssets({ wgsl: WGSL, weights: WEIGHTS }); // what the background sends
   return { gpu: await import('../src/content/gpu'), state: await import('../src/content/state') };
 }
 
@@ -28,11 +32,16 @@ beforeEach(() => {
   adapterOptions = [];
   deviceOptions = [];
   noFloatCanvas = false;
+  loseOnRequest = false;
   adapter = {
     info: { vendor: 'acme', architecture: 'rdna', device: '', description: 'Acme GPU' },
     features: new Set(),
     requestDevice: vi.fn((d?: GPUDeviceDescriptor) => {
       deviceOptions.push(d);
+      if (loseOnRequest) {
+        loseOnRequest = false;
+        fd.lose('driver reset');
+      }
       return Promise.resolve(fd.device);
     }),
   };
@@ -129,6 +138,17 @@ describe('getGPU', () => {
     for (let i = 0; i < state.MAX_GPU_ERROR_LOGS + 5; i++) fd.uncaptured(`validation ${i}`);
     expect(vi.mocked(console.warn)).toHaveBeenCalledTimes(state.MAX_GPU_ERROR_LOGS);
     expect(vi.mocked(console.warn)).toHaveBeenCalledWith('[Universal HDR] WebGPU error:', 'validation 0');
+  });
+
+  it('does not keep a device that is lost while the pipelines are built, and tries again on the next call', async () => {
+    loseOnRequest = true;
+    const { gpu } = await load();
+    await expect(gpu.getGPU()).rejects.toThrow('GPU device lost during setup');
+    expect(gpu.gpuStatus.error).toBe('GPU device lost during setup');
+    fd = fakeDevice();
+    const g = await gpu.getGPU();
+    expect(g.device).toBe(fd.device);
+    expect(gpu.gpuStatus.error).toBeNull();
   });
 
   it('tells every overlay about a lost device and creates a new one on the next call', async () => {

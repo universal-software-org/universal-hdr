@@ -23,17 +23,20 @@ describe('.output/chrome-mv3/', () => {
     }
   });
 
-  it('content.js embeds the exact WGSL (web prelude first, then shared shaders)', () => {
+  it('background.js embeds the exact WGSL (web prelude first, then shared shaders), and content.js does not', () => {
     const wgsl =
       fs.readFileSync(path.join(root, 'shared/prelude_web.wgsl'), 'utf8') +
       fs.readFileSync(path.join(root, 'shared/shaders.wgsl'), 'utf8');
     // The plugin emits the string as a JSON literal and the build is not minified, so it is in content.js verbatim.
-    expect(read(CONTENT).includes(JSON.stringify(wgsl)), 'exact WGSL string literal not found').toBe(true);
+    expect(read('background.js').includes(JSON.stringify(wgsl)), 'exact WGSL string literal not found').toBe(true);
+    // The content script runs in every frame of every page: the shaders and weights stay out of it (src/content/assets.ts).
+    expect(read(CONTENT).includes('// Web host prelude')).toBe(false);
+    expect(read(CONTENT).length).toBeLessThan(150_000);
     expect(wgsl.includes('// Web host prelude')).toBe(true);
   });
 
-  it('content.js has no unresolved virtual module import', () => {
-    expect(/(from|import|require)\s*\(?\s*["']virtual:(wgsl|ai-weights)/.test(read(CONTENT))).toBe(false);
+  it.each([CONTENT, 'background.js'])('%s has no unresolved virtual module import', (f) => {
+    expect(/(from|import|require)\s*\(?\s*["']virtual:(wgsl|ai-weights)/.test(read(f))).toBe(false);
   });
 
   it.each([CONTENT, 'background.js'])('%s is syntactically valid, non-empty classic script', (f) => {

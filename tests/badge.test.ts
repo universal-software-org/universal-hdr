@@ -113,11 +113,11 @@ describe('badgeFor', () => {
 
 describe('mergeBadges', () => {
   const b = (kind: Badge['kind'], text = 'X'): Badge => ({ kind, text });
-  it('error beats hdr beats sdr beats bypass beats off; the first of equals wins; empty gives null', () => {
-    expect(mergeBadges([b('off'), b('bypass'), b('sdr'), b('hdr', 'A'), b('hdr', 'B'), b('error')])?.kind).toBe(
-      'error',
+  it('hdr beats sdr beats bypass beats error beats off; the first of equals wins; empty gives null', () => {
+    expect(mergeBadges([b('error'), b('off'), b('bypass'), b('sdr'), b('hdr', 'A'), b('hdr', 'B')])).toEqual(
+      b('hdr', 'A'),
     );
-    expect(mergeBadges([b('off'), b('sdr'), b('hdr', 'A'), b('hdr', 'B')])).toEqual(b('hdr', 'A'));
+    expect(mergeBadges([b('off'), b('error'), b('off')])?.kind).toBe('error'); // a failure where nothing works
     expect(mergeBadges([b('off'), b('bypass')])?.kind).toBe('bypass');
     expect(mergeBadges([null, undefined])).toBeNull();
     expect(mergeBadges([])).toBeNull();

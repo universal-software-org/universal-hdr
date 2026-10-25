@@ -98,6 +98,16 @@ describe('runtime messages', () => {
     expect(await fromPage.reply).toEqual({ display: MAIN, topHost: 'www.example.com' });
   });
 
+  it('sends the shaders and weights the content script leaves out', () => {
+    const { sync, reply } = send({ type: 'uhdr-get-assets' }, { tab: { id: 11, windowId: 5 } });
+    expect(sync).toBe(false);
+    return reply.then((res) => {
+      const { wgsl, weights } = res as { wgsl: string; weights: Record<string, string> };
+      expect(wgsl).toContain('fn vs_main');
+      expect(Object.keys(weights).length).toBeGreaterThan(0);
+    });
+  });
+
   it('ignores unknown messages', () => {
     expect(send({ type: 'nope' }).sync).toBe(false);
     expect(send(null).sync).toBe(false);

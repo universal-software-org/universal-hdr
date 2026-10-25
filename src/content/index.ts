@@ -6,7 +6,15 @@ import { REMEMBERED_DISPLAYS_KEY, parseRememberedDisplays } from '../shared/comp
 import type { CompanionDisplay, CompanionState } from '../shared/companion';
 import type { RuntimeMessage, RuntimeReplies, StatusFrame } from '../shared/types';
 import { gpuStatus } from './gpu';
-import { applyAllSettings, destroyAll, onMutations, scan, stopScanner, watchShadowRoots } from './scanner';
+import {
+  applyAllSettings,
+  destroyAll,
+  onMutations,
+  scan,
+  startScanner,
+  stopScanner,
+  watchShadowRoots,
+} from './scanner';
 import {
   SCAN_INTERVAL_MS,
   SETTINGS_KEY,
@@ -34,8 +42,8 @@ declare global {
 // the new one into open pages; the background worker does that (onInstalled). Such a re-injected copy announces itself with an event on the window
 // (the DOM is shared between copies even if their JS worlds are not), and every older copy whose extension is gone then removes its overlays and
 // stops at once. A copy also stops by itself once it notices that its extension is gone, so a page never keeps a dead overlay.
-// An ordinary page load announces nothing, so a page cannot tell the extension is there; and a page that fires the event itself cannot switch a
-// working copy off, because a copy only stops when its own extension context is gone.
+// An ordinary page load announces nothing and marks nothing (a page can still see an overlay once one runs: the canvas, the hidden video). A page
+// that fires the event itself cannot switch a working copy off, because a copy only stops when its own extension context is gone.
 const TAKEOVER_EVENT = 'uhdr-takeover';
 // Copies from before this scheme stop when <html> carries an owner id other than their own, so the announcement sets one for its duration.
 const LEGACY_OWNER_ATTR = 'data-uhdr-owner';
@@ -69,6 +77,10 @@ function reportBadge(): void {
     return;
   } // a page with no video and nothing to say stays quiet
   lastBadge = badge;
+  sendBadge(badge);
+}
+
+function sendBadge(badge: Badge | null): void {
   try {
     chrome.runtime.sendMessage({ type: 'uhdr-badge', badge } satisfies RuntimeMessage, () => {
       void chrome.runtime.lastError;
@@ -76,6 +88,13 @@ function reportBadge(): void {
   } catch {
     /* extension context invalidated */
   }
+}
+
+/** A frame that goes away (a removed iframe, or into the back/forward cache) takes its badge with it; one that comes back reports anew. */
+function withdrawBadge(): void {
+  if (stopped || !lastBadge) return;
+  lastBadge = undefined;
+  sendBadge(null);
 }
 
 /** This copy's runtime, taken at load: every injection gets its own isolated world and `chrome`, and an update invalidates the old one (no id). */
@@ -209,7 +228,9 @@ async function boot(): Promise<void> {
     /* extension context invalidated */
   }
 
+  if (stopped) return; // replaced while loading the settings
   if (!navigator.gpu) {
+    // The scanner stays idle: without WebGPU an overlay could only fail, and that is not an error of a video.
     gpuStatus.error = window.isSecureContext ? 'WebGPU not available' : 'WebGPU requires a secure context (HTTPS)';
     return;
   }
@@ -225,6 +246,7 @@ async function boot(): Promise<void> {
       reportBadge();
     }
   }, SCAN_INTERVAL_MS);
+  startScanner();
   scan();
 }
 
@@ -240,5 +262,7 @@ export function startContent(): void {
     html.removeAttribute(LEGACY_OWNER_ATTR);
   }
   globalThis.__uhdrStatus = buildStatus;
+  window.addEventListener('pagehide', withdrawBadge);
+  window.addEventListener('pageshow', reportBadge);
   void boot();
 }

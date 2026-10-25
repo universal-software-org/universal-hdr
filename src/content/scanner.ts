@@ -14,24 +14,31 @@ function eligible(video: HTMLVideoElement): boolean {
   return w >= MIN_W && h >= MIN_H;
 }
 
-/** Set by stopScanner: this copy of the content script has stopped, so nothing may start an overlay any more. */
-let stopped = false;
-/** The listeners on videos that are waiting to become eligible, so stopScanner can remove them. */
-const waiting = new Set<AbortController>();
+/**
+ * 'idle' until the content script starts the scanner (only where WebGPU exists), 'stopped' for good once this copy of the content script
+ * shuts down. Nothing looks for videos or starts an overlay unless it is 'running'.
+ */
+let phase: 'idle' | 'running' | 'stopped' = 'idle';
+/** The listeners on videos that are waiting to become eligible, so a scan can drop the ones that left the page and stopScanner the rest. */
+const waiting = new Map<HTMLVideoElement, AbortController>();
+
+function stopWaiting(video: HTMLVideoElement): void {
+  waiting.get(video)?.abort();
+  waiting.delete(video);
+  watching.delete(video);
+}
 
 export function consider(video: Element): void {
-  if (stopped || !isActive()) return;
+  if (phase !== 'running' || !isActive()) return;
   if (!(video instanceof HTMLVideoElement)) return;
   if (overlayByVideo.has(video) || failedVideos.has(video)) return;
   if (!eligible(video)) {
     if (!watching.has(video)) {
       watching.add(video);
       const listeners = new AbortController();
-      waiting.add(listeners);
+      waiting.set(video, listeners);
       const recheck = (): void => {
-        listeners.abort();
-        waiting.delete(listeners);
-        watching.delete(video);
+        stopWaiting(video);
         consider(video);
       };
       for (const type of ['loadedmetadata', 'resize', 'playing'])
@@ -84,7 +91,9 @@ function collectVideos(): HTMLVideoElement[] {
 }
 
 export function scan(): void {
-  if (stopped) return;
+  if (phase !== 'running') return;
+  // A video removed before it became eligible is let go (it is looked at afresh if it comes back).
+  for (const v of Array.from(waiting.keys())) if (!v.isConnected) stopWaiting(v);
   for (const ov of Array.from(overlays)) {
     if (!ov.video.isConnected) ov.destroy('video removed', false);
     else {
@@ -96,16 +105,23 @@ export function scan(): void {
   for (const v of collectVideos()) consider(v);
 }
 
-/** This copy of the content script stops for good: no more scans, and the videos waiting to become eligible are no longer watched. */
-export function stopScanner(): void {
-  stopped = true;
-  for (const listeners of waiting) listeners.abort();
-  waiting.clear();
+/** Allows looking for videos from now on (the content script calls this once WebGPU is known to exist, then scans). */
+export function startScanner(): void {
+  if (phase !== 'idle') return;
+  phase = 'running';
+  wasActive = isActive();
 }
 
-/** Back to the state of a fresh content script (tests). */
+/** This copy of the content script stops for good: no more scans, and the videos waiting to become eligible are no longer watched. */
+export function stopScanner(): void {
+  phase = 'stopped';
+  for (const v of Array.from(waiting.keys())) stopWaiting(v);
+}
+
+/** Back to the state of a fresh content script, not yet started (tests). */
 export function resetScanner(): void {
-  stopped = false;
+  stopScanner();
+  phase = 'idle';
   wasActive = false;
   shadowRoots.clear();
   scans = 0;
@@ -117,7 +133,7 @@ export function destroyAll(reason: string): void {
 }
 
 export function onMutations(records: MutationRecord[]): void {
-  if (stopped) return;
+  if (phase !== 'running') return;
   let removed = false;
   for (const m of records) {
     if (m.removedNodes.length) removed = true;
@@ -153,5 +169,5 @@ export function applyAllSettings(): void {
     return;
   }
   for (const ov of Array.from(overlays)) ov.applySettings();
-  if (activated) scan();
+  if (activated) scan(); // does nothing until the scanner is started
 }

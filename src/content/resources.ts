@@ -45,8 +45,7 @@ export class FrameResources {
   readonly statsBuffer: GPUBuffer;
   /** 1x1 stand-in for the clean texture when clean-up is off. */
   readonly dummyView: GPUTextureView;
-  readonly toneLutBindGroup: GPUBindGroup;
-  /** What the tone-map LUT was last built for ('' = never built). */
+  /** What the tone-map LUT was last built for ('' = not built since it was made). */
   toneLutKey = '';
   mid: MidTarget | null = null;
   clean: CleanTargets | null = null;
@@ -57,7 +56,8 @@ export class FrameResources {
   /** Output pixel read-back, only when the page asked for it (probe.ts). */
   readonly probe: PixelProbe | null = null;
   private readonly fixed: { destroy(): void }[] = [];
-  private readonly toneLutView: GPUTextureView;
+  /** The tone-map LUT (65³ rgba16float, about 2 MB): made on first use, freed with the frame-sized textures. */
+  private toneLut: { texture: GPUTexture; view: GPUTextureView; bindGroup: GPUBindGroup } | null = null;
   destroyed = false;
 
   constructor(g: GpuState, probe = false) {
@@ -85,23 +85,6 @@ export class FrameResources {
           usage: GPUTextureUsage.TEXTURE_BINDING,
         }),
       ).createView();
-      this.toneLutView = this.own(
-        device.createTexture({
-          label: 'uhdr-tonelut',
-          size: [TONE_LUT_SIZE, TONE_LUT_SIZE, TONE_LUT_SIZE],
-          dimension: '3d',
-          format: 'rgba16float',
-          usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.STORAGE_BINDING,
-        }),
-      ).createView();
-      this.toneLutBindGroup = device.createBindGroup({
-        label: 'uhdr-tonelut-bg',
-        layout: g.layoutToneLut,
-        entries: [
-          { binding: 0, resource: { buffer: this.uniformBuffer } },
-          { binding: 11, resource: this.toneLutView },
-        ],
-      });
       if (probe) this.probe = this.own(new PixelProbe(device, g.canvasFormat));
     } catch (err) {
       this.destroy(); // what was created before the failure
@@ -112,6 +95,39 @@ export class FrameResources {
   private own<T extends { destroy(): void }>(o: T): T {
     this.fixed.push(o);
     return o;
+  }
+
+  /** The bind group of the pass that builds the tone-map LUT (made with the LUT, which starts unbuilt: toneLutKey ''). */
+  get toneLutBindGroup(): GPUBindGroup {
+    return this.ensureToneLut().bindGroup;
+  }
+
+  private ensureToneLut(): { texture: GPUTexture; view: GPUTextureView; bindGroup: GPUBindGroup } {
+    if (this.toneLut) return this.toneLut;
+    const texture = this.g.device.createTexture({
+      label: 'uhdr-tonelut',
+      size: [TONE_LUT_SIZE, TONE_LUT_SIZE, TONE_LUT_SIZE],
+      dimension: '3d',
+      format: 'rgba16float',
+      usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.STORAGE_BINDING,
+    });
+    try {
+      const view = texture.createView();
+      const bindGroup = this.g.device.createBindGroup({
+        label: 'uhdr-tonelut-bg',
+        layout: this.g.layoutToneLut,
+        entries: [
+          { binding: 0, resource: { buffer: this.uniformBuffer } },
+          { binding: 11, resource: view },
+        ],
+      });
+      this.toneLut = { texture, view, bindGroup };
+      this.toneLutKey = '';
+      return this.toneLut;
+    } catch (err) {
+      free(texture);
+      throw err;
+    }
   }
 
   /** The destination-size target, recreated when the size changes. */
@@ -136,7 +152,7 @@ export class FrameResources {
           { binding: 1, resource: this.g.sampler },
           { binding: 3, resource: view },
           { binding: 4, resource: { buffer: this.statsBuffer } },
-          { binding: 10, resource: this.toneLutView },
+          { binding: 10, resource: this.ensureToneLut().view },
         ],
       });
       const bindGroupCompute = device.createBindGroup({
@@ -188,13 +204,16 @@ export class FrameResources {
   }
 
   /**
-   * Frees the textures sized by the video or the picture (the destination target, the clean-up pair, the AI feature maps), which are most of
-   * an overlay's GPU memory; the next frame makes them again. For an overlay whose video is offscreen, so that a page full of videos only
+   * Frees the textures sized by the video or the picture (the destination target, the clean-up pair, the AI feature maps) and the tone-map
+   * LUT, which are most of an overlay's GPU memory; the next frame makes them again. For an overlay whose video is offscreen, so that a page full of videos only
    * holds them for the ones on screen.
    */
   releaseFrameSized(): void {
-    free(this.mid?.texture);
+    free(this.mid?.texture); // before the LUT: its bind group refers to it
     this.mid = null;
+    free(this.toneLut?.texture);
+    this.toneLut = null;
+    this.toneLutKey = '';
     this.releaseClean();
     this.ai.release();
   }

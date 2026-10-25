@@ -429,6 +429,32 @@ describe('the video element', () => {
     expect(v.style.getPropertyValue('opacity')).toBe('0.8');
   });
 
+  it('a resume after a pause keeps the frame history; a new stream at the same event starts afresh', async () => {
+    setStoredSettings({ preset: 'low', powerSource: 'plugged', cleanup: 0.5, adaptive: 0 });
+    const { v } = await startOverlay();
+    v.frame();
+    v.frame();
+    v.dispatchEvent(new Event('playing')); // the same stream resumed
+    expect((fd.writes.at(-1)!.data as Float32Array)[U.RESET_PREV]).toBe(0);
+    v.set({ currentSrc: 'blob:https://example.test/programme' }); // MSE switched streams
+    v.dispatchEvent(new Event('playing'));
+    expect((fd.writes.at(-1)!.data as Float32Array)[U.RESET_PREV]).toBe(1);
+  });
+
+  it('steps aside while a video in a shadow root is fullscreen (the document reports the host)', async () => {
+    const host = document.createElement('div');
+    document.body.append(host);
+    const shadow = host.attachShadow({ mode: 'open' });
+    const v = makeVideo();
+    shadow.append(v); // moved out of the document body
+    const { ov } = await startOverlay(v);
+    Object.defineProperty(shadow, 'fullscreenElement', { configurable: true, get: () => v });
+    Object.defineProperty(document, 'fullscreenElement', { configurable: true, get: () => host });
+    document.dispatchEvent(new Event('fullscreenchange'));
+    expect(ov.status().state).toBe('suspended (video fullscreen)');
+    Object.defineProperty(document, 'fullscreenElement', { configurable: true, get: () => null });
+  });
+
   it('steps aside while the video itself is fullscreen', async () => {
     const { ov, v } = await startOverlay();
     Object.defineProperty(document, 'fullscreenElement', { configurable: true, get: () => v });

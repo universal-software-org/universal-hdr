@@ -157,22 +157,31 @@ export function onMutations(records: MutationRecord[]): void {
 }
 
 let scrolledPanes = new Set<Element>();
+let placeRequested = false;
 
 /**
  * A scroll event (listened to in the capture phase, so it covers every element). A pane that scrolls moves its videos, but not a canvas whose
  * containing block is outside the pane: those overlays are placed again on the next frame instead of at the next periodic check. A scroll
- * of the document moves both and needs nothing.
+ * of the document moves both, except a sticky video (its canvas cannot stick the same way: it is placed absolutely).
  */
 export function onScroll(e: Event): void {
-  if (phase !== 'running' || !(e.target instanceof Element) || !overlays.size) return;
-  if (!scrolledPanes.size) requestAnimationFrame(placeScrolled);
-  scrolledPanes.add(e.target);
+  if (phase !== 'running' || !overlays.size) return;
+  const pane = e.target instanceof Element ? e.target : document.documentElement;
+  if (!placeRequested) requestAnimationFrame(placeScrolled);
+  placeRequested = true;
+  scrolledPanes.add(pane);
 }
 
 function placeScrolled(): void {
+  const root = document.documentElement;
+  const page = scrolledPanes.delete(root);
   const panes = Array.from(scrolledPanes);
   scrolledPanes = new Set();
-  for (const ov of overlays) if (panes.some((p) => within(p, ov.video))) ov.ensurePlaced();
+  placeRequested = false;
+  for (const ov of overlays) {
+    const inPane = panes.some((p) => within(p, ov.video));
+    if (inPane || (page && getComputedStyle(ov.video).position === 'sticky')) ov.ensurePlaced();
+  }
 }
 
 /** Whether `node` is inside `pane`, also through shadow roots (a scroll in a shadow root reaches the document with its host as the target). */

@@ -221,9 +221,23 @@ function restoreOpacity(video: HTMLVideoElement, opacity: string, priority: stri
 }
 
 /**
+ * Removes the overlay canvases right after `video` (a video has one overlay, so any there is a leftover): what restoreLeftovers misses in
+ * shadow roots, which would otherwise stay over the new canvas, later in tree order.
+ */
+export function removeStaleCanvases(video: HTMLVideoElement): void {
+  for (
+    let n = video.nextElementSibling;
+    n instanceof HTMLCanvasElement && n.hasAttribute('data-uhdr');
+    n = video.nextElementSibling
+  )
+    n.remove();
+}
+
+/**
  * Removes what a copy of the content script left behind when its world was destroyed without it running again (Firefox destroys the old
  * copy's sandbox on an update): its canvases, and the opacity of the videos it hid. Called by a copy that starts, before it makes overlays
- * of its own, so every overlay canvas in the document is a leftover. Shadow roots are not searched.
+ * of its own, so every overlay canvas in the document is a leftover. Shadow roots are not searched: there an overlay that starts removes
+ * the canvas next to its video (removeStaleCanvases), and its VideoHider takes the saved opacity.
  */
 export function restoreLeftovers(doc: Document): void {
   for (const canvas of doc.querySelectorAll('canvas[data-uhdr]')) canvas.remove();

@@ -15,7 +15,15 @@ const scanner = vi.hoisted(() => ({
 }));
 vi.mock('../src/content/scanner', () => scanner);
 const gpuStatus = vi.hoisted(() => ({ adapterInfo: null, error: '' }));
-vi.mock('../src/content/gpu', () => ({ gpuStatus }));
+const device = vi.hoisted(() => ({ held: true, releaseGPU: vi.fn() }));
+vi.mock('../src/content/gpu', () => ({
+  gpuStatus,
+  holdsGPU: () => device.held,
+  releaseGPU: () => {
+    device.held = false;
+    device.releaseGPU();
+  },
+}));
 
 type Listener = (...args: any[]) => unknown;
 const event = () => {
@@ -88,6 +96,23 @@ describe('startContent', () => {
     expect(scanner.startScanner).not.toHaveBeenCalled();
   });
 
+  it('a page without overlays gives its GPU device back after 30 seconds, and keeps it while one runs', async () => {
+    const { overlays } = await import('../src/content/state');
+    await start(true);
+    device.held = true;
+    device.releaseGPU.mockClear();
+    overlays.add({ status: () => ({ state: 'running' }) } as never);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(device.releaseGPU).not.toHaveBeenCalled();
+    overlays.clear(); // the last video went
+    await vi.advanceTimersByTimeAsync(28_000);
+    expect(device.releaseGPU).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(device.releaseGPU).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(device.releaseGPU).toHaveBeenCalledOnce(); // nothing held any more
+  });
+
   it('scans periodically and stops once the extension is gone', async () => {
     await start(true);
     scanner.scan.mockClear();
@@ -96,6 +121,7 @@ describe('startContent', () => {
     chrome.runtime.id = undefined;
     await vi.advanceTimersByTimeAsync(2000);
     expect(scanner.destroyAll).toHaveBeenCalledWith('extension updated or removed');
+    expect(device.releaseGPU).toHaveBeenCalled(); // the orphaned copy holds no GPU device
     expect(globalThis.__uhdrStatus).toBeUndefined();
     await vi.advanceTimersByTimeAsync(4000);
     expect(scanner.scan).toHaveBeenCalledOnce();

@@ -5,7 +5,7 @@ import { badgeFor, sameBadge, type Badge } from '../shared/badge';
 import { REMEMBERED_DISPLAYS_KEY, parseRememberedDisplays } from '../shared/companion';
 import type { CompanionDisplay, CompanionState } from '../shared/companion';
 import type { RuntimeMessage, RuntimeReplies, StatusFrame } from '../shared/types';
-import { gpuStatus } from './gpu';
+import { gpuStatus, holdsGPU, releaseGPU } from './gpu';
 import {
   applyAllSettings,
   destroyAll,
@@ -24,6 +24,7 @@ import {
   setDisplay,
   setStoredSettings,
   knowsTopHost,
+  overlays,
   recomputeSettings,
   setTopHost,
   state,
@@ -54,6 +55,8 @@ declare global {
 // An ordinary page load announces nothing and marks nothing (a page can still see an overlay once one runs: the canvas, the hidden video). A page
 // that fires the event itself cannot switch a working copy off, because a copy only stops when its own extension context is gone.
 const TAKEOVER_EVENT = 'uhdr-takeover';
+/** How long a page without overlays keeps its GPU device. */
+const GPU_IDLE_MS = 30_000;
 /** How long the start waits for the Battery API's first answer (it normally comes within a few milliseconds). */
 const POWER_WAIT_MS = 500;
 const wait = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
@@ -73,6 +76,7 @@ function shutdown(reason: string): void {
   } catch {
     /* orphaned context */
   }
+  releaseGPU(); // an orphaned copy would otherwise keep its device until the tab is closed
   if (globalThis.__uhdrStatus === buildStatus) globalThis.__uhdrStatus = undefined;
 }
 
@@ -109,7 +113,11 @@ function withdrawBadge(): void {
   sendBadge(null);
 }
 
-/** This copy's runtime, taken at load: every injection gets its own isolated world and `chrome`, and an update invalidates the old one (no id). */
+/**
+ * This copy's runtime, taken at load. After an update the new copy may share the old copy's isolated world (Chrome keeps one per extension
+ * and frame) or get a new one, so the global `chrome` may already be the new copy's: only the runtime captured here tells a copy whether its
+ * own extension context is gone (no id).
+ */
 const ownRuntime: typeof chrome.runtime | undefined = (() => {
   try {
     return chrome.runtime;
@@ -265,11 +273,15 @@ async function boot(): Promise<void> {
   observer = mutations;
   mutations.observe(document.documentElement, { childList: true, subtree: true });
   watchShadowRoots((root) => mutations.observe(root, { childList: true, subtree: true }));
+  let lastOverlay = performance.now();
   scanTimer = setInterval(() => {
     if (!extensionAlive()) shutdown('extension updated or removed');
     else {
       scan();
       reportBadge();
+      // The last video went (or the extension was turned off here): give the GPU back after a while, not on every short gap.
+      if (overlays.size) lastOverlay = performance.now();
+      else if (holdsGPU() && performance.now() - lastOverlay >= GPU_IDLE_MS) releaseGPU();
     }
   }, SCAN_INTERVAL_MS);
   document.addEventListener('scroll', onScroll, { capture: true, passive: true });

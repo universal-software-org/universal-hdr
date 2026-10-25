@@ -50,6 +50,7 @@ export interface GpuState {
 // GPU singleton (one per frame)
 let gpuPromise: Promise<GpuState> | null = null;
 let gpuState: GpuState | null = null; // resolved singleton
+let generation = 0; // bumped by releaseGPU: a device still being set up then is not kept
 /** Devices whose `lost` has resolved: one lost while the pipelines were still being built must not become the singleton. */
 const lostDevices = new WeakSet<GPUDevice>();
 let gpuErrorMsg: string | null = null;
@@ -256,8 +257,13 @@ async function createGPU(): Promise<GpuState> {
 export function getGPU(): Promise<GpuState> {
   if (gpuState) return Promise.resolve(gpuState);
   gpuPromise ??= (async () => {
+    const gen = generation;
     try {
       const g = await createGPU();
+      if (gen !== generation) {
+        g.device.destroy();
+        throw new Error('GPU released during setup');
+      }
       if (lostDevices.has(g.device)) throw new Error('GPU device lost during setup');
       gpuState = g;
       gpuErrorMsg = null;
@@ -270,6 +276,21 @@ export function getGPU(): Promise<GpuState> {
   })();
   return gpuPromise;
 }
+
+/**
+ * Destroys the device and everything on it (pipelines, weights), so that a page without overlays (or a copy that stopped) holds no GPU, and
+ * a discrete GPU can power down. The next getGPU makes a new one. Callers make sure no overlay uses it any more.
+ */
+export function releaseGPU(): void {
+  generation += 1;
+  const g = gpuState;
+  gpuState = null;
+  gpuPromise = null;
+  g?.device.destroy(); // its `lost` then resolves for a device that is no longer the singleton: no overlay hears of it
+}
+
+/** Whether a device is held (or being set up). */
+export const holdsGPU = (): boolean => gpuPromise !== null || gpuState !== null;
 
 /** What names a lazy build in `builds` and `buildFailures`: the AI pipelines per network shape, the MicroSR one per hidden width. */
 export const aiBuildKey = (model: AiModel): string => `ai:${aiShape(model)}`;

@@ -69,6 +69,30 @@ afterEach(() => {
   localStorage.clear();
 });
 
+describe('releaseGPU', () => {
+  it('destroys the device without telling the overlays, and the next getGPU makes a new one', async () => {
+    const { gpu } = await load();
+    const g = await gpu.getGPU();
+    const first = fd;
+    fd = fakeDevice();
+    gpu.releaseGPU();
+    expect(gpu.holdsGPU()).toBe(false);
+    expect(first.device.destroy).toHaveBeenCalledOnce();
+    const next = await gpu.getGPU();
+    expect(next).not.toBe(g);
+    expect(gpu.holdsGPU()).toBe(true);
+  });
+
+  it('a device still being set up when released is destroyed, not kept', async () => {
+    const { gpu } = await load();
+    const pending = gpu.getGPU();
+    gpu.releaseGPU();
+    await expect(pending).rejects.toThrow('GPU released during setup');
+    expect(fd.device.destroy).toHaveBeenCalledOnce();
+    expect(gpu.holdsGPU()).toBe(false);
+  });
+});
+
 describe('getGPU', () => {
   it('creates the device and every pipeline once, with entry points that exist in the WGSL', async () => {
     const { gpu, state } = await load();

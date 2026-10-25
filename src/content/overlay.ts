@@ -14,7 +14,7 @@ import type { GpuTimer } from './gputimer';
 import { microPass } from './micro';
 import { probeRequested } from './probe';
 import type { MicroGpu } from './micro';
-import { CanvasPlacement, VideoHider } from './placement';
+import { CanvasPlacement, VideoHider, removeStaleCanvases } from './placement';
 import { FrameResources, TONE_LUT_SIZE } from './resources';
 import { SourceProbe } from './sourceprobe';
 import {
@@ -107,6 +107,7 @@ export class Overlay {
   private readonly pump: FramePump;
   private lastFrameStamp = performance.now(); // when onFrame last ran (the watchdog re-arms the callback if it stops)
   private lastFrameMediaTime = -1; // the video's currentTime then
+  private lastFrameKey = ''; // and its playingKey()
   private frames = 0;
   private fps = 0;
   private fpsStamp = performance.now();
@@ -175,6 +176,7 @@ export class Overlay {
       }
 
       this.applyCanvasStyle();
+      removeStaleCanvases(video);
       video.after(this.canvas);
       const dpr = window.devicePixelRatio || 1;
       this.canvas.width = Math.max(1, Math.min(MAX_DIM, Math.round(this.placement.cssW * dpr)));
@@ -332,7 +334,7 @@ export class Overlay {
     video.addEventListener('emptied', this.onSeekedLike);
     video.addEventListener('loadstart', this.onSourceChange);
     video.addEventListener('loadedmetadata', this.onSourceChange);
-    video.addEventListener('playing', this.onSourceChange);
+    video.addEventListener('playing', this.onPlaying);
     video.addEventListener('encrypted', this.onEncrypted);
     video.addEventListener('pointerenter', this.onPointer);
     video.addEventListener('pointerleave', this.onPointer);
@@ -355,7 +357,7 @@ export class Overlay {
     video.removeEventListener('emptied', this.onSeekedLike);
     video.removeEventListener('loadstart', this.onSourceChange);
     video.removeEventListener('loadedmetadata', this.onSourceChange);
-    video.removeEventListener('playing', this.onSourceChange);
+    video.removeEventListener('playing', this.onPlaying);
     video.removeEventListener('encrypted', this.onEncrypted);
     video.removeEventListener('pointerenter', this.onPointer);
     video.removeEventListener('pointerleave', this.onPointer);
@@ -408,9 +410,10 @@ export class Overlay {
 
   onFullscreen = (): void => {
     if (this.destroyed || this.starting) return;
-    // webkitFullscreenElement is the legacy prefixed property, absent from the DOM typings.
-    const doc = document as Document & { webkitFullscreenElement?: Element | null };
-    const fsEl = document.fullscreenElement || doc.webkitFullscreenElement || null;
+    // The video's own root: for a video in a shadow root the document reports the shadow host instead. webkitFullscreenElement is the legacy
+    // prefixed property, absent from the DOM typings.
+    const root = this.video.getRootNode() as (Document | ShadowRoot) & { webkitFullscreenElement?: Element | null };
+    const fsEl = root.fullscreenElement || root.webkitFullscreenElement || null;
     if (fsEl === this.video) {
       this.suspended = true;
       this.present();
@@ -425,7 +428,7 @@ export class Overlay {
 
   /** The shared device was lost (gpu.ts): drop this overlay's objects on it and start again on a new device, unless it keeps happening. */
   onDeviceLost(): void {
-    if (this.destroyed) return;
+    if (this.destroyed || this.starting) return; // a starting overlay's own initGPU sees the loss (gpu.ts rejects a device lost during setup)
     const now = performance.now();
     const again = this.lastDeviceLoss > 0 && now - this.lastDeviceLoss < DEVICE_LOSS_WINDOW_MS;
     this.lastDeviceLoss = now;
@@ -533,6 +536,26 @@ export class Overlay {
   }
 
   /** The source changed (a new video loads into this element): start from clean per-video state and make sure frames keep coming. */
+  /**
+   * Playback (re)started: after a pause or a stall only the frame callback needs re-arming (the history and the adaptive stats carry on), but
+   * a stream switched inside the element without a load (MSE: an ad, then the programme) is a new source.
+   */
+  onPlaying = (): void => {
+    if (this.destroyed || this.starting) return;
+    if (this.playingKey() !== this.lastFrameKey) {
+      this.onSourceChange();
+      return;
+    }
+    this.rearmFrameCallback();
+    this.renderOnce();
+  };
+
+  /** What tells one stream from another at a `playing` event. */
+  private playingKey(): string {
+    const v = this.video;
+    return `${v.currentSrc}|${v.videoWidth}x${v.videoHeight}`;
+  }
+
   onSourceChange = (): void => {
     if (this.destroyed || this.starting) return;
     this.source.reset(); // look at the new source's colour space on its first frame
@@ -584,6 +607,7 @@ export class Overlay {
     const now = performance.now();
     this.lastFrameStamp = now;
     this.lastFrameMediaTime = this.video.currentTime;
+    this.lastFrameKey = this.playingKey();
     if (this.resyncPending) {
       this.resyncPending = false;
       this.resync();

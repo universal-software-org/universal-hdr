@@ -204,6 +204,20 @@ describe('onScroll', () => {
     expect(b!.ensurePlaced).toHaveBeenCalledOnce();
     expect(c!.ensurePlaced).not.toHaveBeenCalled();
   });
+
+  it('a scroll of the document re-places only sticky videos', async () => {
+    const sticky = videoEl();
+    sticky.style.position = 'sticky';
+    const plain = videoEl();
+    document.body.append(sticky, plain);
+    consider(sticky);
+    consider(plain);
+    const [a, b] = made;
+    onScroll({ target: document } as unknown as Event);
+    await new Promise((r) => requestAnimationFrame(r));
+    expect(a!.ensurePlaced).toHaveBeenCalledOnce();
+    expect(b!.ensurePlaced).not.toHaveBeenCalled();
+  });
 });
 
 describe('startScanner and stopScanner', () => {

@@ -1,7 +1,13 @@
 // @vitest-environment happy-dom
 // The canvas over the video's content box, and the video hidden under it with its own opacity given back.
 import { afterEach, describe, expect, it } from 'vitest';
-import { CanvasPlacement, SAVED_OPACITY_ATTR, VideoHider, restoreLeftovers } from '../src/content/placement';
+import {
+  CanvasPlacement,
+  SAVED_OPACITY_ATTR,
+  VideoHider,
+  removeStaleCanvases,
+  restoreLeftovers,
+} from '../src/content/placement';
 
 /** A <video> with a layout (happy-dom does none): 640x360 with 10px padding at (20, 30), inside a positioned parent. */
 function setup(style = 'padding: 10px;') {
@@ -220,6 +226,17 @@ describe('leftovers of a copy whose world was destroyed (Firefox update)', () =>
     hider.hide();
     hider.restore();
     expect(css(video, 'opacity')).toEqual(['0.7', 'important']);
+  });
+
+  it('removeStaleCanvases removes the overlay canvases right after the video, and nothing else', () => {
+    const { video, canvas } = setup(); // canvas: a leftover overlay canvas
+    canvas.setAttribute('data-uhdr', '');
+    const second = document.createElement('canvas');
+    second.setAttribute('data-uhdr', '');
+    const sites = document.createElement('canvas'); // the site's own
+    canvas.after(second, sites);
+    removeStaleCanvases(video);
+    expect(video.nextElementSibling).toBe(sites);
   });
 
   it('restoreLeftovers removes the canvases and gives the videos their opacity back', () => {

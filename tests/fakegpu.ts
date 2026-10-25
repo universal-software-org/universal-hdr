@@ -195,6 +195,7 @@ export function fakeDevice(): FakeDevice {
         finish: () => passes,
       };
     },
+    destroy: vi.fn(),
     queue: {
       writeBuffer: (buffer: unknown, _offset: number, data: ArrayBufferView) => fd.writes.push({ buffer, data }),
       submit: (cmds: EncodedPass[][]) => {

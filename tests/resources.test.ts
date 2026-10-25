@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { fakeDevice, fakeGpu } from './fakegpu';
 import { FrameResources } from '../src/content/resources';
 
-const FIXED = ['uhdr-uniforms', 'uhdr-hist', 'uhdr-stats', 'uhdr-dummy', 'uhdr-tonelut'];
+const FIXED = ['uhdr-uniforms', 'uhdr-hist', 'uhdr-stats', 'uhdr-dummy'];
 
 describe('FrameResources', () => {
   it('creates the fixed buffers and textures, plus the probe buffer when asked', () => {
@@ -17,10 +17,27 @@ describe('FrameResources', () => {
 
   it('frees what it created when a later create fails', () => {
     const fd = fakeDevice();
-    fd.failNext.bindGroup = new Error('out of memory');
+    fd.device.createTexture = () => {
+      throw new Error('out of memory'); // the dummy texture, after the three buffers
+    };
     expect(() => new FrameResources(fakeGpu(fd))).toThrow('out of memory');
-    expect(fd.objects).toHaveLength(FIXED.length);
+    expect(fd.objects).toHaveLength(3);
     expect(fd.live()).toEqual([]);
+  });
+
+  it('makes the tone-map LUT on first use, unbuilt, and frees it with the frame-sized textures', () => {
+    const fd = fakeDevice();
+    const r = new FrameResources(fakeGpu(fd));
+    const bg = r.toneLutBindGroup;
+    expect(r.toneLutBindGroup).toBe(bg);
+    expect(fd.live().map((o) => o.label)).toEqual([...FIXED, 'uhdr-tonelut']);
+    r.toneLutKey = 'built';
+    r.ensureMid(640, 360); // shares the LUT
+    expect(fd.live().filter((o) => o.label === 'uhdr-tonelut')).toHaveLength(1);
+    r.releaseFrameSized();
+    expect(r.toneLutKey).toBe('');
+    expect(fd.live().map((o) => o.label)).toEqual(FIXED);
+    expect(r.toneLutBindGroup).not.toBe(bg);
   });
 
   it('keeps the mid target while the size stays and replaces it (freeing the old one) when it changes', () => {

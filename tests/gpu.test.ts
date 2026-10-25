@@ -182,7 +182,7 @@ describe('ensureAi and createAiGpu', () => {
     },
   );
 
-  it('builds a shape once while it is pending, and allows a retry after a failure', async () => {
+  it('builds a shape once while it is pending, and keeps a failure for the device', async () => {
     const { gpu } = await load();
     const g = await gpu.getGPU();
     const model = AI_MODELS[0]!;
@@ -190,18 +190,29 @@ describe('ensureAi and createAiGpu', () => {
     const failed = gpu.ensureAi(g, model);
     expect(gpu.ensureAi(g, model)).toBe(failed); // pending: the same build, not a second one
     await expect(failed).rejects.toThrow('out of memory');
-    expect(g.aiPending.size).toBe(0);
+    expect(g.builds.size).toBe(0);
     expect(g.ai.size).toBe(0);
-    await gpu.ensureAi(g, model);
-    expect(g.ai.has(aiShape(model))).toBe(true);
+    const pipelines = fd.pipelines.length;
+    await expect(gpu.ensureAi(g, model)).rejects.toThrow('out of memory'); // kept for the device: not built again
+    expect(fd.pipelines.length).toBe(pipelines);
+    const other = AI_MODELS.find((m) => aiShape(m) !== aiShape(model))!;
+    await gpu.ensureAi(g, other); // another shape is its own build
+    expect(g.ai.has(aiShape(other))).toBe(true);
   });
 
-  it('MicroSR: one pipeline, built once, retried after a failure', async () => {
+  it('MicroSR: one pipeline, built once; a failure is kept for the device, and a new device builds it', async () => {
     const { gpu } = await load();
-    const g = await gpu.getGPU();
+    const lost = await gpu.getGPU();
     fd.failNext.pipeline = new Error('nope');
-    await expect(gpu.ensureMicro(g, MICRO_MODEL)).rejects.toThrow('nope');
-    expect(g.microPending.size).toBe(0);
+    await expect(gpu.ensureMicro(lost, MICRO_MODEL)).rejects.toThrow('nope');
+    await expect(gpu.ensureMicro(lost, MICRO_MODEL)).rejects.toThrow('nope');
+    expect(lost.builds.size).toBe(0);
+    const lostFd = fd;
+    fd = fakeDevice();
+    lostFd.lose('reset');
+    await new Promise((r) => setTimeout(r, 0));
+    const g = await gpu.getGPU();
+    expect(g).not.toBe(lost);
     fd.pipelines.length = 0;
     await Promise.all([gpu.ensureMicro(g, MICRO_MODEL), gpu.ensureMicro(g, MICRO_MODEL)]);
     expect(fd.pipelines).toEqual([

@@ -270,7 +270,8 @@ function Popup({ loaded }: { loaded: Loaded }) {
       });
       const frames = results.map((r) => r.result).filter((r): r is StatusFrame => !!r);
       setStatus(unlessSame(statusBlocks(frames)));
-      setPagePower(unlessSame(frames[0]?.power ?? null)); // the top frame comes first
+      const top = results.find((r) => r.frameId === 0)?.result;
+      setPagePower(unlessSame(top?.power ?? null)); // the page's own reading (frames may differ, e.g. a frame without the Battery API)
     } catch {
       setStatus(
         unlessSame<StatusBlock[]>([{ key: 'Page', value: 'cannot be inspected (restricted page)', cls: 'warn' }]),

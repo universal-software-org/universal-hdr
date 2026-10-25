@@ -107,17 +107,10 @@ describe('startContent', () => {
     chrome = fakeChrome({ uhdr: { enabled: true } });
     vi.stubGlobal('chrome', chrome);
     oldChrome.runtime.id = undefined; // the old copy's extension context is gone
-    // The copies of 2026-10-18 stop when they see another owner id on <html> during the announcement.
-    let ownerDuringAnnouncement: string | null = null;
-    window.addEventListener('uhdr-takeover', () => {
-      ownerDuringAnnouncement = document.documentElement.getAttribute('data-uhdr-owner');
-    });
     globalThis.__uhdrReinjected = true;
     await start(true);
     expect(scanner.destroyAll).toHaveBeenCalledWith('replaced by a newer copy');
     expect(scanner.stopScanner).toHaveBeenCalledOnce();
-    expect(ownerDuringAnnouncement).toMatch(/^[a-z0-9]+$/);
-    expect(document.documentElement.hasAttribute('data-uhdr-owner')).toBe(false);
   });
 
   it('a second copy injected into the same world while the first runs does not start', async () => {
@@ -135,7 +128,6 @@ describe('startContent', () => {
     window.addEventListener('uhdr-takeover', heard);
     await start(true);
     expect(heard).not.toHaveBeenCalled();
-    expect(document.documentElement.hasAttribute('data-uhdr-owner')).toBe(false);
     window.dispatchEvent(new Event('uhdr-takeover')); // a page pretending to be a newer copy
     expect(scanner.destroyAll).not.toHaveBeenCalled();
     expect(scanner.stopScanner).not.toHaveBeenCalled();

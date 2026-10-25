@@ -19,8 +19,12 @@ vi.mock('../src/content/overlay', () => ({
 
 type Callback = (r: unknown) => void;
 /** Answers that wait until the test lets them through: the display reply and the stored settings. */
-let held: { display: (() => void) | null; settings: (() => void) | null };
+let held: { display: (() => void) | null; settings: (() => void) | null; remembered: (() => void) | null };
 let holdReplies: boolean;
+/** Also holds the remembered displays (loaded before the settings). */
+let holdRemembered: boolean;
+/** The companion app's displays as the last connection left them. */
+let remembered: unknown;
 let storageListeners: ((changes: Record<string, { newValue?: unknown }>, area: string) => void)[];
 
 function fakeChrome() {
@@ -41,8 +45,10 @@ function fakeChrome() {
     storage: {
       local: {
         get: (key: string, cb: (r: Record<string, unknown>) => void) => {
-          const answer = () => cb({ [key]: key === 'uhdr' ? { hdr: true } : undefined });
+          const answer = () =>
+            cb({ [key]: key === 'uhdr' ? { hdr: true } : key === 'uhdr-companion-displays' ? remembered : undefined });
           if (holdReplies && key === 'uhdr') held.settings = answer;
+          else if (holdRemembered && key === 'uhdr-companion-displays') held.remembered = answer;
           else answer();
         },
       },
@@ -61,10 +67,14 @@ function addVideo(): HTMLVideoElement {
   return v;
 }
 
-async function start(gpu: boolean) {
+async function start(gpu: boolean, battery?: () => Promise<unknown>) {
   vi.resetModules();
   vi.stubGlobal('chrome', fakeChrome());
-  vi.stubGlobal('navigator', { userAgent: navigator.userAgent, gpu: gpu ? {} : undefined });
+  vi.stubGlobal('navigator', {
+    userAgent: navigator.userAgent,
+    gpu: gpu ? {} : undefined,
+    ...(battery ? { getBattery: battery } : {}),
+  });
   const { startContent } = await import('../src/content/index');
   const { state } = await import('../src/content/state');
   startContent();
@@ -74,8 +84,10 @@ async function start(gpu: boolean) {
 
 beforeEach(() => {
   made.length = 0;
-  held = { display: null, settings: null };
+  held = { display: null, settings: null, remembered: null };
   holdReplies = false;
+  holdRemembered = false;
+  remembered = undefined;
   storageListeners = [];
   vi.useFakeTimers();
 });
@@ -145,9 +157,22 @@ it('a copy that starts removes what a copy whose world was destroyed left behind
   v.setAttribute('style', 'opacity: 0 !important');
   v.setAttribute('data-uhdr-opacity', '["0.6",""]');
   const stale = document.createElement('canvas');
-  stale.setAttribute('data-uhdr', '2');
+  stale.setAttribute('data-uhdr', '');
   v.after(stale);
   await start(false);
   expect(stale.isConnected).toBe(false);
   expect(v.style.getPropertyValue('opacity')).toBe('0.6');
+});
+
+it('a settings change during the load still gets Auto peak from the remembered displays', async () => {
+  holdReplies = true;
+  holdRemembered = true;
+  remembered = [{ id: 'a', name: '', primary: true, hdr: true, peakNits: 1350, sdrWhiteNits: 240 }];
+  const state = await start(true, () => new Promise(() => {})); // the Battery API has not answered (its answer would recompute)
+  storageListeners.forEach((l) => l({ uhdr: { newValue: { peakAuto: true } } }, 'local')); // before the displays are known
+  held.remembered!();
+  await vi.advanceTimersByTimeAsync(0);
+  held.settings!();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(state.settings.peakNits).toBe(1350);
 });

@@ -73,6 +73,18 @@ describe('FrameResources', () => {
     expect(fd.live().map((o) => o.label)).toEqual(FIXED);
   });
 
+  it('releaseFrameSized frees the picture-sized textures and keeps the fixed ones; they are made again on demand', () => {
+    const fd = fakeDevice();
+    const r = new FrameResources(fakeGpu(fd));
+    r.ensureMid(1920, 1080);
+    r.ensureClean(640, 360);
+    r.releaseFrameSized();
+    expect(r.mid).toBeNull();
+    expect(r.clean).toBeNull();
+    expect(fd.live().map((o) => o.label)).toEqual(FIXED);
+    expect(r.ensureMid(1920, 1080).texture).toMatchObject({ destroyed: false });
+  });
+
   it('destroy frees everything, once, even when one object throws', () => {
     const fd = fakeDevice();
     const r = new FrameResources(fakeGpu(fd), true);

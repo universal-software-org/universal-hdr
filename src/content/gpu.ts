@@ -24,11 +24,13 @@ export interface GpuState {
   canvasFormat: GPUTextureFormat;
   /** AI upscaler pipelines per network shape (`aiShape`); a shape is added by `ensureAi` (lazily, only when a model of it is wanted). */
   ai: Map<string, AiGpu>;
-  /** The builds in progress, by shape: a second ask for one waits for it. */
-  aiPending: Map<string, Promise<void>>;
+
   /** MicroSR (Lite) pipelines per hidden width; added by `ensureMicro` the first time Lite is wanted. */
   micro: Map<number, MicroGpu>;
-  microPending: Map<number, Promise<void>>;
+  /** The lazy pipeline builds in progress, by buildKey: a second ask for one gets the same build. */
+  builds: Map<string, Promise<void>>;
+  /** Why a lazy build failed on this device, by buildKey: it is not tried again on it (a new device starts with none). */
+  buildFailures: Map<string, string>;
   layoutEasu: GPUBindGroupLayout;
   layoutFinal: GPUBindGroupLayout;
   layoutClean: GPUBindGroupLayout;
@@ -228,9 +230,10 @@ async function createGPU(): Promise<GpuState> {
     module,
     canvasFormat,
     ai: new Map(),
-    aiPending: new Map(),
+
     micro: new Map(),
-    microPending: new Map(),
+    builds: new Map(),
+    buildFailures: new Map(),
     layoutEasu,
     layoutFinal,
     layoutClean,
@@ -266,28 +269,42 @@ export function getGPU(): Promise<GpuState> {
   return gpuPromise;
 }
 
-/** Starts building the AI pipelines for the shape of `model` (once per device and shape). Resolves when `g.ai` has them; rejects (and allows a retry) on failure. */
+/** What names a lazy build in `builds` and `buildFailures`: the AI pipelines per network shape, the MicroSR one per hidden width. */
+export const aiBuildKey = (model: AiModel): string => `ai:${aiShape(model)}`;
+export const microBuildKey = (model: MicroModel): string => `micro:${model.hid}`;
+
+/** Builds the AI pipelines for the shape of `model` (once per device and shape). Resolves when `g.ai` has them; rejects on failure, which is kept. */
 export function ensureAi(g: GpuState, model: AiModel): Promise<void> {
   const shape = aiShape(model);
   if (g.ai.has(shape)) return Promise.resolve();
-  return once(g.aiPending, shape, async () => {
+  return once(g, aiBuildKey(model), async () => {
     g.ai.set(shape, await createAiGpu(g.device, g.module, model));
   });
 }
 
-/** Starts building the MicroSR pipeline of `model` (once per device and width). Resolves when `g.micro` has it; rejects (and allows a retry) on failure. */
+/** Builds the MicroSR pipeline of `model` (once per device and width). Resolves when `g.micro` has it; rejects on failure, which is kept. */
 export function ensureMicro(g: GpuState, model: MicroModel): Promise<void> {
   if (g.micro.has(model.hid)) return Promise.resolve();
-  return once(g.microPending, model.hid, async () => {
+  return once(g, microBuildKey(model), async () => {
     g.micro.set(model.hid, await createMicroGpu(g.device, g.module, model));
   });
 }
 
-/** Runs `build` unless one for `key` is in progress, which is returned instead; the key is free again once it settles. */
-function once<K>(pending: Map<K, Promise<void>>, key: K, build: () => Promise<void>): Promise<void> {
-  const running = pending.get(key);
+/**
+ * Runs `build` once per device: a build in progress is returned instead of starting another, and a failed one is not run again (every overlay
+ * on the device sees it failed, so N videos do not make N failing builds).
+ */
+function once(g: GpuState, key: string, build: () => Promise<void>): Promise<void> {
+  const failed = g.buildFailures.get(key);
+  if (failed !== undefined) return Promise.reject(new Error(failed));
+  const running = g.builds.get(key);
   if (running) return running;
-  const p = build().finally(() => pending.delete(key));
-  pending.set(key, p);
+  const p = build()
+    .catch((err: unknown) => {
+      g.buildFailures.set(key, errMessage(err));
+      throw err;
+    })
+    .finally(() => g.builds.delete(key));
+  g.builds.set(key, p);
   return p;
 }

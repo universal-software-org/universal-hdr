@@ -71,25 +71,19 @@ export const microVec4s = (m: MicroModel): number => {
 };
 
 /** Decodes the base64 blob of a MicroSR net into the array uploaded as the weights uniform buffer (padded to AI_MAX_VEC4S, like the networks). */
-export function decodeMicroWeights(b64: string, model: MicroModel): Float32Array {
-  const bin = atob(b64);
-  const bytes = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-  if (bytes.length !== microVec4s(model) * 16)
-    throw new Error(`MicroSR weights ${model.id}: ${bytes.length} bytes, expected ${microVec4s(model) * 16}`);
-  const dv = new DataView(bytes.buffer);
-  const out = new Float32Array(AI_MAX_VEC4S * 4);
-  for (let i = 0; i < bytes.length / 4; i++) out[i] = dv.getFloat32(i * 4, true);
-  return out;
-}
+export const decodeMicroWeights = (b64: string, model: MicroModel): Float32Array =>
+  decodeFloats(b64, microVec4s(model), `MicroSR weights ${model.id}`);
 
-/** Decodes the base64 blob (little-endian float32) of `model` into the array uploaded as the weights uniform buffer (padded to AI_MAX_VEC4S). */
-export function decodeWeights(b64: string, model: AiModel): Float32Array {
+/** Decodes the base64 blob of `model` into the array uploaded as the weights uniform buffer (padded to AI_MAX_VEC4S). */
+export const decodeWeights = (b64: string, model: AiModel): Float32Array =>
+  decodeFloats(b64, aiVec4s(model), `AI weights ${model.id}`);
+
+/** A base64 blob of exactly `vec4s` little-endian float32 vec4s, padded to AI_MAX_VEC4S. */
+function decodeFloats(b64: string, vec4s: number, what: string): Float32Array {
   const bin = atob(b64);
   const bytes = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-  if (bytes.length !== aiVec4s(model) * 16)
-    throw new Error(`AI weights ${model.id}: ${bytes.length} bytes, expected ${aiVec4s(model) * 16}`);
+  if (bytes.length !== vec4s * 16) throw new Error(`${what}: ${bytes.length} bytes, expected ${vec4s * 16}`);
   const dv = new DataView(bytes.buffer);
   const out = new Float32Array(AI_MAX_VEC4S * 4);
   for (let i = 0; i < bytes.length / 4; i++) out[i] = dv.getFloat32(i * 4, true);

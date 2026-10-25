@@ -23,6 +23,7 @@ import {
   setDisplay,
   setStoredSettings,
   knowsTopHost,
+  recomputeSettings,
   setTopHost,
   state,
   watchPower,
@@ -52,8 +53,6 @@ declare global {
 // An ordinary page load announces nothing and marks nothing (a page can still see an overlay once one runs: the canvas, the hidden video). A page
 // that fires the event itself cannot switch a working copy off, because a copy only stops when its own extension context is gone.
 const TAKEOVER_EVENT = 'uhdr-takeover';
-// Copies from before this scheme stop when <html> carries an owner id other than their own, so the announcement sets one for its duration.
-const LEGACY_OWNER_ATTR = 'data-uhdr-owner';
 let stopped = false;
 let scanTimer: ReturnType<typeof setInterval> | undefined;
 let observer: MutationObserver | undefined;
@@ -245,6 +244,7 @@ async function boot(): Promise<void> {
   if (!rememberedChanged) state.rememberedDisplays = remembered;
   const stored = await loadSettings();
   if (!settingsChanged) setStoredSettings(stored);
+  else recomputeSettings(); // the change's settings, now with the remembered displays (Auto peak)
   watchPower(() => {
     if (stopped) return;
     applyAllSettings(); // the battery settings can turn the extension off (tear down) or back on (scan again)
@@ -283,12 +283,7 @@ export function startContent(): void {
   window.addEventListener(TAKEOVER_EVENT, () => {
     if (!extensionAlive()) shutdown('replaced by a newer copy');
   });
-  if (globalThis.__uhdrReinjected) {
-    const html = document.documentElement;
-    html.setAttribute(LEGACY_OWNER_ATTR, Math.random().toString(36).slice(2));
-    window.dispatchEvent(new Event(TAKEOVER_EVENT));
-    html.removeAttribute(LEGACY_OWNER_ATTR);
-  }
+  if (globalThis.__uhdrReinjected) window.dispatchEvent(new Event(TAKEOVER_EVENT));
   restoreLeftovers(document); // the older copies that heard the announcement have cleaned up; what remains has no owner
   globalThis.__uhdrStatus = buildStatus;
   window.addEventListener('pagehide', withdrawBadge);

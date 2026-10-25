@@ -307,6 +307,23 @@ describe('popup settings', () => {
   });
 });
 
+it('takes the power state from the top frame, wherever it is listed', async () => {
+  const frame = (state: string) => ({
+    frame: 'https://example.com/',
+    supported: true,
+    gpu: null,
+    overlays: [],
+    failures: [],
+    power: { state, source: 'battery-api' },
+  });
+  executeScript.mockResolvedValue([
+    { frameId: 4, result: frame('plugged') },
+    { frameId: 0, result: frame('battery') },
+  ]);
+  const root = await mount();
+  await vi.waitFor(() => expect($(root, 'powerStatus').textContent).toContain('On battery'));
+});
+
 describe('per-monitor profiles', () => {
   it('asks for display access from the checkbox, then makes a profile for this monitor', async () => {
     displayRes = { id: 7, name: 'Dell', isPrimary: true };

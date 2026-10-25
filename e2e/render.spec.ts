@@ -176,3 +176,25 @@ test('a removed video takes its overlay with it', async () => {
   await expect(page.locator('canvas[data-uhdr]')).toHaveCount(0);
   await expect.poll(async () => (await status())?.overlays.length).toBe(0);
 });
+
+// The update itself cannot be run here: Chromium does not bring back an extension loaded from the command line after
+// chrome.runtime.reload(). What the re-injection does to a page is run instead, into a page whose copy is alive (unit-tested with fakes:
+// the takeover of an orphaned copy and the clean-up after a destroyed one, tests/content-index.test.ts and tests/content-start.test.ts).
+test('injecting the content script again into a running page, as the background does after an update, leaves one working copy', async () => {
+  await store({ preset: 'low' });
+  const page = await openPage();
+  await running('Low (EASU)');
+  await worker.evaluate(async (origin) => {
+    const [tab] = await chrome.tabs.query({ url: `${origin}/*` });
+    const target = { tabId: tab!.id!, allFrames: true };
+    const file = chrome.runtime.getManifest().content_scripts![0]!.js![0]!;
+    await chrome.scripting.executeScript({
+      target,
+      func: () => ((globalThis as { __uhdrReinjected?: boolean }).__uhdrReinjected = true),
+    });
+    await chrome.scripting.executeScript({ target, files: [file] });
+  }, ORIGIN);
+  await page.waitForTimeout(1000);
+  await running('Low (EASU)');
+  await expectPicture(page); // exactly one canvas, the video hidden, the picture drawn
+});

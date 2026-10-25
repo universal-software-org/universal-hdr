@@ -19,8 +19,11 @@ export class CanvasPlacement {
     private readonly canvas: HTMLCanvasElement,
   ) {}
 
-  /** Positions and sizes the canvas from the video's computed style: absolute for in-flow and absolute videos, fixed for fixed ones. */
-  apply(showPicture: boolean): void {
+  /**
+   * Positions and sizes the canvas from the video's computed style: absolute for in-flow and absolute videos, fixed for fixed ones.
+   * `remeasure`: check where the canvas landed even if the style is unchanged (the periodic check; otherwise only after a write).
+   */
+  apply(showPicture: boolean, remeasure = false): void {
     const video = this.video;
     const cs = getComputedStyle(video);
     const pl = parseFloat(cs.paddingLeft) || 0;
@@ -70,10 +73,13 @@ export class CanvasPlacement {
     const s = this.canvas.style;
     // Skip redundant writes (this runs periodically); re-apply if the site wiped our style.
     const key = props.map((p) => p[1]).join('|');
-    if (key === this.styleKey && s.getPropertyValue('position')) return;
-    this.styleKey = key;
-    for (const [name, value] of props) s.setProperty(name, value, 'important');
-    if (!cs.transform || cs.transform === 'none') this.correctOffset(insetX, insetY); // the video's own transform: compared rects would be transformed
+    const unchanged = key === this.styleKey && !!s.getPropertyValue('position');
+    if (!unchanged) {
+      this.styleKey = key;
+      for (const [name, value] of props) s.setProperty(name, value, 'important');
+    }
+    // the video's own transform: compared rects would be transformed
+    if ((!unchanged || remeasure) && (!cs.transform || cs.transform === 'none')) this.correctOffset(insetX, insetY); // the video's own transform: compared rects would be transformed
   }
 
   /**
@@ -93,12 +99,15 @@ export class CanvasPlacement {
     s.setProperty('top', parseFloat(s.getPropertyValue('top')) + dy + 'px', 'important');
   }
 
-  /** Puts the canvas back right after the video if the site moved or removed it, and applies the style. */
+  /**
+   * Puts the canvas back right after the video if the site moved or removed it, and applies the style, measuring where the canvas landed
+   * even when the style is unchanged (an ancestor can move the containing block without changing the video's offsets).
+   */
   keepPlaced(showPicture: boolean): void {
     if (!this.canvas.isConnected || this.canvas.previousSibling !== this.video) {
       if (this.video.parentNode) this.video.after(this.canvas);
     }
-    this.apply(showPicture);
+    this.apply(showPicture, true);
   }
 
   /** Makes the next apply() write the style even if it looks unchanged. */

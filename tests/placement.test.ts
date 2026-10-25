@@ -78,6 +78,19 @@ describe('CanvasPlacement', () => {
     expect(css(canvas, 'left')[0]).toBe('32px');
   });
 
+  it('the periodic check measures again with an unchanged style, as an ancestor can move the containing block alone', () => {
+    const { video, canvas, placement } = setup();
+    const rect = (left: number, top: number, width: number) => ({ left, top, width }) as DOMRect;
+    video.getBoundingClientRect = () => rect(100, 200, 664);
+    canvas.getBoundingClientRect = () => rect(112, 213, 640); // in place
+    placement.apply(true);
+    canvas.getBoundingClientRect = () => rect(122, 213, 640); // the containing block moved 10px right; the offsets did not change
+    placement.apply(true);
+    expect(css(canvas, 'left')[0]).toBe('32px'); // an ordinary apply does not measure an unchanged style
+    placement.keepPlaced(true);
+    expect(css(canvas, 'left')[0]).toBe('22px');
+  });
+
   it('puts the canvas back right after the video when the site moves or removes it', () => {
     const { video, canvas, placement } = setup();
     document.body.append(canvas);
@@ -130,7 +143,7 @@ describe('leftovers of a copy whose world was destroyed (Firefox update)', () =>
   /** What such a copy leaves: its canvas after the video, and the video hidden with its own opacity on the element. */
   function leftover(style: string, saved: string | null) {
     const { video, canvas } = setup(style);
-    canvas.setAttribute('data-uhdr', '2');
+    canvas.setAttribute('data-uhdr', '');
     if (saved !== null) video.setAttribute(SAVED_OPACITY_ATTR, saved);
     return { video, canvas };
   }

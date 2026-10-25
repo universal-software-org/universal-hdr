@@ -17,11 +17,16 @@ const gpu = vi.hoisted(() => ({
   ensureAi: vi.fn(),
   ensureMicro: vi.fn(),
 }));
-vi.mock('../src/content/gpu', () => ({
-  getGPU: gpu.getGPU,
-  ensureAi: gpu.ensureAi,
-  ensureMicro: gpu.ensureMicro,
-}));
+vi.mock('../src/content/gpu', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../src/content/gpu')>();
+  return {
+    aiBuildKey: real.aiBuildKey,
+    microBuildKey: real.microBuildKey,
+    getGPU: gpu.getGPU,
+    ensureAi: gpu.ensureAi,
+    ensureMicro: gpu.ensureMicro,
+  };
+});
 
 // Observers the tests drive by hand (happy-dom has no layout, so it would never report anything).
 const intersections: ((entries: { isIntersecting: boolean }[]) => void)[] = [];
@@ -476,6 +481,12 @@ describe('the video element', () => {
   });
 });
 
+/** An AI build that fails the way gpu.ts records it: on the device, for every overlay on it. */
+const failingBuild = (g: GpuState, model: AiModel): Promise<void> => {
+  g.buildFailures.set(`ai:${aiShape(model)}`, 'pipeline failed');
+  return Promise.reject(new Error('pipeline failed'));
+};
+
 describe('AI upscaler', () => {
   const named = (name: string) => ({ name }) as never;
   const fakeAi = (shape: string) => ({
@@ -499,12 +510,12 @@ describe('AI upscaler', () => {
     gpu.ensureAi.mockImplementation((g: GpuState, model: AiModel) => {
       const build = new Promise<void>((r) => {
         done = () => {
-          g.aiPending.delete(aiShape(model));
+          g.builds.delete(`ai:${aiShape(model)}`);
           g.ai.set(aiShape(model), fakeAi(aiShape(model)) as never);
           r();
         };
       });
-      g.aiPending.set(aiShape(model), build);
+      g.builds.set(`ai:${aiShape(model)}`, build);
       return build;
     });
     const { ov, v } = await startOverlay();
@@ -527,7 +538,7 @@ describe('AI upscaler', () => {
 
   it('stays on EASU with a note when the build fails; tries again only for another model or a new device, not on any settings change', async () => {
     setStoredSettings({ preset: 'high', powerSource: 'plugged', cleanup: 0, adaptive: 0 });
-    gpu.ensureAi.mockRejectedValue(new Error('pipeline failed'));
+    gpu.ensureAi.mockImplementation(failingBuild);
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const { ov, v } = await startOverlay();
     await Promise.resolve();
@@ -550,6 +561,20 @@ describe('AI upscaler', () => {
     setStoredSettings({ preset: 'low', powerSource: 'plugged', cleanup: 0, adaptive: 0 });
     ov.applySettings();
     expect(ov.status().upscalerNote).toBeNull(); // the failure is about a model that is not wanted any more
+  });
+
+  it('a build that failed on the device is not tried again by the other overlays on it', async () => {
+    setStoredSettings({ preset: 'high', powerSource: 'plugged', cleanup: 0, adaptive: 0 });
+    gpu.ensureAi.mockImplementation(failingBuild);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const first = await startOverlay();
+    const second = await startOverlay();
+    await Promise.resolve();
+    first.v.frame();
+    second.v.frame();
+    expect(gpu.ensureAi).toHaveBeenCalledOnce();
+    expect(warn).toHaveBeenCalledOnce();
+    expect(second.ov.status().upscalerNote).toBe('AI unavailable, using EASU: pipeline failed');
   });
 
   it('Lite replaces the EASU pass with the MicroSR pass', async () => {
@@ -630,6 +655,23 @@ describe('device loss', () => {
     await new Promise((r) => setTimeout(r, 0));
     expect(ov.destroyed).toBe(true);
     expect(failedVideos.get(v)).toBe('GPU re-init failed: No WebGPU adapter available');
+  });
+});
+
+describe('offscreen', () => {
+  it('frees the picture-sized textures while the video is offscreen, and draws afresh when it is back', async () => {
+    setStoredSettings({ preset: 'low', powerSource: 'plugged', cleanup: 0.5, adaptive: 0 });
+    const { v } = await startOverlay();
+    const big = () => fd.live().filter((o) => /uhdr-(mid|clean)/.test(o.label)).length;
+    expect(big()).toBe(3); // the destination target and the two clean-up textures
+    intersections.at(-1)!([{ isIntersecting: false }]);
+    expect(big()).toBe(0);
+    const frames = fd.frames.length;
+    v.frame();
+    expect(fd.frames.length).toBe(frames); // nothing drawn offscreen
+    intersections.at(-1)!([{ isIntersecting: true }]);
+    expect(big()).toBe(3);
+    expect((fd.writes.at(-1)!.data as Float32Array)[U.RESET_PREV]).toBe(1); // no previous frame survived
   });
 });
 

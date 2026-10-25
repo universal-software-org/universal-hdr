@@ -266,29 +266,19 @@ describe('tabs and windows', () => {
 });
 
 describe('install and update', () => {
-  it('marks each frame as re-injected and finds the copies that cannot be taken over', async () => {
+  it('marks each frame as re-injected before injecting', async () => {
     chrome.runtime.onInstalled.fire({ reason: 'update' });
-    await vi.waitFor(() => expect(chrome.scripting.executeScript).toHaveBeenCalled());
-    const check = (chrome.scripting.executeScript.mock.calls[0]![0] as unknown as { func: () => boolean }).func;
-    /** A frame: the old global, the owner id of the 2026-10-18 copies on <html>, and the marker of the overlay canvas. */
-    const frame = (loaded: boolean, owner: boolean, canvas: '1' | '2' | null) => {
-      vi.stubGlobal('window', { __uhdrLoaded: loaded });
-      vi.stubGlobal('document', {
-        documentElement: { hasAttribute: () => owner },
-        querySelector: (sel: string) =>
-          canvas === '1' || (canvas === '2' && !sel.includes(':not([data-uhdr="2"])')) ? {} : null,
-      });
-      return check();
-    };
-    expect(frame(true, false, null)).toBe(true); // the oldest copies
-    expect(frame(false, false, '1')).toBe(true); // an overlay of a copy without the takeover
-    expect(frame(false, true, '1')).toBe(false); // the 2026-10-18 copies take over by the owner id
-    expect(frame(false, false, '2')).toBe(false); // the current copies
-    expect(frame(false, false, null)).toBe(false);
+    await vi.waitFor(() => expect(chrome.scripting.executeScript).toHaveBeenCalledTimes(2));
+    const [first, second] = chrome.scripting.executeScript.mock.calls.map(([a]) => a) as unknown as [
+      { func: () => void },
+      { files: string[] },
+    ];
+    first.func();
     expect((globalThis as { __uhdrReinjected?: boolean }).__uhdrReinjected).toBe(true);
+    expect(second.files).toEqual(['content-scripts/content.js']);
   });
 
-  it('injects the content script into open web pages without an old copy', async () => {
+  it('injects the content script into every frame of the open web pages', async () => {
     chrome.runtime.onInstalled.fire({ reason: 'update' });
     await vi.waitFor(() =>
       expect(chrome.scripting.executeScript).toHaveBeenCalledWith({
@@ -309,20 +299,6 @@ describe('install and update', () => {
     await new Promise((r) => setTimeout(r, 0));
     expect(chrome.scripting.executeScript).not.toHaveBeenCalled();
     vi.unstubAllEnvs();
-  });
-
-  it('injects only into the frames an old copy does not own', async () => {
-    chrome.scripting.executeScript.mockResolvedValueOnce([
-      { frameId: 0, result: true },
-      { frameId: 3, result: false },
-    ]);
-    chrome.runtime.onInstalled.fire({ reason: 'install' });
-    await vi.waitFor(() =>
-      expect(chrome.scripting.executeScript).toHaveBeenCalledWith({
-        target: { tabId: 11, frameIds: [3] },
-        files: ['content-scripts/content.js'],
-      }),
-    );
   });
 
   it('does nothing on a browser update', () => {

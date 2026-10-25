@@ -187,14 +187,23 @@ export class FrameResources {
     this.cleanIdx = 0;
   }
 
+  /**
+   * Frees the textures sized by the video or the picture (the destination target, the clean-up pair, the AI feature maps), which are most of
+   * an overlay's GPU memory; the next frame makes them again. For an overlay whose video is offscreen, so that a page full of videos only
+   * holds them for the ones on screen.
+   */
+  releaseFrameSized(): void {
+    free(this.mid?.texture);
+    this.mid = null;
+    this.releaseClean();
+    this.ai.release();
+  }
+
   /** Frees everything. Safe to call more than once and after the device was lost. */
   destroy(): void {
     this.destroyed = true;
     for (const o of this.fixed) free(o);
     this.fixed.length = 0;
-    free(this.mid?.texture);
-    this.mid = null;
-    this.releaseClean();
-    this.ai.release();
+    this.releaseFrameSized();
   }
 }

@@ -8,7 +8,7 @@ import { MICRO_MODEL, aiModel, aiShape, aiWanted, resolvePreset, upscalerNote, u
 import type { AiModel, Resolved, Tier } from './aimath';
 import { emptyLayout, fitLayout } from './fit';
 import { FramePump } from './framepump';
-import { ensureAi, ensureMicro, getGPU } from './gpu';
+import { aiBuildKey, ensureAi, ensureMicro, getGPU, microBuildKey } from './gpu';
 import type { GpuState } from './gpu';
 import type { GpuTimer } from './gputimer';
 import { microPass } from './micro';
@@ -66,11 +66,12 @@ class FrameHistory {
     this.microRan = false;
   }
 
-  /** A new source, a seek or a new device: nothing from earlier frames applies. */
+  /** A new source, a seek, a new device or freed textures: nothing from earlier frames applies. */
   restart(): void {
     this.skipped();
     this.resetPrev = true;
     this.resetStats = true;
+    this.aiKey = '';
   }
 }
 
@@ -89,14 +90,8 @@ export class Overlay {
   private lastTier: Tier = 'low'; // what Auto picked last (hysteresis); forgotten when the source size changes
   private lastSrcKey = '';
   private resolved: Resolved | null = null; // what the preset means right now, for the status
-  /**
-   * The upscaler whose pipelines failed to build on this device ('micro' or the AI model id) and why: it stays on EASU (with a note in the
-   * status) and is not built again until another upscaler is picked or the device is new. A settings change alone is no reason to retry; a
-   * slider drag would rebuild a failing pipeline several times a second.
-   */
-  private buildFailure: { upscaler: string; error: string } | null = null;
-  /** The upscaler the last frame wanted (as buildFailure names it), for the status note. */
-  private wantedUpscaler = '';
+  /** The lazy build (buildKey) of the upscaler the last frame wanted, '' for EASU: its failure is the status note. */
+  private wantedBuild = '';
 
   private phase: Phase = 'starting';
   /** A frame has been drawn since start: until then the video stays visible (its poster or first frame) and the canvas hidden. */
@@ -149,8 +144,7 @@ export class Overlay {
       () => this.visible,
     );
     this.canvas = document.createElement('canvas');
-    // '2': drawn by a copy that stops when a re-injected copy announces itself (the background tells such copies from older ones by it).
-    this.canvas.setAttribute('data-uhdr', '2');
+    this.canvas.setAttribute('data-uhdr', ''); // found by restoreLeftovers
     this.placement = new CanvasPlacement(video, this.canvas);
     this.hider = new VideoHider(video);
   }
@@ -319,6 +313,8 @@ export class Overlay {
       this.visible = last.isIntersecting;
       if (!this.visible && was) {
         this.pump.cancel(); // see FramePump: nothing may stay pending on an offscreen video
+        this.res?.releaseFrameSized(); // its GPU memory, until it is back on screen
+        this.hist.restart(); // nothing of the freed frames carries over
       } else if (this.visible && !was) {
         this.pump.arm();
         this.lastFrameStamp = performance.now(); // give the callback time to resume before the watchdog looks
@@ -438,7 +434,6 @@ export class Overlay {
     }
     this.res?.destroy(); // a no-op on the lost device, but it leaves nothing behind that refers to it
     this.res = null;
-    this.buildFailure = null; // a new device may build it
     this.initGPU().then(
       () => {
         if (this.destroyed) return;
@@ -825,41 +820,40 @@ export class Overlay {
     this.lastScale = Math.min(L.w / (video.videoWidth * cropU), L.h / (video.videoHeight * cropV));
     this.resolved = resolved;
     this.lastTier = resolved.tier;
-    this.wantedUpscaler = '';
+    this.wantedBuild = '';
     if (!aiWanted(resolved.upscaler, settings.vsr, L.w, L.h, video.videoWidth, video.videoHeight, cropU, cropV))
       return { kind: 'easu' };
     if (resolved.upscaler === 'micro') {
-      this.wantedUpscaler = 'micro';
       const micro = g.micro.get(MICRO_MODEL.hid);
       if (micro) return { kind: 'micro', micro };
-      if (!g.microPending.has(MICRO_MODEL.hid)) this.build('micro', 'MicroSR', () => ensureMicro(g, MICRO_MODEL));
+      this.build(g, microBuildKey(MICRO_MODEL), 'MicroSR', () => ensureMicro(g, MICRO_MODEL));
       return { kind: 'easu' };
     }
     const model = aiModel(resolved.model);
-    this.wantedUpscaler = model.id;
     const ai = g.ai.get(aiShape(model));
     if (ai) return { kind: 'ai', ai, model };
-    if (!g.aiPending.has(aiShape(model))) this.build(model.id, 'AI', () => ensureAi(g, model));
+    this.build(g, aiBuildKey(model), 'AI', () => ensureAi(g, model));
     return { kind: 'easu' };
   }
 
-  /** Builds an upscaler's pipelines lazily (once; the caller skips one in progress, a failed one is not repeated) and draws again when ready. */
-  private build(upscaler: string, what: string, start: () => Promise<void>): void {
-    if (this.buildFailure?.upscaler === upscaler) return;
-    const res = this.res; // the device the build is for
+  /**
+   * Starts an upscaler's lazy pipeline build, unless it is in progress or failed on this device (gpu.ts keeps both, for every overlay), and
+   * draws again when it is ready. Until then the frame uses EASU.
+   */
+  private build(g: GpuState, key: string, what: string, start: () => Promise<void>): void {
+    this.wantedBuild = key;
+    if (g.builds.has(key) || g.buildFailures.has(key)) return;
     start().then(
       () => this.renderOnce(),
       (err: unknown) => {
-        if (this.res !== res) return; // the device was lost meanwhile: the failure says nothing about the new one
-        this.buildFailure = { upscaler, error: errMessage(err) };
-        console.warn(`[Universal HDR] ${what} upscaler unavailable:`, this.buildFailure.error);
+        if (this.res?.g === g) console.warn(`[Universal HDR] ${what} upscaler unavailable:`, errMessage(err));
       },
     );
   }
 
-  /** Why the upscaler the last frame wanted is not running, when its build failed. */
+  /** Why the upscaler the last frame wanted is not running, when its build failed on this device. */
   private buildError(): string | null {
-    return this.buildFailure && this.buildFailure.upscaler === this.wantedUpscaler ? this.buildFailure.error : null;
+    return (this.wantedBuild && this.res?.g.buildFailures.get(this.wantedBuild)) || null;
   }
 
   /** The upscale into the destination-size target: the AI network plus its resample, the Lite pass, or EASU. */

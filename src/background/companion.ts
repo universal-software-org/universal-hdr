@@ -27,6 +27,10 @@ export interface CompanionIo {
 }
 
 export const RETRY_MIN_MS = 1000;
+/**
+ * The longest retry delay. In practice an MV3 worker without an open port is stopped after about 30 seconds idle, and its timers with it,
+ * so the long delays are rarely reached: the next start of the worker (a page asking for the display, the popup) tries again from RETRY_MIN_MS.
+ */
 export const RETRY_MAX_MS = 5 * 60 * 1000;
 /** The retry delay starts over only after the link stayed up this long, so a host that crashes right after its first message is not restarted every second. */
 export const STABLE_MS = 30 * 1000;

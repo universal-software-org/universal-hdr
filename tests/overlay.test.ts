@@ -372,6 +372,29 @@ describe('frames', () => {
     expect(failedVideos.get(second.v)).toBe('importExternalTexture failed: busy');
   });
 
+  it('a video with no current frame skips the frame without touching the canvas, and gives up only if it lasts', async () => {
+    const { ov, v } = await startOverlay();
+    const before = fd.frames.length;
+    let taken = 0;
+    const getCurrentTexture = ctx.getCurrentTexture;
+    ctx.getCurrentTexture = () => {
+      taken++;
+      return getCurrentTexture();
+    };
+    fd.importError = Object.assign(new Error("doesn't have back resource"), { name: 'OperationError' });
+    v.frame();
+    expect(ov.destroyed).toBe(false);
+    expect(fd.frames.length).toBe(before);
+    expect(taken).toBe(0);
+    fd.importError = null;
+    v.frame();
+    expect(fd.frames.length).toBe(before + 1);
+    fd.importError = Object.assign(new Error("doesn't have back resource"), { name: 'OperationError' });
+    for (let i = 0; i < 200 && !ov.destroyed; i++) v.frame();
+    expect(ov.destroyed).toBe(true);
+    expect(failedVideos.get(v)).toBe("importExternalTexture failed: doesn't have back resource");
+  });
+
   it('a render error ends the overlay instead of leaving the video hidden behind a frozen canvas', async () => {
     const { ov, v } = await startOverlay();
     ctx.getCurrentTexture = () => {

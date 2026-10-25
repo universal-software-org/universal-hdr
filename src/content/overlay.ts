@@ -33,6 +33,8 @@ import { UNIFORM_FLOATS, U, packUniforms, resolveSrgbEncoding } from './uniforms
 import type { Layout } from './uniforms';
 
 const CLEAR_BLACK = { r: 0, g: 0, b: 0, a: 1 };
+/** Frames in a row whose video frame could not be imported (Chromium's player had none to hand out) before giving up. */
+const MAX_MISSED_IMPORTS = 120;
 /** A second device loss within this long destroys the overlay (a GPU that keeps failing); a later one is recovered from like the first. */
 export const DEVICE_LOSS_WINDOW_MS = 60_000;
 
@@ -96,6 +98,8 @@ export class Overlay {
   private phase: Phase = 'starting';
   /** A frame has been drawn since start: until then the video stays visible (its poster or first frame) and the canvas hidden. */
   private hasPicture = false;
+  /** Frames in a row whose import found no current video frame. */
+  private missedImports = 0;
   private suspended = false; // native video fullscreen
   private visible = true;
   /** When the GPU device was last lost (0 = never): a second loss soon after gives up instead of looping on a failing GPU. */
@@ -670,6 +674,33 @@ export class Overlay {
       return;
     }
 
+    const g = res.g;
+    const device = g.device;
+    const L = this.layout;
+
+    // Imported before the canvas texture is taken: a frame skipped here leaves the last picture up instead of a blank canvas.
+    let external: GPUExternalTexture | null = null;
+    if (L.w > 0 && L.h > 0) {
+      try {
+        external = device.importExternalTexture({ source: video });
+      } catch (err) {
+        const name = err && (err as { name?: unknown }).name;
+        if (name === 'SecurityError') {
+          this.destroy('cross-origin video (no CORS)', true);
+          return;
+        }
+        // Chromium throws OperationError while its player holds no current frame ("doesn't have back resource"), seen on
+        // Gemini's videos; a later frame usually has one.
+        if (name === 'OperationError' && ++this.missedImports < MAX_MISSED_IMPORTS) {
+          this.hist.skipped();
+          return;
+        }
+        this.destroy('importExternalTexture failed: ' + errMessage(err), true);
+        return;
+      }
+      this.missedImports = 0;
+    }
+
     let canvasTexture: GPUTexture;
     let canvasView: GPUTextureView;
     try {
@@ -680,28 +711,15 @@ export class Overlay {
       return;
     }
 
-    const g = res.g;
-    const device = g.device;
-    const L = this.layout;
     const encoder = device.createCommandEncoder({ label: 'uhdr-frame' });
 
-    if (L.w <= 0 || L.h <= 0) {
+    if (!external) {
       encoder
         .beginRenderPass({
           colorAttachments: [{ view: canvasView, loadOp: 'clear', storeOp: 'store', clearValue: CLEAR_BLACK }],
         })
         .end();
       device.queue.submit([encoder.finish()]);
-      return;
-    }
-
-    let external: GPUExternalTexture;
-    try {
-      external = device.importExternalTexture({ source: video });
-    } catch (err) {
-      const name = err && (err as { name?: unknown }).name;
-      if (name === 'SecurityError') this.destroy('cross-origin video (no CORS)', true);
-      else this.destroy('importExternalTexture failed: ' + errMessage(err), true);
       return;
     }
 

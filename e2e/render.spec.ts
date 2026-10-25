@@ -53,6 +53,9 @@ test.beforeEach(async () => {
       '--enable-features=Vulkan',
       '--use-vulkan=swiftshader',
       '--disable-vulkan-surface',
+      // No X11 window surface: on a machine without a display (CI), ANGLE asks SwiftShader for VK_KHR_xcb_surface, fails to start, and
+      // with no GL no video frame can be imported.
+      '--ozone-platform=headless',
     ],
   });
   await context.route(`${ORIGIN}/**`, (route) => route.fulfill({ contentType: 'text/html', body: PAGE }));

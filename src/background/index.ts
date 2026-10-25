@@ -62,8 +62,15 @@ async function pushAllWindows(): Promise<void> {
 // Toolbar badge: colour = HDR state, text = the tier that runs (see src/shared/badge.ts). Frames report, the best one is shown.
 const badges = new TabBadges(chrome.action);
 chrome.tabs.onRemoved.addListener((tabId) => badges.forget(tabId));
+/** Asks every frame of a tab to report its badge again: they otherwise report only changes. */
+function collectBadges(tabId: number): void {
+  chrome.tabs.sendMessage(tabId, { type: 'uhdr-report-badge' } satisfies RuntimeMessage).catch(() => {});
+}
 chrome.tabs.onUpdated.addListener((tabId, change) => {
-  if (change.status === 'loading') badges.forget(tabId); // a navigation: the old frames are gone, the new ones report again
+  // A navigation: the old frames are gone and the new ones report on their own. An in-page navigation can report 'loading' too, and its
+  // frames stay and keep quiet, so every frame is asked once the tab has loaded.
+  if (change.status === 'loading') badges.forget(tabId);
+  else if (change.status === 'complete') collectBadges(tabId);
 });
 
 // Optional companion app (nativeMessaging is an optional permission, so connectNative may be absent until the popup asks for it).
@@ -231,10 +238,7 @@ export function startBackground(): void {
   // A (re)started worker has no badges: the frames report only changes, so ask every tab for its badge again.
   void chrome.tabs.query({}).then(
     (tabs) => {
-      for (const tab of tabs) {
-        if (tab.id !== undefined)
-          chrome.tabs.sendMessage(tab.id, { type: 'uhdr-report-badge' } satisfies RuntimeMessage).catch(() => {});
-      }
+      for (const tab of tabs) if (tab.id !== undefined) collectBadges(tab.id);
     },
     () => {},
   );

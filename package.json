@@ -4,7 +4,7 @@
   "private": true,
   "license": "MPL-2.0",
   "type": "module",
-  "description": "Universal HDR + VSR Chrome MV3 extension (TypeScript)",
+  "description": "Universal HDR + VSR: a Chrome and Firefox MV3 extension (TypeScript)",
   "scripts": {
     "dev": "wxt",
     "postinstall": "wxt prepare",

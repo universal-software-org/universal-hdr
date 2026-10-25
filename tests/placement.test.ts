@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 // The canvas over the video's content box, and the video hidden under it with its own opacity given back.
 import { afterEach, describe, expect, it } from 'vitest';
-import { CanvasPlacement, VideoHider } from '../src/content/placement';
+import { CanvasPlacement, SAVED_OPACITY_ATTR, VideoHider, restoreLeftovers } from '../src/content/placement';
 
 /** A <video> with a layout (happy-dom does none): 640x360 with 10px padding at (20, 30), inside a positioned parent. */
 function setup(style = 'padding: 10px;') {
@@ -63,6 +63,21 @@ describe('CanvasPlacement', () => {
     expect(css(canvas, 'width')[0]).toBe('640px');
   });
 
+  it('moves the canvas by what it is off when its containing block is not the offsetParent (a table cell)', () => {
+    const { video, canvas, placement } = setup();
+    const rect = (left: number, top: number, width: number) => ({ left, top, width }) as DOMRect;
+    video.getBoundingClientRect = () => rect(100, 200, 664);
+    // Placed at left 32 / top 43 from the offsetParent, it lands 15px right and 7px low of the video's content box (100 + 12, 200 + 13).
+    canvas.getBoundingClientRect = () => rect(127, 220, 640);
+    placement.apply(true);
+    expect(css(canvas, 'left')).toEqual(['17px', 'important']);
+    expect(css(canvas, 'top')).toEqual(['36px', 'important']);
+    canvas.getBoundingClientRect = () => rect(127, 220, 1280); // scaled by an ancestor: screen pixels are not CSS pixels, left alone
+    placement.invalidate();
+    placement.apply(true);
+    expect(css(canvas, 'left')[0]).toBe('32px');
+  });
+
   it('puts the canvas back right after the video when the site moves or removes it', () => {
     const { video, canvas, placement } = setup();
     document.body.append(canvas);
@@ -108,5 +123,45 @@ describe('VideoHider', () => {
     video.style.setProperty('opacity', '1');
     await Promise.resolve();
     expect(video.style.getPropertyValue('opacity')).toBe('1'); // no longer watched
+  });
+});
+
+describe('leftovers of a copy whose world was destroyed (Firefox update)', () => {
+  /** What such a copy leaves: its canvas after the video, and the video hidden with its own opacity on the element. */
+  function leftover(style: string, saved: string | null) {
+    const { video, canvas } = setup(style);
+    canvas.setAttribute('data-uhdr', '2');
+    if (saved !== null) video.setAttribute(SAVED_OPACITY_ATTR, saved);
+    return { video, canvas };
+  }
+
+  it('the saved opacity is on the element while hidden, and gone after the restore', () => {
+    const { video } = setup('opacity: 0.5');
+    const hider = new VideoHider(video);
+    hider.hide();
+    expect(video.getAttribute(SAVED_OPACITY_ATTR)).toBe('["0.5",""]');
+    hider.restore();
+    expect(video.hasAttribute(SAVED_OPACITY_ATTR)).toBe(false);
+  });
+
+  it('a new hider takes the saved value, not the leftover 0 !important', () => {
+    const { video } = leftover('opacity: 0 !important', '["0.7","important"]');
+    const hider = new VideoHider(video);
+    hider.hide();
+    hider.restore();
+    expect(css(video, 'opacity')).toEqual(['0.7', 'important']);
+  });
+
+  it('restoreLeftovers removes the canvases and gives the videos their opacity back', () => {
+    const a = leftover('opacity: 0 !important', '["",""]');
+    const b = leftover('opacity: 0 !important', 'not json');
+    const c = leftover('opacity: 0.9', null); // not hidden: left alone
+    restoreLeftovers(document);
+    expect(document.querySelectorAll('canvas[data-uhdr]')).toHaveLength(0);
+    for (const v of [a.video, b.video]) {
+      expect(v.style.getPropertyValue('opacity')).toBe('');
+      expect(v.hasAttribute(SAVED_OPACITY_ATTR)).toBe(false);
+    }
+    expect(c.video.style.getPropertyValue('opacity')).toBe('0.9');
   });
 });

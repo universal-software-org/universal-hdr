@@ -27,13 +27,14 @@ import {
   state,
   watchPower,
 } from './state';
+import { restoreLeftovers } from './placement';
 import { buildStatus } from './status';
 
 declare global {
   // Read by the popup through chrome.scripting.executeScript.
   // eslint-disable-next-line no-var
   var __uhdrStatus: (() => StatusFrame) | undefined;
-  // Set by the background worker just before it injects this script into a page that was already open (src/background/index.ts).
+  // Set by the background worker just before it injects this script into a page that was already open (src/background/reinject.ts).
   // eslint-disable-next-line no-var
   var __uhdrReinjected: boolean | undefined;
   /** Set by the running copy in this world: another one injected into the same world (twice by mistake) does not start. */
@@ -43,9 +44,11 @@ declare global {
 
 // --- Lifecycle ------------------------------------------------------------------------------------------------------------------
 // After the extension is updated or reloaded, the copy already running in a page is orphaned (its chrome.* calls throw) and Chrome does not inject
-// the new one into open pages; the background worker does that (onInstalled). Such a re-injected copy announces itself with an event on the window
-// (the DOM is shared between copies even if their JS worlds are not), and every older copy whose extension is gone then removes its overlays and
-// stops at once. A copy also stops by itself once it notices that its extension is gone, so a page never keeps a dead overlay.
+// the new one into open pages; the background worker does that (src/background/reinject.ts). Such a re-injected copy announces itself with an event
+// on the window (the DOM is shared between copies even if their JS worlds are not), and every older copy whose extension is gone then removes its
+// overlays and stops at once. A copy also stops by itself once it notices that its extension is gone (the next scan).
+// Firefox instead destroys the old copy's world on an update, so it never runs again: a new copy removes what such a copy left behind
+// (restoreLeftovers). A disable or uninstall in Firefox leaves the page as it was (a frozen canvas over a hidden video) until it is reloaded.
 // An ordinary page load announces nothing and marks nothing (a page can still see an overlay once one runs: the canvas, the hidden video). A page
 // that fires the event itself cannot switch a working copy off, because a copy only stops when its own extension context is gone.
 const TAKEOVER_EVENT = 'uhdr-takeover';
@@ -70,6 +73,7 @@ function shutdown(reason: string): void {
 }
 
 let lastBadge: Badge | null | undefined; // undefined = nothing sent yet
+let badgeRechecks: ReturnType<typeof setTimeout>[] = [];
 
 /** Tells the background what the toolbar badge should show for this frame (only when it changed). */
 function reportBadge(): void {
@@ -175,8 +179,10 @@ async function boot(): Promise<void> {
       setStoredSettings(change.newValue);
       applyAllSettings();
       reportBadge();
-      // The overlays pick up the new settings on their next frame, so look again shortly (instead of waiting for the next scan).
-      for (const ms of [150, 600]) setTimeout(reportBadge, ms);
+      // The overlays pick up the new settings on their next frame, so look again shortly (instead of waiting for the next scan); a slider
+      // drag restarts the timers instead of stacking them.
+      for (const t of badgeRechecks) clearTimeout(t);
+      badgeRechecks = [150, 600].map((ms) => setTimeout(reportBadge, ms));
     });
   } catch {
     /* extension context invalidated */
@@ -283,6 +289,7 @@ export function startContent(): void {
     window.dispatchEvent(new Event(TAKEOVER_EVENT));
     html.removeAttribute(LEGACY_OWNER_ATTR);
   }
+  restoreLeftovers(document); // the older copies that heard the announcement have cleaned up; what remains has no owner
   globalThis.__uhdrStatus = buildStatus;
   window.addEventListener('pagehide', withdrawBadge);
   window.addEventListener('pageshow', reportBadge);

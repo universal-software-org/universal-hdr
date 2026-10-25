@@ -2,7 +2,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 import { Overlay } from './overlay';
-import { MIN_H, MIN_W, failedVideos, isActive, overlayByVideo, overlays, watching } from './state';
+import { MIN_H, MIN_W, failedVideos, isActive, overlayByVideo, overlays } from './state';
 
 // --- Video detection ---------------------------------------------------------------
 
@@ -25,7 +25,6 @@ const waiting = new Map<HTMLVideoElement, AbortController>();
 function stopWaiting(video: HTMLVideoElement): void {
   waiting.get(video)?.abort();
   waiting.delete(video);
-  watching.delete(video);
 }
 
 export function consider(video: Element): void {
@@ -33,8 +32,7 @@ export function consider(video: Element): void {
   if (!(video instanceof HTMLVideoElement)) return;
   if (overlayByVideo.has(video) || failedVideos.has(video)) return;
   if (!eligible(video)) {
-    if (!watching.has(video)) {
-      watching.add(video);
+    if (!waiting.has(video)) {
       const listeners = new AbortController();
       waiting.set(video, listeners);
       const recheck = (): void => {
@@ -46,6 +44,7 @@ export function consider(video: Element): void {
     }
     return;
   }
+  stopWaiting(video); // eligible by now without one of its events (a scan found it): it is not waited for any more
   const ov = new Overlay(video);
   overlayByVideo.set(video, ov);
   overlays.add(ov);

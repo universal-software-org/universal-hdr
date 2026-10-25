@@ -604,6 +604,25 @@ describe('device loss', () => {
     expect(failedVideos.get(v)).toBe('GPU device lost twice within a minute');
   });
 
+  it('an AI build that fails after the device was lost does not count against the new device', async () => {
+    setStoredSettings({ preset: 'high', powerSource: 'plugged', cleanup: 0, adaptive: 0 });
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    let fail!: (err: Error) => void;
+    gpu.ensureAi.mockImplementationOnce(() => new Promise<void>((_, reject) => (fail = reject)));
+    const { ov } = await startOverlay(); // starts the build on the first device
+    gpu.ensureAi.mockResolvedValue(undefined); // the new device's builds succeed (without pipelines: asked again each frame)
+    freshGpu();
+    ov.onDeviceLost();
+    await Promise.resolve();
+    await Promise.resolve();
+    fail(new Error('device lost')); // the first device's build, late
+    await Promise.resolve();
+    gpu.ensureAi.mockClear();
+    ov.renderOnce();
+    expect(gpu.ensureAi).toHaveBeenCalledOnce(); // still built on the new device, not skipped as failed
+    expect(ov.status().upscalerNote).not.toMatch(/AI unavailable/);
+  });
+
   it('ends the overlay when no new device can be had', async () => {
     const { ov, v } = await startOverlay();
     gpu.getGPU.mockImplementation(() => Promise.reject(new Error('No WebGPU adapter available')));

@@ -46,7 +46,6 @@ export const state = {
 export const overlays = new Set<Overlay>();
 export const overlayByVideo = new WeakMap<HTMLVideoElement, Overlay>();
 export const failedVideos = new WeakMap<HTMLVideoElement, string>(); // video -> reason (permanent until 'emptied')
-export const watching = new WeakSet<HTMLVideoElement>();
 export const failureLog: { key: string; src: string; reason: string }[] = [];
 export const hdrQuery: MediaQueryList | null =
   typeof matchMedia === 'function' ? matchMedia('(dynamic-range: high)') : null;

@@ -228,6 +228,14 @@ describe('start-up', () => {
 });
 
 describe('tabs and windows', () => {
+  it('asks the frames of a loaded tab for their badges, which an in-page navigation would otherwise leave forgotten', () => {
+    chrome.tabs.sendMessage.mockClear();
+    chrome.tabs.onUpdated.fire(3, { status: 'loading' });
+    expect(chrome.tabs.sendMessage).not.toHaveBeenCalled();
+    chrome.tabs.onUpdated.fire(3, { status: 'complete' });
+    expect(chrome.tabs.sendMessage).toHaveBeenCalledWith(3, { type: 'uhdr-report-badge' });
+  });
+
   it("forgets a tab's frames when it navigates or closes, so an old frame's badge no longer counts", () => {
     const hdr = { kind: 'hdr', text: 'HDR' };
     const badgeOf = (tabId: number) =>

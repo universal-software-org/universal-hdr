@@ -150,6 +150,25 @@ export function upscalerStatus(r: Resolved | null, preset: Preset | string, aiRa
   return preset === 'auto' && r?.reason ? `${what} - Auto: ${r.reason}` : what;
 }
 
+/**
+ * Why a fixed upscaler preset is selected but not running, or why Auto's AI pick is not (its build failed); null when it runs or plain EASU
+ * is what was asked for. `ran`: the AI or Lite pass ran last frame; `buildError`: why the wanted upscaler's pipelines could not be built.
+ */
+export function upscalerNote(
+  r: Resolved | null,
+  preset: Preset | string,
+  vsr: boolean,
+  ran: boolean,
+  buildError: string | null,
+): string | null {
+  const auto = preset === 'auto';
+  if (ran || !r || (r.upscaler === 'easu' && (auto || preset === 'low'))) return null;
+  if (buildError) return `AI unavailable, using EASU: ${buildError}`;
+  if (auto) return null;
+  if (!vsr) return 'AI needs upscaling turned on';
+  return `AI only runs when the video is upscaled by more than ${AI_MIN_SCALE}x (using EASU now)`;
+}
+
 /** Source pixels per second in MP/s (fps 0 = unknown, counts as 30). */
 export const pixelRate = (srcW: number, srcH: number, fps: number): number =>
   (srcW * srcH * (fps > 0 ? fps : 30)) / 1e6;

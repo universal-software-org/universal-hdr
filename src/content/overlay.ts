@@ -4,7 +4,7 @@
 import { errMessage } from '../shared/errors';
 import type { OverlayStatus } from '../shared/types';
 import type { AiGpu } from './ai';
-import { MICRO_MODEL, aiModel, aiShape, aiWanted, resolvePreset, upscalerStatus } from './aimath';
+import { MICRO_MODEL, aiModel, aiShape, aiWanted, resolvePreset, upscalerNote, upscalerStatus } from './aimath';
 import type { AiModel, Resolved, Tier } from './aimath';
 import { emptyLayout, fitLayout } from './fit';
 import { FramePump } from './framepump';
@@ -846,9 +846,11 @@ export class Overlay {
   /** Builds an upscaler's pipelines lazily (once; the caller skips one in progress, a failed one is not repeated) and draws again when ready. */
   private build(upscaler: string, what: string, start: () => Promise<void>): void {
     if (this.buildFailure?.upscaler === upscaler) return;
+    const res = this.res; // the device the build is for
     start().then(
       () => this.renderOnce(),
       (err: unknown) => {
+        if (this.res !== res) return; // the device was lost meanwhile: the failure says nothing about the new one
         this.buildFailure = { upscaler, error: errMessage(err) };
         console.warn(`[Universal HDR] ${what} upscaler unavailable:`, this.buildFailure.error);
       },
@@ -949,35 +951,8 @@ export class Overlay {
     }
   }
 
-  /** Why a fixed AI preset is selected but not running (or Auto's AI failed); null when it runs or is not selected. */
-  private upscalerNote(): string | null {
-    const r = this.resolved;
-    const auto = state.settings.preset === 'auto';
-    if (
-      this.hist.aiRan ||
-      this.hist.microRan ||
-      !r ||
-      (r.upscaler === 'easu' && (auto || state.settings.preset === 'low'))
-    )
-      return null;
-    const error = this.buildError();
-    if (error) return `AI unavailable, using EASU: ${error}`;
-    if (auto) return null;
-    if (!state.settings.vsr) return 'AI needs upscaling turned on';
-    return 'AI only runs when the video is upscaled by more than 1.3x (using EASU now)';
-  }
-
-  /** The status line for the upscaler (see upscalerStatus). */
-  private upscalerLabel(): string {
-    return upscalerStatus(
-      this.resolved,
-      state.settings.preset,
-      this.hist.aiRan || this.hist.microRan,
-      !!this.buildError(),
-    );
-  }
-
   status(): OverlayStatus {
+    const ran = this.hist.aiRan || this.hist.microRan;
     let st = 'running';
     if (this.suspended) st = 'suspended (video fullscreen)';
     else if (this.sourceBypass) st = 'bypassed (native HDR source)';
@@ -996,8 +971,8 @@ export class Overlay {
       sourceTransfer: this.source.transfer,
       colorSpace: this.encodeSrgb ? 'srgb (fallback)' : 'srgb-linear',
       encoding: this.useSrgbEncoding() ? 'sRGB curve' : 'linear',
-      upscalerNote: this.upscalerNote(),
-      upscaler: this.upscalerLabel(),
+      upscalerNote: upscalerNote(this.resolved, state.settings.preset, state.settings.vsr, ran, this.buildError()),
+      upscaler: upscalerStatus(this.resolved, state.settings.preset, ran, !!this.buildError()),
       hdrOn: !!state.settings.hdr,
       vsrOn: !!state.settings.vsr,
       tier: this.resolved && (this.hist.aiRan || this.hist.microRan) ? this.resolved.tier : 'low',

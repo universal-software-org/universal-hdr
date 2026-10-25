@@ -139,3 +139,15 @@ it('a settings change made while the stored settings load wins over what the loa
   await vi.advanceTimersByTimeAsync(0);
   expect(state.settings.hdr).toBe(false);
 });
+
+it('a copy that starts removes what a copy whose world was destroyed left behind (Firefox update)', async () => {
+  const v = addVideo();
+  v.setAttribute('style', 'opacity: 0 !important');
+  v.setAttribute('data-uhdr-opacity', '["0.6",""]');
+  const stale = document.createElement('canvas');
+  stale.setAttribute('data-uhdr', '2');
+  v.after(stale);
+  await start(false);
+  expect(stale.isConnected).toBe(false);
+  expect(v.style.getPropertyValue('opacity')).toBe('0.6');
+});

@@ -16,6 +16,7 @@ import {
   aiWanted,
   decodeWeights,
   resolvePreset,
+  upscalerNote,
   upscalerStatus,
 } from '../src/content/aimath';
 
@@ -322,4 +323,23 @@ describe('upscaler status line', () => {
     expect(upscalerStatus(resolvePreset('high', { ...inputs, power: 'plugged' }), 'high', false, false)).toBe('EASU');
   });
   it('no decision yet', () => expect(upscalerStatus(null, 'auto', false, false)).toBe('EASU'));
+});
+
+describe('upscalerNote', () => {
+  const inp = { vsr: true, dstW: 1920, dstH: 1080, srcW: 640, srcH: 360, fps: 30, power: 'plugged' as const };
+  const high = resolvePreset('high', inp);
+  it('says nothing while it runs, before anything was resolved, or for plain EASU asked for', () => {
+    expect(upscalerNote(high, 'high', true, true, null)).toBeNull();
+    expect(upscalerNote(null, 'high', true, false, null)).toBeNull();
+    expect(upscalerNote(resolvePreset('low', inp), 'low', true, false, null)).toBeNull();
+  });
+  it('gives the build error first, then why a fixed preset waits; Auto only reports a failure', () => {
+    expect(upscalerNote(high, 'high', true, false, 'out of memory')).toBe('AI unavailable, using EASU: out of memory');
+    expect(upscalerNote(high, 'high', false, false, null)).toBe('AI needs upscaling turned on');
+    expect(upscalerNote(high, 'high', true, false, null)).toBe(
+      'AI only runs when the video is upscaled by more than 1.3x (using EASU now)',
+    );
+    const auto = resolvePreset('auto', inp);
+    expect(upscalerNote(auto, 'auto', true, false, null)).toBeNull();
+  });
 });

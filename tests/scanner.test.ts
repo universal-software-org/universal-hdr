@@ -26,7 +26,7 @@ const {
   stopScanner,
   watchShadowRoots,
 } = await import('../src/content/scanner');
-const { overlays, setStoredSettings } = await import('../src/content/state');
+const { overlayByVideo, overlays, setStoredSettings } = await import('../src/content/state');
 
 /** A <video> with metadata and a layout size (happy-dom does no layout). */
 function videoEl(w = 640, h = 360, readyState = 1): HTMLVideoElement {
@@ -194,6 +194,20 @@ describe('startScanner and stopScanner', () => {
     startScanner();
     scan();
     expect(made.map((o) => o.video)).toEqual([v]);
+  });
+
+  it('a waiting video that a scan finds eligible is not waited for any more', () => {
+    let ready = 0;
+    const v = videoEl();
+    Object.defineProperty(v, 'readyState', { get: () => ready });
+    document.body.append(v);
+    consider(v); // waits
+    ready = 1;
+    scan(); // eligible now, found by the scan without one of its events
+    expect(made).toHaveLength(1);
+    overlayByVideo.delete(v); // as if its overlay went away
+    v.dispatchEvent(new Event('playing'));
+    expect(made).toHaveLength(1); // its old listener is gone
   });
 
   it('lets go of a waiting video that left the page, and looks at it afresh when it comes back', () => {

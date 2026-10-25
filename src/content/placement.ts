@@ -73,6 +73,24 @@ export class CanvasPlacement {
     if (key === this.styleKey && s.getPropertyValue('position')) return;
     this.styleKey = key;
     for (const [name, value] of props) s.setProperty(name, value, 'important');
+    if (!cs.transform || cs.transform === 'none') this.correctOffset(insetX, insetY); // the video's own transform: compared rects would be transformed
+  }
+
+  /**
+   * offsetLeft / offsetTop count from the video's offsetParent, which is not always the canvas's containing block: a table cell is an
+   * offsetParent but no containing block, a transformed ancestor a containing block but no offsetParent. Measures where the canvas landed and
+   * moves it by the difference. Only where screen pixels are CSS pixels (no scaling ancestor), and not while the canvas is hidden.
+   */
+  private correctOffset(insetX: number, insetY: number): void {
+    const c = this.canvas.getBoundingClientRect();
+    if (!c.width || Math.abs(c.width - this.cssW) > 0.5) return;
+    const v = this.video.getBoundingClientRect();
+    const dx = v.left + insetX - c.left;
+    const dy = v.top + insetY - c.top;
+    if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) return;
+    const s = this.canvas.style;
+    s.setProperty('left', parseFloat(s.getPropertyValue('left')) + dx + 'px', 'important');
+    s.setProperty('top', parseFloat(s.getPropertyValue('top')) + dy + 'px', 'important');
   }
 
   /** Puts the canvas back right after the video if the site moved or removed it, and applies the style. */
@@ -89,9 +107,13 @@ export class CanvasPlacement {
   }
 }
 
+/** On a hidden video: its own inline opacity and priority (JSON), so a copy whose world was destroyed (Firefox) can be cleaned up after. */
+export const SAVED_OPACITY_ATTR = 'data-uhdr-opacity';
+
 /**
  * Makes a video transparent (opacity 0 !important) and gives it its own opacity back. While hidden, a site that rewrites the inline opacity
- * (a player fading its video in) has its value remembered for the restore, and the video is hidden again.
+ * (a player fading its video in) has its value remembered for the restore, and the video is hidden again. The value to restore is kept on the
+ * element (SAVED_OPACITY_ATTR) as well, for restoreLeftovers.
  */
 export class VideoHider {
   hidden = false;
@@ -104,8 +126,12 @@ export class VideoHider {
   hide(): void {
     const st = this.video.style;
     if (!this.hidden) {
-      this.savedOpacity = st.getPropertyValue('opacity');
-      this.savedPriority = st.getPropertyPriority('opacity');
+      // A copy that died without restoring (Firefox) left its own '0 !important' and the real value on the element.
+      const left = readSaved(this.video);
+      this.remember(
+        left ? left[0] : st.getPropertyValue('opacity'),
+        left ? left[1] : st.getPropertyPriority('opacity'),
+      );
       this.hidden = true;
     }
     st.setProperty('opacity', '0', 'important');
@@ -113,10 +139,14 @@ export class VideoHider {
 
   restore(): void {
     if (!this.hidden) return;
-    const st = this.video.style;
-    if (this.savedOpacity) st.setProperty('opacity', this.savedOpacity, this.savedPriority);
-    else st.removeProperty('opacity');
+    restoreOpacity(this.video, this.savedOpacity, this.savedPriority);
     this.hidden = false;
+  }
+
+  private remember(opacity: string, priority: string): void {
+    this.savedOpacity = opacity;
+    this.savedPriority = priority;
+    this.video.setAttribute(SAVED_OPACITY_ATTR, JSON.stringify([opacity, priority]));
   }
 
   /** Starts keeping the video hidden against the site's style writes. */
@@ -128,8 +158,7 @@ export class VideoHider {
       const prio = st.getPropertyPriority('opacity');
       if (cur !== '0' || prio !== 'important') {
         // Our own re-hide produces '0 !important', so the next callback is a no-op (no loop).
-        this.savedOpacity = cur;
-        this.savedPriority = prio;
+        this.remember(cur, prio);
         st.setProperty('opacity', '0', 'important');
       }
     });
@@ -139,5 +168,33 @@ export class VideoHider {
   unwatch(): void {
     this.observer?.disconnect();
     this.observer = null;
+  }
+}
+
+function readSaved(video: HTMLVideoElement): [string, string] | null {
+  try {
+    const v: unknown = JSON.parse(video.getAttribute(SAVED_OPACITY_ATTR) ?? 'null');
+    return Array.isArray(v) && typeof v[0] === 'string' && typeof v[1] === 'string' ? [v[0], v[1]] : null;
+  } catch {
+    return null;
+  }
+}
+
+function restoreOpacity(video: HTMLVideoElement, opacity: string, priority: string): void {
+  if (opacity) video.style.setProperty('opacity', opacity, priority);
+  else video.style.removeProperty('opacity');
+  video.removeAttribute(SAVED_OPACITY_ATTR);
+}
+
+/**
+ * Removes what a copy of the content script left behind when its world was destroyed without it running again (Firefox destroys the old
+ * copy's sandbox on an update): its canvases, and the opacity of the videos it hid. Called by a copy that starts, before it makes overlays
+ * of its own, so every overlay canvas in the document is a leftover. Shadow roots are not searched.
+ */
+export function restoreLeftovers(doc: Document): void {
+  for (const canvas of doc.querySelectorAll('canvas[data-uhdr]')) canvas.remove();
+  for (const video of doc.querySelectorAll<HTMLVideoElement>(`video[${SAVED_OPACITY_ATTR}]`)) {
+    const saved = readSaved(video);
+    restoreOpacity(video, saved ? saved[0] : '', saved ? saved[1] : '');
   }
 }

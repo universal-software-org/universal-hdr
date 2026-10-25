@@ -111,6 +111,7 @@ it('without WebGPU no overlay starts, so a page with a video shows no error', as
 it('with WebGPU the video gets an overlay', async () => {
   const v = addVideo();
   await start(true);
+  await vi.advanceTimersByTimeAsync(0);
   expect(made).toEqual([v]);
 });
 
@@ -175,4 +176,25 @@ it('a settings change during the load still gets Auto peak from the remembered d
   held.settings!();
   await vi.advanceTimersByTimeAsync(0);
   expect(state.settings.peakNits).toBe(1350);
+});
+
+it('the first overlay starts once the battery was read, so the GPU it picks follows the power state', async () => {
+  const v = addVideo();
+  let answer: (b: unknown) => void = () => {};
+  const state = await start(true, () => new Promise((r) => (answer = r)));
+  await vi.advanceTimersByTimeAsync(100);
+  expect(made).toEqual([]); // waiting for the battery
+  answer({ charging: false, addEventListener: () => {} });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(made).toEqual([v]);
+  expect(state.power).toBe('battery');
+});
+
+it('a Battery API that never answers delays the start by half a second only', async () => {
+  const v = addVideo();
+  await start(true, () => new Promise(() => {}));
+  await vi.advanceTimersByTimeAsync(499);
+  expect(made).toEqual([]);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(made).toEqual([v]);
 });

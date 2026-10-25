@@ -140,7 +140,7 @@ describe("the content script's power and Auto state", () => {
       battery.charging = false;
       vi.stubGlobal('navigator', { getBattery: () => Promise.resolve(battery) });
       const onChange = vi.fn();
-      watchPower(onChange);
+      void watchPower(onChange);
       await vi.waitFor(() => expect(state.powerFromBattery).toBe('battery'));
       expect(onChange).toHaveBeenCalledTimes(1); // unknown -> battery
       battery.dispatchEvent(new Event('chargingchange'));
@@ -169,11 +169,11 @@ describe("the content script's power and Auto state", () => {
 describe('the Battery API', () => {
   afterEach(() => vi.unstubAllGlobals());
 
-  it('is missing where navigator.getBattery is', () => {
+  it('is missing where navigator.getBattery is', async () => {
     vi.stubGlobal('navigator', {});
     expect(hasBatteryApi()).toBe(false);
     const onChange = vi.fn();
-    followBattery(onChange);
+    await followBattery(onChange); // resolves right away: there will be no answer
     expect(onChange).not.toHaveBeenCalled();
   });
 
@@ -183,8 +183,8 @@ describe('the Battery API', () => {
     vi.stubGlobal('navigator', { getBattery: () => Promise.resolve(battery) });
     expect(hasBatteryApi()).toBe(true);
     const onChange = vi.fn();
-    followBattery(onChange);
-    await vi.waitFor(() => expect(onChange).toHaveBeenLastCalledWith('plugged'));
+    await followBattery(onChange);
+    expect(onChange).toHaveBeenLastCalledWith('plugged'); // resolved once the first answer was handled
     battery.charging = false;
     battery.dispatchEvent(new Event('chargingchange'));
     expect(onChange).toHaveBeenLastCalledWith('battery');
@@ -193,8 +193,7 @@ describe('the Battery API', () => {
   it('stays quiet when reading the battery fails', async () => {
     vi.stubGlobal('navigator', { getBattery: () => Promise.reject(new Error('denied')) });
     const onChange = vi.fn();
-    followBattery(onChange);
-    await new Promise((r) => setTimeout(r, 0));
+    await followBattery(onChange); // resolves on a failure too
     expect(onChange).not.toHaveBeenCalled();
   });
 });

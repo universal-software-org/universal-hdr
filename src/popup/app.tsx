@@ -281,7 +281,7 @@ function Popup({ loaded }: { loaded: Loaded }) {
   };
 
   useEffect(() => {
-    followBattery(setBatteryPower);
+    void followBattery(setBatteryPower);
     // The background sends the companion app's state whenever it changes; it is asked once, at the start.
     const onMessage = (msg: RuntimeMessage | null | undefined): void => {
       if (msg?.type === 'uhdr-companion') applyCompanion(msg);
@@ -464,7 +464,7 @@ function Popup({ loaded }: { loaded: Loaded }) {
       };
       if (companion.access)
         chrome.permissions.remove(perm).then(
-          () => done(false),
+          (removed) => done(!removed), // false: the browser kept it (a required permission cannot be removed)
           () => done(true),
         );
       else chrome.permissions.request(perm).then(done, () => done(false));

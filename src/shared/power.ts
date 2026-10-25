@@ -46,13 +46,16 @@ export function hasBatteryApi(): boolean {
   return typeof (navigator as Navigator & { getBattery?: unknown }).getBattery === 'function';
 }
 
-/** Follows the Battery API, calling `onChange` once the battery is read and on every plug/unplug. Does nothing where the API is missing. */
-export function followBattery(onChange: (state: PowerState) => void): void {
+/**
+ * Follows the Battery API, calling `onChange` once the battery is read and on every plug/unplug. Does nothing where the API is missing.
+ * Resolves once the first answer was handled, or right away when there will be none.
+ */
+export function followBattery(onChange: (state: PowerState) => void): Promise<void> {
   const nav = navigator as Navigator & {
     getBattery?: () => Promise<{ charging: boolean; addEventListener(type: 'chargingchange', cb: () => void): void }>;
   };
-  if (typeof nav.getBattery !== 'function') return;
-  nav.getBattery().then(
+  if (typeof nav.getBattery !== 'function') return Promise.resolve();
+  return nav.getBattery().then(
     (b) => {
       const update = () => onChange(b.charging ? 'plugged' : 'battery');
       b.addEventListener('chargingchange', update);

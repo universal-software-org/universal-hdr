@@ -102,6 +102,63 @@ describe('CanvasPlacement', () => {
   });
 });
 
+describe("the site's look of the video", () => {
+  it('the canvas has the opacity and filter the site gives the video, also while the video is hidden', () => {
+    const style = document.createElement('style');
+    style.textContent = 'video.preview { opacity: 0 } video.fading { opacity: 0.4 }';
+    document.head.append(style);
+    const { video, canvas } = setup('filter: blur(2px)');
+    video.className = 'preview'; // a hover preview the site keeps invisible
+    const hider = new VideoHider(video);
+    const placement = new CanvasPlacement(video, canvas, hider);
+    hider.hide();
+    placement.apply(true);
+    expect(css(canvas, 'opacity')).toEqual(['0', 'important']);
+    expect(css(canvas, 'filter')).toEqual(['blur(2px)', 'important']);
+    hider.restore();
+    video.className = 'fading';
+    placement.apply(true);
+    expect(canvas.style.getPropertyValue('opacity')).toBe('0.4'); // not hidden: read directly
+    style.remove();
+  });
+
+  it('a hidden video whose class or inline opacity the site changes: the new opacity is measured and passed on', async () => {
+    const style = document.createElement('style');
+    style.textContent = 'video.out { opacity: 0.25 }';
+    document.head.append(style);
+    const { video, canvas } = setup('');
+    let changes = 0;
+    const hider = new VideoHider(video, () => changes++);
+    const placement = new CanvasPlacement(video, canvas, hider);
+    hider.watch();
+    hider.hide();
+    expect(hider.siteOpacity).toBe('1');
+    video.className = 'out'; // a crossfade to another player
+    await Promise.resolve();
+    expect(hider.siteOpacity).toBe('0.25');
+    expect(changes).toBe(1);
+    expect(css(video, 'opacity')).toEqual(['0', 'important']); // still hidden
+    video.style.setProperty('opacity', '0.6');
+    await Promise.resolve();
+    expect(hider.siteOpacity).toBe('0.6');
+    await Promise.resolve();
+    expect(changes).toBe(2); // the measuring writes do not call back again
+    placement.apply(true);
+    expect(canvas.style.getPropertyValue('opacity')).toBe('0.6');
+    hider.restore();
+    expect(video.style.getPropertyValue('opacity')).toBe('0.6');
+    hider.unwatch();
+    style.remove();
+  });
+
+  it('a slotted video has its canvas in the same slot', () => {
+    const { video, canvas, placement } = setup();
+    video.slot = 'media';
+    placement.apply(true);
+    expect(canvas.slot).toBe('media');
+  });
+});
+
 describe('VideoHider', () => {
   it('hides the video and gives back its own opacity, priority included', () => {
     const { video } = setup('opacity: 0.5 !important');

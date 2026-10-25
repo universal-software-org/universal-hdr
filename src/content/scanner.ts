@@ -156,6 +156,36 @@ export function onMutations(records: MutationRecord[]): void {
   }
 }
 
+let scrolledPanes = new Set<Element>();
+
+/**
+ * A scroll event (listened to in the capture phase, so it covers every element). A pane that scrolls moves its videos, but not a canvas whose
+ * containing block is outside the pane: those overlays are placed again on the next frame instead of at the next periodic check. A scroll
+ * of the document moves both and needs nothing.
+ */
+export function onScroll(e: Event): void {
+  if (phase !== 'running' || !(e.target instanceof Element) || !overlays.size) return;
+  if (!scrolledPanes.size) requestAnimationFrame(placeScrolled);
+  scrolledPanes.add(e.target);
+}
+
+function placeScrolled(): void {
+  const panes = Array.from(scrolledPanes);
+  scrolledPanes = new Set();
+  for (const ov of overlays) if (panes.some((p) => within(p, ov.video))) ov.ensurePlaced();
+}
+
+/** Whether `node` is inside `pane`, also through shadow roots (a scroll in a shadow root reaches the document with its host as the target). */
+function within(pane: Element, node: Node): boolean {
+  for (
+    let n: Node | null = node;
+    n;
+    n = n.getRootNode() instanceof ShadowRoot ? (n.getRootNode() as ShadowRoot).host : null
+  )
+    if (pane.contains(n)) return true;
+  return false;
+}
+
 // --- Settings sync -----------------------------------------------------------------
 
 /** Whether the extension was on for this page at the last applyAllSettings. */

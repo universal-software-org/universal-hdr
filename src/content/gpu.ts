@@ -3,6 +3,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 import { loadAssets } from './assets';
 import { errMessage } from '../shared/errors';
+import { onBattery } from '../shared/power';
 import type { GpuInfo } from '../shared/types';
 import { createAiGpu } from './ai';
 import type { AiGpu } from './ai';
@@ -70,9 +71,10 @@ type LegacyAdapter = GPUAdapter & { requestAdapterInfo?: () => Promise<GPUAdapte
 
 async function createGPU(): Promise<GpuState> {
   // On battery ask for the integrated GPU (a hybrid laptop's discrete GPU would wake up and receive every decoded frame over PCIe). The device
-  // is created once, so this only reflects the state at start; plugged in or unknown keeps the fast GPU.
+  // is created once, so this only reflects the state at start (the content script reads the battery first); unknown counts as battery, as
+  // for the battery settings.
   const adapter = await navigator.gpu.requestAdapter({
-    powerPreference: state.power === 'battery' ? 'low-power' : 'high-performance',
+    powerPreference: onBattery(state.power) ? 'low-power' : 'high-performance',
   });
   if (!adapter) throw new Error('No WebGPU adapter available');
   let info: GPUAdapterInfo | null = null;

@@ -10,6 +10,7 @@ import {
   applyAllSettings,
   destroyAll,
   onMutations,
+  onScroll,
   scan,
   startScanner,
   stopScanner,
@@ -53,6 +54,9 @@ declare global {
 // An ordinary page load announces nothing and marks nothing (a page can still see an overlay once one runs: the canvas, the hidden video). A page
 // that fires the event itself cannot switch a working copy off, because a copy only stops when its own extension context is gone.
 const TAKEOVER_EVENT = 'uhdr-takeover';
+/** How long the start waits for the Battery API's first answer (it normally comes within a few milliseconds). */
+const POWER_WAIT_MS = 500;
+const wait = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 let stopped = false;
 let scanTimer: ReturnType<typeof setInterval> | undefined;
 let observer: MutationObserver | undefined;
@@ -62,6 +66,7 @@ function shutdown(reason: string): void {
   stopped = true;
   clearInterval(scanTimer);
   observer?.disconnect();
+  document.removeEventListener('scroll', onScroll, true);
   stopScanner(); // also the videos still waiting to become eligible
   try {
     destroyAll(reason); // restores the videos and removes the canvases; must not stop the rest if one overlay throws
@@ -151,10 +156,6 @@ function applyCompanion(s: CompanionState | null): void {
   applyAllSettings();
 }
 
-function idOf(d: { id?: string | number | null } | null | undefined): string | null {
-  return d && d.id !== undefined && d.id !== null ? String(d.id) : null;
-}
-
 /** How long a frame that cannot read its ancestors waits for the background to name the tab's site before it looks for videos. */
 const TOP_HOST_WAIT_MS = 1000;
 
@@ -202,9 +203,7 @@ async function boot(): Promise<void> {
         return;
       }
       if (msg.type !== 'uhdr-display') return;
-      if (idOf(msg.display) === state.displayId) return;
-      setDisplay(msg.display);
-      applyAllSettings();
+      if (setDisplay(msg.display)) applyAllSettings();
     });
   } catch {
     /* extension context invalidated */
@@ -219,8 +218,7 @@ async function boot(): Promise<void> {
         topHostKnown();
         if (stopped || !res) return;
         const hostChanged = setTopHost(res.topHost);
-        const displayChanged = !!res.display && idOf(res.display) !== state.displayId;
-        if (res.display && displayChanged) setDisplay(res.display);
+        const displayChanged = !!res.display && setDisplay(res.display);
         if (hostChanged || displayChanged) applyAllSettings();
       },
     );
@@ -245,7 +243,7 @@ async function boot(): Promise<void> {
   const stored = await loadSettings();
   if (!settingsChanged) setStoredSettings(stored);
   else recomputeSettings(); // the change's settings, now with the remembered displays (Auto peak)
-  watchPower(() => {
+  const powerRead = watchPower(() => {
     if (stopped) return;
     applyAllSettings(); // the battery settings can turn the extension off (tear down) or back on (scan again)
     reportBadge();
@@ -258,7 +256,9 @@ async function boot(): Promise<void> {
     return;
   }
   // "Disable on this site" needs the tab's site; a frame that cannot read it (Firefox iframes) waits for the background to name it.
-  if (!knowsTopHost()) await Promise.race([topHostAnswered, new Promise((r) => setTimeout(r, TOP_HOST_WAIT_MS))]);
+  if (!knowsTopHost()) await Promise.race([topHostAnswered, wait(TOP_HOST_WAIT_MS)]);
+  // The first overlay picks the GPU for the page's lifetime (gpu.ts: the integrated one on battery), so the battery is read first.
+  await Promise.race([powerRead, wait(POWER_WAIT_MS)]);
   if (stopped) return;
 
   const mutations = new MutationObserver(onMutations);
@@ -272,6 +272,7 @@ async function boot(): Promise<void> {
       reportBadge();
     }
   }, SCAN_INTERVAL_MS);
+  document.addEventListener('scroll', onScroll, { capture: true, passive: true });
   startScanner();
   scan();
 }

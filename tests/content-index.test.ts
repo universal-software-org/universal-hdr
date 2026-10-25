@@ -7,6 +7,7 @@ const scanner = vi.hoisted(() => ({
   applyAllSettings: vi.fn(),
   destroyAll: vi.fn(),
   onMutations: vi.fn(),
+  onScroll: vi.fn(),
   scan: vi.fn(),
   startScanner: vi.fn(),
   stopScanner: vi.fn(),
@@ -190,6 +191,10 @@ describe('updates from the extension', () => {
     chrome.runtime.onMessage.fire({ type: 'uhdr-display', display: { id: '1', name: 'Main' } });
     expect(state.displayId).toBe('1');
     expect(scanner.applyAllSettings).toHaveBeenCalledOnce();
+    chrome.runtime.onMessage.fire({ type: 'uhdr-display', display: { id: '1', name: 'Main 2', isPrimary: true } });
+    expect(state.displayName).toBe('Main 2'); // the same monitor renamed (Auto peak matches by name)
+    expect(state.displayPrimary).toBe(true);
+    expect(scanner.applyAllSettings).toHaveBeenCalledTimes(2);
   });
 
   it('takes the companion state and forgets remembered displays on disconnect', async () => {

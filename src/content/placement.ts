@@ -17,6 +17,8 @@ export class CanvasPlacement {
   constructor(
     private readonly video: HTMLVideoElement,
     private readonly canvas: HTMLCanvasElement,
+    /** The video's hider: while it hides the video, the opacity the site gives the video comes from it. */
+    private readonly hider: VideoHider | null = null,
   ) {}
 
   /**
@@ -45,6 +47,8 @@ export class CanvasPlacement {
       }
     }
 
+    // The site's own opacity (a hover preview kept at 0, a crossfade between players) applies to the picture, and so does its filter.
+    const opacity = this.hider?.hidden ? this.hider.siteOpacity : cs.opacity;
     const props: [string, string][] = [
       ['position', cs.position === 'fixed' ? 'fixed' : 'absolute'],
       ['pointer-events', 'none'],
@@ -66,10 +70,13 @@ export class CanvasPlacement {
       ['transform', cs.transform],
       ['transform-origin', origin],
       ['border-radius', cs.borderRadius],
+      ['opacity', opacity],
+      ['filter', cs.filter || 'none'],
       ['display', cs.display === 'none' || !showPicture ? 'none' : 'block'],
       ['visibility', cs.visibility === 'hidden' ? 'hidden' : 'visible'],
       ['clip-path', this.clipBottom > 0 ? `inset(0px 0px ${this.clipBottom}px 0px)` : 'none'],
     ];
+    if (this.canvas.slot !== video.slot) this.canvas.slot = video.slot; // a slotted video (in a web component) needs its sibling in the same slot
     const s = this.canvas.style;
     // Skip redundant writes (this runs periodically); re-apply if the site wiped our style.
     const key = props.map((p) => p[1]).join('|');
@@ -126,11 +133,17 @@ export const SAVED_OPACITY_ATTR = 'data-uhdr-opacity';
  */
 export class VideoHider {
   hidden = false;
+  /** The computed opacity the video would have if it were not hidden (its own style and the site's stylesheets), as last measured. */
+  siteOpacity = '1';
   private savedOpacity = '';
   private savedPriority = '';
   private observer: MutationObserver | null = null;
 
-  constructor(private readonly video: HTMLVideoElement) {}
+  /** `onSiteOpacity` runs when a style or class change of the site gave the hidden video another opacity. */
+  constructor(
+    private readonly video: HTMLVideoElement,
+    private readonly onSiteOpacity: () => void = () => {},
+  ) {}
 
   hide(): void {
     const st = this.video.style;
@@ -141,9 +154,24 @@ export class VideoHider {
         left ? left[0] : st.getPropertyValue('opacity'),
         left ? left[1] : st.getPropertyPriority('opacity'),
       );
+      if (left) restoreOpacity(this.video, left[0], left[1]);
+      this.siteOpacity = getComputedStyle(this.video).opacity || '1';
       this.hidden = true;
     }
     st.setProperty('opacity', '0', 'important');
+  }
+
+  /** Reads the opacity the site gives the hidden video: its own inline value back for a moment, then hidden again (no repaint in between). */
+  private measure(): void {
+    const st = this.video.style;
+    if (this.savedOpacity) st.setProperty('opacity', this.savedOpacity, this.savedPriority);
+    else st.removeProperty('opacity');
+    const opacity = getComputedStyle(this.video).opacity || '1';
+    st.setProperty('opacity', '0', 'important');
+    this.observer?.takeRecords(); // the two writes above are ours
+    if (opacity === this.siteOpacity) return;
+    this.siteOpacity = opacity;
+    this.onSiteOpacity();
   }
 
   restore(): void {
@@ -158,20 +186,17 @@ export class VideoHider {
     this.video.setAttribute(SAVED_OPACITY_ATTR, JSON.stringify([opacity, priority]));
   }
 
-  /** Starts keeping the video hidden against the site's style writes. */
+  /** Starts keeping the video hidden against the site's style writes, and following the opacity they (or a class change) give it. */
   watch(): void {
     this.observer ??= new MutationObserver(() => {
       if (!this.hidden) return;
       const st = this.video.style;
       const cur = st.getPropertyValue('opacity');
       const prio = st.getPropertyPriority('opacity');
-      if (cur !== '0' || prio !== 'important') {
-        // Our own re-hide produces '0 !important', so the next callback is a no-op (no loop).
-        this.remember(cur, prio);
-        st.setProperty('opacity', '0', 'important');
-      }
+      if (cur !== '0' || prio !== 'important') this.remember(cur, prio); // the site's new inline value, restored later
+      this.measure();
     });
-    this.observer.observe(this.video, { attributes: true, attributeFilter: ['style'] });
+    this.observer.observe(this.video, { attributes: true, attributeFilter: ['style', 'class'] });
   }
 
   unwatch(): void {

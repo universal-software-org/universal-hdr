@@ -205,6 +205,16 @@ describe('popup app', () => {
     expect($(root, 'companionDetail').textContent).toBe('');
   });
 
+  it('a Disconnect the browser refuses keeps the link', async () => {
+    const root = await mount();
+    await vi.waitFor(() => expect($(root, 'companionStatus').textContent).toBe('not installed'));
+    vi.mocked(chrome.permissions.remove).mockResolvedValueOnce(false as never);
+    $<HTMLButtonElement>(root, 'companionBtn').click();
+    await new Promise((r) => setTimeout(r, 0));
+    expect($(root, 'companionBtn').textContent).not.toBe('Connect');
+    expect($(root, 'companionStatus').textContent).toBe('not installed');
+  });
+
   it("takes the companion app's state from the background's messages and asks for it only once", async () => {
     const root = await mount();
     await vi.waitFor(() => expect($(root, 'companionStatus').textContent).toBe('not installed'));

@@ -20,6 +20,7 @@ const {
   scan,
   destroyAll,
   onMutations,
+  onScroll,
   applyAllSettings,
   resetScanner,
   startScanner,
@@ -179,6 +180,29 @@ describe('onMutations', () => {
     onMutations([{ addedNodes: [], removedNodes: [direct] } as unknown as MutationRecord]);
     expect(made[1]!.destroy).toHaveBeenCalledWith('video removed', false);
     expect(made[0]!.destroy).not.toHaveBeenCalled();
+  });
+});
+
+describe('onScroll', () => {
+  it('a scrolling pane has the overlays of its videos placed again on the next frame, also through shadow roots; the document does not', async () => {
+    const pane = document.createElement('div');
+    const inPane = videoEl();
+    const inShadow = videoEl();
+    const outside = videoEl();
+    pane.append(inPane, shadowHost(inShadow));
+    document.body.append(pane, outside);
+    consider(inPane);
+    consider(inShadow);
+    consider(outside);
+    const [a, b, c] = made;
+    onScroll({ target: pane } as unknown as Event);
+    onScroll({ target: pane } as unknown as Event); // one placement per frame
+    onScroll({ target: document } as unknown as Event);
+    expect(a!.ensurePlaced).not.toHaveBeenCalled();
+    await new Promise((r) => requestAnimationFrame(r));
+    expect(a!.ensurePlaced).toHaveBeenCalledOnce();
+    expect(b!.ensurePlaced).toHaveBeenCalledOnce();
+    expect(c!.ensurePlaced).not.toHaveBeenCalled();
   });
 });
 

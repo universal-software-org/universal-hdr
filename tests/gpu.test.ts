@@ -71,7 +71,8 @@ afterEach(() => {
 
 describe('getGPU', () => {
   it('creates the device and every pipeline once, with entry points that exist in the WGSL', async () => {
-    const { gpu } = await load();
+    const { gpu, state } = await load();
+    state.state.power = 'plugged';
     const [a, b] = await Promise.all([gpu.getGPU(), gpu.getGPU()]);
     expect(a).toBe(b);
     expect(await gpu.getGPU()).toBe(a);
@@ -91,11 +92,14 @@ describe('getGPU', () => {
     expect(adapterOptions).toEqual([{ powerPreference: 'high-performance' }]);
   });
 
-  it('asks for the low-power GPU on battery', async () => {
-    const { gpu, state } = await load();
-    state.state.power = 'battery';
-    await gpu.getGPU();
-    expect(adapterOptions).toEqual([{ powerPreference: 'low-power' }]);
+  it('asks for the low-power GPU on battery, and when the power state is unknown', async () => {
+    for (const power of ['battery', 'unknown'] as const) {
+      const { gpu, state } = await load();
+      state.state.power = power;
+      adapterOptions.length = 0;
+      await gpu.getGPU();
+      expect(adapterOptions).toEqual([{ powerPreference: 'low-power' }]);
+    }
   });
 
   it('falls back to the preferred 8-bit format where float canvases are refused (Firefox)', async () => {

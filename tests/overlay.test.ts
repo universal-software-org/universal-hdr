@@ -83,7 +83,17 @@ interface TestVideo extends HTMLVideoElement {
   rvfc: ReturnType<typeof vi.fn>;
   set(
     props: Partial<
-      Record<'paused' | 'controls' | 'readyState' | 'videoWidth' | 'videoHeight' | 'mediaKeys' | 'currentSrc', unknown>
+      Record<
+        | 'paused'
+        | 'controls'
+        | 'readyState'
+        | 'videoWidth'
+        | 'videoHeight'
+        | 'mediaKeys'
+        | 'currentSrc'
+        | 'currentTime',
+        unknown
+      >
     >,
   ): void;
 }
@@ -376,10 +386,14 @@ describe('frames', () => {
   it('the watchdog re-arms a playing video whose frame callbacks stopped', async () => {
     const now = vi.spyOn(performance, 'now');
     const { ov, v } = await startOverlay();
+    v.frame(); // at currentTime 0
     const calls = v.rvfc.mock.calls.length;
     ov.watchdog();
     expect(v.rvfc.mock.calls.length).toBe(calls); // not stalled yet
     now.mockReturnValue(performance.now() + FRAME_STALL_MS + 1000);
+    ov.watchdog();
+    expect(v.rvfc.mock.calls.length).toBe(calls); // the video did not move: buffering, nothing was missed
+    v.set({ currentTime: 3 }); // it plays, but no frame came
     ov.watchdog();
     expect(v.rvfc.mock.calls.length).toBe(calls + 1);
     v.set({ paused: true });

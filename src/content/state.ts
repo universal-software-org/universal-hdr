@@ -76,9 +76,11 @@ export function recomputeSettings(): void {
   }
 }
 
+/** Records the monitor the tab is on; returns whether it changed (its id, or the name and primary flag Auto peak matches it by). */
 export function setDisplay(
   d: { id?: string | number | null; name?: unknown; isPrimary?: unknown } | null | undefined,
-): void {
+): boolean {
+  const before = [state.displayId, state.displayName, state.displayPrimary].join('|');
   if (d && d.id !== undefined && d.id !== null) {
     state.displayId = String(d.id);
     state.displayName = typeof d.name === 'string' ? d.name : '';
@@ -88,7 +90,9 @@ export function setDisplay(
     state.displayName = '';
     state.displayPrimary = null;
   }
+  if ([state.displayId, state.displayName, state.displayPrimary].join('|') === before) return false;
   recomputeSettings();
+  return true;
 }
 
 /** The host of the top page: from the frame's ancestors where the browser lists them (not Firefox), else as the background reported it. */
@@ -159,9 +163,12 @@ export function setBatteryPower(value: PowerState): boolean {
   return state.power !== before;
 }
 
-/** Starts following the Battery API; `onChange` runs after a plug or unplug changed the effective power state. */
-export function watchPower(onChange: () => void): void {
-  followBattery((value) => {
+/**
+ * Starts following the Battery API; `onChange` runs after a plug or unplug changed the effective power state. Resolves once the battery was
+ * read (or cannot be).
+ */
+export function watchPower(onChange: () => void): Promise<void> {
+  return followBattery((value) => {
     if (setBatteryPower(value)) onChange();
   });
 }

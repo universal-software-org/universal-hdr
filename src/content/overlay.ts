@@ -106,6 +106,7 @@ export class Overlay {
 
   private readonly pump: FramePump;
   private lastFrameStamp = performance.now(); // when onFrame last ran (the watchdog re-arms the callback if it stops)
+  private lastFrameMediaTime = -1; // the video's currentTime then
   private frames = 0;
   private fps = 0;
   private fpsStamp = performance.now();
@@ -145,8 +146,8 @@ export class Overlay {
     );
     this.canvas = document.createElement('canvas');
     this.canvas.setAttribute('data-uhdr', ''); // found by restoreLeftovers
-    this.placement = new CanvasPlacement(video, this.canvas);
-    this.hider = new VideoHider(video);
+    this.hider = new VideoHider(video, () => this.placement.apply(this.showsPicture()));
+    this.placement = new CanvasPlacement(video, this.canvas, this.hider);
   }
 
   // --- lifecycle ---------------------------------------------------------
@@ -566,6 +567,9 @@ export class Overlay {
     const video = this.video;
     if (video.paused || video.ended || video.readyState < 2 || !video.videoWidth) return;
     if (performance.now() - this.lastFrameStamp < FRAME_STALL_MS) return;
+    // The video did not move since the last frame (buffering at HAVE_CURRENT_DATA, or a slide show of a frame every few seconds): no frame
+    // was missed.
+    if (video.currentTime === this.lastFrameMediaTime) return;
     console.warn('[Universal HDR] video frame callbacks stalled; re-arming');
     this.lastFrameStamp = performance.now();
     this.rearmFrameCallback();
@@ -579,6 +583,7 @@ export class Overlay {
     this.frames += 1;
     const now = performance.now();
     this.lastFrameStamp = now;
+    this.lastFrameMediaTime = this.video.currentTime;
     if (this.resyncPending) {
       this.resyncPending = false;
       this.resync();

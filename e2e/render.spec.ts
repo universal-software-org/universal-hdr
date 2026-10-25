@@ -87,9 +87,17 @@ async function openPage(): Promise<Page> {
 
 /** Waits until one overlay runs with the popup's upscaler label `upscaler`, then returns its status. */
 async function running(upscaler: string) {
-  await expect
-    .poll(async () => (await status())?.overlays[0], { timeout: 30_000 })
-    .toMatchObject({ state: 'running', srcW: 320, srcH: 180, upscaler });
+  try {
+    await expect
+      .poll(async () => (await status())?.overlays[0], { timeout: 30_000 })
+      .toMatchObject({ state: 'running', srcW: 320, srcH: 180, upscaler });
+  } catch (err) {
+    // The page's own account (WebGPU support, the GPU error, failed videos) says why no overlay ran, which the poll alone does not.
+    const s = await status().catch((e: unknown) => String(e));
+    throw new Error(`${err instanceof Error ? err.message : String(err)}\nstatus: ${JSON.stringify(s, null, 2)}`, {
+      cause: err,
+    });
+  }
   return (await status())!.overlays[0]!;
 }
 

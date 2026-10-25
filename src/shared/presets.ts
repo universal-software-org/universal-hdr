@@ -1,6 +1,8 @@
 // This Source Code Form is subject to the terms of the Mozilla Public
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
+import { RANGES } from './settings';
+
 /** ITU-recommended paper white (nits) by display peak brightness (nits): [peak, paperWhite]. */
 export const PEAK_PRESETS: ReadonlyArray<readonly [number, number]> = [
   [400, 101],
@@ -62,9 +64,9 @@ export function paperWhiteHint(paperWhite: number, peak: number, shadowGamma: nu
     : `${mid}, ${room} (custom; ITU reference for ${Math.round(peak)} nits peak is ${ref})`;
 }
 
-/** The sliders' ranges (popup.html); keep in sync with universal-hdr-native `settings::PEAK_NITS` / `settings::PAPER_WHITE`. */
-export const PEAK_RANGE = { min: 400, max: 4000 } as const;
-export const PAPER_WHITE_RANGE = { min: 80, max: 400 } as const;
+/** The sliders' ranges (RANGES in settings.ts); keep in sync with universal-hdr-native `settings::PEAK_NITS` / `settings::PAPER_WHITE`. */
+export const PEAK_RANGE = { min: RANGES.peakNits.min, max: RANGES.peakNits.max } as const;
+export const PAPER_WHITE_RANGE = { min: RANGES.paperWhite.min, max: RANGES.paperWhite.max } as const;
 
 /** The lowest SDR white level Windows reports (its SDR content brightness slider at 0). Keep in sync with universal-hdr-native `settings::WINDOWS_MIN_SDR_WHITE`. */
 export const WINDOWS_MIN_SDR_WHITE = 80;

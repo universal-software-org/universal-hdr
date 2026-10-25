@@ -2,7 +2,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 import type { PowerSource } from './power';
-import type { DisplayRef, Profile, ProfileKey, Settings } from './types';
+import type { DisplayRef, Encoding, Preset, Profile, ProfileKey, Settings } from './types';
 
 export const SETTINGS_KEY = 'uhdr';
 
@@ -48,16 +48,67 @@ export const PROFILE_KEYS: readonly ProfileKey[] = [
 ];
 
 export const POWER_SOURCES: readonly PowerSource[] = ['auto', 'plugged', 'battery'];
+export const ENCODINGS: readonly Encoding[] = ['auto', 'srgb', 'linear'];
+export const PRESETS: readonly Preset[] = ['auto', 'low', 'lite', 'medium', 'high', 'max'];
+
+/** The settings that are numbers (each one is a popup slider). */
+export type NumericKey = {
+  [K in keyof Settings]: Settings[K] extends number ? K : never;
+}[keyof Settings];
+
+/** The popup sliders' range and step; stored values outside the range are clamped to it. */
+export const RANGES: Readonly<Record<NumericKey, { min: number; max: number; step: number }>> = {
+  paperWhite: { min: 80, max: 400, step: 1 },
+  peakNits: { min: 400, max: 4000, step: 50 },
+  hdrStrength: { min: 0, max: 1, step: 0.01 },
+  adaptive: { min: 0, max: 1, step: 0.05 },
+  saturation: { min: 0.8, max: 1.5, step: 0.05 },
+  blackFloor: { min: 0, max: 0.05, step: 0.004 },
+  shadowGamma: { min: 0.9, max: 1.3, step: 0.01 },
+  sharpness: { min: 0, max: 1, step: 0.01 },
+  cleanup: { min: 0, max: 1, step: 0.05 },
+};
+
+/**
+ * `v` if it is a valid value of setting `key`, else undefined. Numbers must be finite and are clamped to RANGES, booleans must be
+ * booleans and the choice settings one of their choices. Storage is only written by this extension, but by every version of it, so an
+ * old or hand-edited value must not reach the shader.
+ */
+function validValue(key: keyof Settings, v: unknown): unknown {
+  if (key in RANGES) {
+    const r = RANGES[key as NumericKey];
+    return typeof v === 'number' && Number.isFinite(v) ? Math.min(r.max, Math.max(r.min, v)) : undefined;
+  }
+  if (key === 'encoding') return ENCODINGS.includes(v as Encoding) ? v : undefined;
+  if (key === 'preset') return PRESETS.includes(v as Preset) ? v : undefined;
+  if (key === 'powerSource') return POWER_SOURCES.includes(v as PowerSource) ? v : undefined;
+  if (typeof DEFAULTS[key] === 'boolean') return typeof v === 'boolean' ? v : undefined;
+  return v;
+}
+
+/** A profile's values with the invalid ones left out (the global setting then applies). */
+export function validProfileValues(values: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const k of PROFILE_KEYS) {
+    const v = validValue(k, values[k]);
+    if (v !== undefined) out[k] = v;
+  }
+  return out;
+}
 
 type Id = string | number | null | undefined;
 
-/** Merges stored settings over DEFAULTS and repairs the container fields. Never aliases DEFAULTS' containers. */
+/** Merges stored settings over DEFAULTS, replacing invalid values with the default (see validValue). Never aliases DEFAULTS' containers. */
 export function mergeSettings(raw: unknown): Settings {
   const stored = raw && typeof raw === 'object' ? (raw as Partial<Settings>) : {};
   const s: Settings = { ...DEFAULTS, ...stored };
-  if (!POWER_SOURCES.includes(s.powerSource)) s.powerSource = 'auto';
-  if (!Array.isArray(s.disabledSites)) s.disabledSites = [];
-  else if (s.disabledSites === DEFAULTS.disabledSites) s.disabledSites = [];
+  const fields = s as unknown as Record<string, unknown>; // keyed writes across heterogeneous fields
+  for (const k of Object.keys(DEFAULTS) as (keyof Settings)[]) {
+    if (k === 'disabledSites' || k === 'profiles') continue;
+    const v = validValue(k, s[k]);
+    fields[k] = v === undefined ? DEFAULTS[k] : v;
+  }
+  s.disabledSites = Array.isArray(s.disabledSites) ? s.disabledSites.filter((h) => typeof h === 'string') : [];
   if (!s.profiles || typeof s.profiles !== 'object' || Array.isArray(s.profiles)) s.profiles = {};
   else if (s.profiles === DEFAULTS.profiles) s.profiles = {};
   return s;
@@ -77,9 +128,7 @@ export function resolveSettings(raw: unknown, displayId: Id): { settings: Settin
   const p = displayId !== null && displayId !== undefined ? base.profiles[String(displayId)] : null;
   const values = activeValues(p);
   if (!values) return { settings: out, profileActive: false };
-  for (const k of PROFILE_KEYS) {
-    if (values[k] !== undefined) (out as unknown as Record<string, unknown>)[k] = values[k]; // keyed write across heterogeneous fields
-  }
+  Object.assign(out, validProfileValues(values));
   return { settings: out, profileActive: true };
 }
 

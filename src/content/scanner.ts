@@ -40,14 +40,42 @@ export function consider(video: Element): void {
   void ov.start();
 }
 
-function collectVideos(root: ParentNode, out: HTMLVideoElement[], depth: number): void {
-  if (depth > 8) return;
-  root.querySelectorAll('video').forEach((v) => out.push(v));
+// Videos inside open shadow roots are invisible to document.querySelectorAll and to a MutationObserver on the document. Finding the roots
+// takes a walk over every element, which is the expensive part of a scan on a big page, so it runs only every SHADOW_WALK_EVERY scans; a
+// root once found is searched on every scan and watched for added videos (`watchShadowRoots`), so only a new root waits for the next walk.
+const SHADOW_WALK_EVERY = 5;
+const MAX_SHADOW_DEPTH = 8;
+const shadowRoots = new Set<ShadowRoot>();
+let scans = 0;
+let observeRoot: ((root: ShadowRoot) => void) | null = null;
+
+/** Makes newly found shadow roots observed (the content script hands in its MutationObserver). */
+export function watchShadowRoots(observe: (root: ShadowRoot) => void): void {
+  observeRoot = observe;
+  for (const root of shadowRoots) observe(root);
+}
+
+function findShadowRoots(root: ParentNode, depth: number): void {
+  if (depth > MAX_SHADOW_DEPTH) return;
   const all = root.querySelectorAll('*');
   for (let i = 0; i < all.length; i++) {
     const sr = all[i]?.shadowRoot;
-    if (sr) collectVideos(sr, out, depth + 1);
+    if (!sr) continue;
+    if (!shadowRoots.has(sr)) {
+      shadowRoots.add(sr);
+      observeRoot?.(sr);
+    }
+    findShadowRoots(sr, depth + 1);
   }
+}
+
+/** Every video in the document and in the known shadow roots; walks for new roots every SHADOW_WALK_EVERY calls. */
+function collectVideos(): HTMLVideoElement[] {
+  for (const sr of shadowRoots) if (!sr.host.isConnected) shadowRoots.delete(sr);
+  if (scans++ % SHADOW_WALK_EVERY === 0) findShadowRoots(document, 0);
+  const out = Array.from(document.querySelectorAll('video'));
+  for (const sr of shadowRoots) sr.querySelectorAll('video').forEach((v) => out.push(v));
+  return out;
 }
 
 export function scan(): void {
@@ -59,9 +87,14 @@ export function scan(): void {
     }
   }
   if (!isActive()) return;
-  const found: HTMLVideoElement[] = [];
-  collectVideos(document, found, 0);
-  for (const v of found) consider(v);
+  for (const v of collectVideos()) consider(v);
+}
+
+/** Forgets the shadow roots and starts the walk count over (tests). */
+export function resetShadowRoots(): void {
+  shadowRoots.clear();
+  scans = 0;
+  observeRoot = null;
 }
 
 export function destroyAll(reason: string): void {

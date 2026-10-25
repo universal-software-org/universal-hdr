@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   DEFAULTS,
+  RANGES,
   PROFILE_KEYS,
   SETTINGS_KEY,
   currentProfile,
@@ -95,8 +96,29 @@ describe('mergeSettings', () => {
   it.each([null, 'a', 7, {}, true])('replaces non-array disabledSites (%s) with []', (v) => {
     expect(mergeSettings({ disabledSites: v }).disabledSites).toEqual([]);
   });
-  it('keeps array disabledSites', () => {
+  it('keeps array disabledSites, without the entries that are not host names', () => {
     expect(mergeSettings({ disabledSites: ['a.com'] }).disabledSites).toEqual(['a.com']);
+    expect(mergeSettings({ disabledSites: ['a.com', 3, null, 'b.org'] }).disabledSites).toEqual(['a.com', 'b.org']);
+  });
+  it('clamps numbers to the slider ranges and replaces non-numbers with the default', () => {
+    const s = mergeSettings({ peakNits: 99999, paperWhite: 1, saturation: '1.2', sharpness: NaN, cleanup: Infinity });
+    expect(s.peakNits).toBe(RANGES.peakNits.max);
+    expect(s.paperWhite).toBe(RANGES.paperWhite.min);
+    expect(s.saturation).toBe(DEFAULTS.saturation);
+    expect(s.sharpness).toBe(DEFAULTS.sharpness);
+    expect(s.cleanup).toBe(DEFAULTS.cleanup);
+  });
+  it('replaces non-booleans and unknown choices with the default', () => {
+    const s = mergeSettings({ enabled: 0, hdr: 'yes', vsr: false, encoding: 'pq', preset: 'ultra', peakAuto: true });
+    expect(s).toMatchObject({ enabled: true, hdr: true, vsr: false, encoding: 'auto', preset: 'auto', peakAuto: true });
+  });
+  it('every default is valid, and every range holds its default', () => {
+    expect(mergeSettings(DEFAULTS)).toEqual(mergeSettings(null));
+    for (const [k, r] of Object.entries(RANGES)) {
+      const v = DEFAULTS[k as keyof typeof RANGES];
+      expect(v, k).toBeGreaterThanOrEqual(r.min);
+      expect(v, k).toBeLessThanOrEqual(r.max);
+    }
   });
   it.each([null, [], 'x', 3, undefined])('replaces non-object profiles (%s) with {}', (v) => {
     expect(mergeSettings({ profiles: v }).profiles).toEqual({});
@@ -127,26 +149,26 @@ describe('resolveSettings', () => {
     expect(r.settings.peakNits).toBe(700);
   });
   it.each([null, undefined])('displayId %s -> inactive', (id) => {
-    const raw = withProfile('1', { enabled: true, values: { peakNits: 5 } });
+    const raw = withProfile('1', { enabled: true, values: { peakNits: 555 } });
     expect(resolveSettings(raw, id).profileActive).toBe(false);
     expect(resolveSettings(raw, id).settings.peakNits).toBe(1000);
   });
   it('displayId number and string both match the string key', () => {
-    const raw = withProfile('7', { enabled: true, values: { peakNits: 5 } });
-    expect(resolveSettings(raw, 7).settings.peakNits).toBe(5);
-    expect(resolveSettings(raw, '7').settings.peakNits).toBe(5);
+    const raw = withProfile('7', { enabled: true, values: { peakNits: 555 } });
+    expect(resolveSettings(raw, 7).settings.peakNits).toBe(555);
+    expect(resolveSettings(raw, '7').settings.peakNits).toBe(555);
     expect(resolveSettings(raw, 7).profileActive).toBe(true);
   });
   it('displayId 0 is a valid id', () => {
-    const raw = withProfile('0', { enabled: true, values: { peakNits: 5 } });
+    const raw = withProfile('0', { enabled: true, values: { peakNits: 555 } });
     expect(resolveSettings(raw, 0).profileActive).toBe(true);
   });
   it('non-matching display id ignores the profile', () => {
-    const raw = withProfile('7', { enabled: true, values: { peakNits: 5 } });
+    const raw = withProfile('7', { enabled: true, values: { peakNits: 555 } });
     expect(resolveSettings(raw, 8).profileActive).toBe(false);
   });
   it('disabled profile is ignored', () => {
-    const raw = withProfile('7', { enabled: false, values: { peakNits: 5 } });
+    const raw = withProfile('7', { enabled: false, values: { peakNits: 555 } });
     const r = resolveSettings(raw, 7);
     expect(r.profileActive).toBe(false);
     expect(r.settings.peakNits).toBe(1000);
@@ -165,15 +187,29 @@ describe('resolveSettings', () => {
       '7',
       {
         enabled: true,
-        values: { peakNits: 5, enabled: false, disabledSites: ['evil'], profiles: {}, bogus: 1 },
+        values: { peakNits: 555, enabled: false, disabledSites: ['evil'], profiles: {}, bogus: 1 },
       },
       { enabled: true },
     );
     const { settings } = resolveSettings(raw, 7);
-    expect(settings.peakNits).toBe(5);
+    expect(settings.peakNits).toBe(555);
     expect(settings.enabled).toBe(true);
     expect(settings.disabledSites).toEqual([]);
     expect(settings).not.toHaveProperty('bogus');
+  });
+  it('skips invalid profile values (the global one applies) and clamps out-of-range ones', () => {
+    const raw = withProfile(
+      '7',
+      { enabled: true, values: { peakNits: 'x', paperWhite: 9999, preset: 'ultra', hdr: 1, saturation: 1.2 } },
+      { peakNits: 600, preset: 'high', hdr: false },
+    );
+    expect(resolveSettings(raw, 7).settings).toMatchObject({
+      peakNits: 600,
+      paperWhite: RANGES.paperWhite.max,
+      preset: 'high',
+      hdr: false,
+      saturation: 1.2,
+    });
   });
   it('undefined values do not override', () => {
     const raw = withProfile('7', { enabled: true, values: { peakNits: undefined, hdr: false } });
@@ -188,7 +224,7 @@ describe('resolveSettings', () => {
     expect(settings.vsr).toBe(false);
   });
   it('does not mutate the input', () => {
-    const raw = withProfile('7', { enabled: true, values: { peakNits: 5 } });
+    const raw = withProfile('7', { enabled: true, values: { peakNits: 555 } });
     resolveSettings(raw, 7);
     expect(raw.peakNits).toBe(1000);
   });

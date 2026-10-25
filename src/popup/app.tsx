@@ -12,7 +12,9 @@ import {
   isProfileActive,
   listProfiles,
   mergeSettings,
+  ENCODINGS,
   POWER_SOURCES,
+  PRESETS,
   resetToDefaults,
   setProfileEnabled,
   setSiteDisabled,
@@ -24,14 +26,12 @@ import { followBattery, hasBatteryApi, onBattery, powerOfAc, resolvePower } from
 import type { PagePower, PowerState } from '../shared/power';
 import { REMEMBERED_DISPLAYS_KEY, matchCompanionDisplay, parseRememberedDisplays } from '../shared/companion';
 import type { CompanionDisplay, CompanionState, CompanionStatus } from '../shared/companion';
-import type { DisplayRef, Preset, ProfileKey, RuntimeMessage, Settings, StatusFrame } from '../shared/types';
+import type { DisplayRef, ProfileKey, RuntimeMessage, Settings, StatusFrame } from '../shared/types';
 import { SLIDERS, powerLines, statusBlocks } from './status';
 import type { SliderKey, StatusBlock } from './status';
 import { PopupView } from './view';
 import type { PopupActions, PopupModel, Tab } from './view';
 
-const ENCODINGS = ['auto', 'srgb', 'linear'];
-const PRESETS: readonly Preset[] = ['auto', 'low', 'lite', 'medium', 'high', 'max'];
 const PRESET_NOTES: Record<string, string> = {
   auto: 'Chooses for you, by how much picture quality each extra watt buys. Small upscales get Lite, small or slow videos get Medium or High, and big or fast ones fall back to plain EASU (Low). Never Max. Used while plugged in; on battery the upscaler is plain EASU (Low).',
   low: 'Plain EASU upscaling: fastest, and best left on for clean, sharp footage you do not need to enhance.',

@@ -15,7 +15,8 @@ class FakeOverlay {
 }
 vi.mock('../src/content/overlay', () => ({ Overlay: FakeOverlay }));
 
-const { consider, scan, destroyAll, onMutations, applyAllSettings } = await import('../src/content/scanner');
+const { consider, scan, destroyAll, onMutations, applyAllSettings, resetShadowRoots, watchShadowRoots } =
+  await import('../src/content/scanner');
 const { overlays, setStoredSettings } = await import('../src/content/state');
 
 /** A <video> with metadata and a layout size (happy-dom does no layout). */
@@ -34,7 +35,15 @@ beforeEach(() => {
 afterEach(() => {
   overlays.clear();
   document.body.innerHTML = '';
+  resetShadowRoots();
 });
+
+/** A host element with an open shadow root holding `children`. */
+function shadowHost(...children: Node[]): HTMLElement {
+  const host = document.createElement('div');
+  host.attachShadow({ mode: 'open' }).append(...children);
+  return host;
+}
 
 describe('consider', () => {
   it('starts one overlay for an eligible video, once', () => {
@@ -78,12 +87,42 @@ describe('consider', () => {
 });
 
 describe('scan', () => {
-  it('finds videos in the document and in shadow roots', () => {
-    const host = document.createElement('div');
-    host.attachShadow({ mode: 'open' }).append(videoEl());
-    document.body.append(videoEl(), host);
+  it('finds videos in the document and in shadow roots, nested ones too', () => {
+    document.body.append(videoEl(), shadowHost(videoEl(), shadowHost(videoEl())));
     scan();
+    expect(made).toHaveLength(3);
+  });
+
+  it('looks for new shadow roots only every fifth scan, but searches and watches the known ones every time', () => {
+    const observed: ShadowRoot[] = [];
+    watchShadowRoots((root) => observed.push(root));
+    const known = shadowHost();
+    document.body.append(known);
+    scan(); // walk
+    expect(observed).toEqual([known.shadowRoot]);
+    known.shadowRoot!.append(videoEl());
+    const later = shadowHost(videoEl());
+    document.body.append(later);
+    scan(); // no walk: the video in the known root is found, the new root is not
+    expect(made).toHaveLength(1);
+    for (let i = 0; i < 3; i++) scan();
+    expect(made).toHaveLength(1);
+    scan(); // the fifth after the first: walk again
     expect(made).toHaveLength(2);
+    expect(observed).toEqual([known.shadowRoot, later.shadowRoot]);
+  });
+
+  it('forgets the shadow roots of removed hosts, and hands the known ones to a late watcher', () => {
+    const host = shadowHost();
+    document.body.append(host);
+    scan();
+    const observed: ShadowRoot[] = [];
+    watchShadowRoots((root) => observed.push(root));
+    expect(observed).toEqual([host.shadowRoot]);
+    host.remove();
+    host.shadowRoot!.append(videoEl());
+    scan();
+    expect(made).toHaveLength(0);
   });
 
   it('keeps connected overlays placed and drops the ones whose video left', () => {

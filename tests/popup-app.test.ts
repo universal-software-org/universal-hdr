@@ -10,10 +10,22 @@ let saved: Record<string, unknown>[];
 let executeScript: ReturnType<typeof vi.fn>;
 let permissions: Set<string>;
 let listeners: ((msg: unknown) => void)[];
+/** What the background answers for the popup window's monitor (only with the system.display permission, like the real one). */
+let displayRes: { id: number; name: string; isPrimary?: boolean } | null;
+/** What the background answers about the companion app. */
+let companionRes: Record<string, unknown>;
+/** Set to make the next storage write fail. */
+let saveError: string | undefined;
+/** Whether chrome.permissions.request grants what it is asked for. */
+let grantRequests: boolean;
 
 beforeEach(() => {
   stored = { [SETTINGS_KEY]: { hdr: false } };
   saved = [];
+  displayRes = null;
+  companionRes = { type: 'uhdr-companion', status: 'missing', state: null, detail: 'host not found' };
+  saveError = undefined;
+  grantRequests = false;
   permissions = new Set(['nativeMessaging']);
   executeScript = vi.fn(async () => [{ result: null }]);
   listeners = [];
@@ -28,8 +40,8 @@ beforeEach(() => {
     sendMessage: vi.fn((msg: { type: string }, cb?: (res: unknown) => void) => {
       const res =
         msg.type === 'uhdr-get-companion'
-          ? { type: 'uhdr-companion', status: 'missing', state: null, detail: 'host not found' }
-          : { display: null };
+          ? companionRes
+          : { display: permissions.has('system.display') ? displayRes : null };
       if (cb) cb(res);
       return Promise.resolve(res);
     }),
@@ -40,8 +52,10 @@ beforeEach(() => {
       local: {
         get: vi.fn(async () => stored),
         set: vi.fn((v: Record<string, unknown>, cb?: () => void) => {
-          saved.push(structuredClone(v));
+          if (saveError) runtime.lastError = { message: saveError } as never;
+          else saved.push(structuredClone(v));
           cb?.();
+          runtime.lastError = undefined;
         }),
       },
     },
@@ -49,7 +63,10 @@ beforeEach(() => {
     windows: { getCurrent: vi.fn(async () => ({ id: 1 })) },
     permissions: {
       contains: vi.fn(async (p: { permissions: string[] }) => p.permissions.every((x) => permissions.has(x))),
-      request: vi.fn(async () => false),
+      request: vi.fn(async (p: { permissions: string[] }) => {
+        if (grantRequests) p.permissions.forEach((x) => permissions.add(x));
+        return grantRequests;
+      }),
       remove: vi.fn(async (p: { permissions: string[] }) => {
         p.permissions.forEach((x) => permissions.delete(x));
         return true;
@@ -65,7 +82,7 @@ afterEach(() => {
   // Unmount first: a mounted popup keeps polling, and would reach for `chrome` after it is gone.
   for (const root of mounted) render(null, root);
   mounted = [];
-  vi.unstubAllGlobals();
+  // `chrome` stays stubbed (the next test stubs it afresh): Preact may still run an unmounted popup's effect clean-up on a timer.
   document.body.innerHTML = '';
 });
 
@@ -79,6 +96,16 @@ async function mount(): Promise<HTMLElement> {
 }
 
 const $ = <T extends HTMLElement>(root: HTMLElement, id: string): T => root.querySelector(`#${id}`) as T;
+
+/** Sets a form control the way the user would and fires its change event. */
+function choose(root: HTMLElement, id: string, value: string | boolean): void {
+  const el = $<HTMLInputElement>(root, id);
+  if (typeof value === 'boolean') el.checked = value;
+  else el.value = value;
+  el.dispatchEvent(new Event('change', { bubbles: true }));
+}
+
+const lastSaved = () => saved.at(-1)?.[SETTINGS_KEY] as Record<string, unknown> | undefined;
 
 describe('popup app', () => {
   it('draws the stored settings, the site and the version', async () => {
@@ -160,6 +187,136 @@ describe('popup app', () => {
     expect(listeners).toHaveLength(1);
     render(null, root);
     await vi.waitFor(() => expect(listeners).toHaveLength(0));
+  });
+});
+
+describe('popup settings', () => {
+  it('saves the peak preset, the upscaling preset, the encoding and the power source', async () => {
+    const root = await mount();
+    choose(root, 'peakPreset', '600');
+    await vi.waitFor(() => expect(lastSaved()).toMatchObject({ peakNits: 600, paperWhite: 138, peakAuto: false }));
+    expect($<HTMLSelectElement>(root, 'peakPreset').value).toBe('600');
+    choose(root, 'preset', 'high');
+    await vi.waitFor(() => expect(lastSaved()).toMatchObject({ preset: 'high' }));
+    expect($(root, 'presetNote').textContent).toContain('three times the work of Medium');
+    choose(root, 'encoding', 'linear');
+    await vi.waitFor(() => expect(lastSaved()).toMatchObject({ encoding: 'linear' }));
+    choose(root, 'powerSource', 'battery');
+    await vi.waitFor(() => expect(lastSaved()).toMatchObject({ powerSource: 'battery' }));
+    expect($(root, 'powerNote').textContent).toBe('Always treated as on battery: the battery options apply.');
+  });
+
+  it('a peak and white pair that matches no preset shows Custom', async () => {
+    stored = { [SETTINGS_KEY]: { peakNits: 1234, paperWhite: 210 } };
+    const root = await mount();
+    expect($<HTMLSelectElement>(root, 'peakPreset').value).toBe('custom');
+  });
+
+  it("Auto peak takes the companion app's numbers for this monitor and locks the sliders", async () => {
+    stored = { [SETTINGS_KEY]: { peakAuto: true } };
+    const root = await mount();
+    expect($(root, 'peakNote').textContent).toContain('no data from the companion app');
+    for (const l of listeners)
+      l({
+        type: 'uhdr-companion',
+        status: 'connected',
+        detail: '',
+        state: {
+          ac: true,
+          displays: [{ id: '1', name: 'Dell', primary: true, hdr: true, peakNits: 600, sdrWhiteNits: 240 }],
+        },
+      });
+    await vi.waitFor(() => expect($(root, 'peakNote').textContent).toContain('come from the companion app'));
+    expect($<HTMLInputElement>(root, 'peakNits').value).toBe('600');
+    expect($<HTMLInputElement>(root, 'paperWhite').value).toBe('240');
+    expect($<HTMLInputElement>(root, 'peakNits').disabled).toBe(true);
+  });
+
+  it('turns the site off and on', async () => {
+    const root = await mount();
+    choose(root, 'siteOff', true);
+    await vi.waitFor(() => expect(lastSaved()).toMatchObject({ disabledSites: ['example.com'] }));
+    choose(root, 'siteOff', false);
+    await vi.waitFor(() => expect(lastSaved()).toMatchObject({ disabledSites: [] }));
+  });
+
+  it('reset puts the defaults back but keeps the disabled sites', async () => {
+    stored = { [SETTINGS_KEY]: { sharpness: 0.1, disabledSites: ['a.com'] } };
+    const root = await mount();
+    $<HTMLButtonElement>(root, 'reset').click();
+    await vi.waitFor(() => expect(lastSaved()).toMatchObject({ sharpness: 0.6, disabledSites: ['a.com'] }));
+  });
+
+  it('says when a save failed', async () => {
+    const root = await mount();
+    saveError = 'QUOTA_BYTES quota exceeded';
+    choose(root, 'vsr', false);
+    await vi.waitFor(() => expect($(root, 'saveMsg').textContent).toBe('Could not save: QUOTA_BYTES quota exceeded'));
+  });
+
+  it('shows the status of the frames in the page', async () => {
+    executeScript.mockResolvedValue([
+      {
+        result: {
+          frame: 'https://example.com/watch',
+          supported: true,
+          gpu: { vendor: 'acme', architecture: 'rdna', device: '', description: '' },
+          overlays: [],
+          failures: [],
+          power: { state: 'plugged', source: 'battery-api' },
+        },
+      },
+    ]);
+    const root = await mount();
+    await vi.waitFor(() => expect($(root, 'status').textContent).toContain('GPU: acme / rdna'));
+  });
+});
+
+describe('per-monitor profiles', () => {
+  it('asks for display access from the checkbox, then makes a profile for this monitor', async () => {
+    displayRes = { id: 7, name: 'Dell', isPrimary: true };
+    grantRequests = true;
+    const root = await mount();
+    expect($(root, 'monitorName').textContent).toBe('needs display access');
+    choose(root, 'profileOn', true);
+    await vi.waitFor(() => expect(lastSaved()).toMatchObject({ profiles: { '7': { name: 'Dell', enabled: true } } }));
+    expect($(root, 'monitorName').textContent).toBe('Dell (primary)');
+    expect($<HTMLInputElement>(root, 'profileOn').checked).toBe(true);
+  });
+
+  it('a refused request leaves the box unticked', async () => {
+    const root = await mount();
+    choose(root, 'profileOn', true);
+    await vi.waitFor(() => expect(chrome.permissions.request).toHaveBeenCalled());
+    await vi.waitFor(() => expect($<HTMLInputElement>(root, 'profileOn').checked).toBe(false));
+    expect(saved).toEqual([]);
+  });
+
+  it("edits go to this monitor's profile while it is on, and a profile can be deleted", async () => {
+    permissions.add('system.display');
+    displayRes = { id: 7, name: 'Dell' };
+    stored = {
+      [SETTINGS_KEY]: {
+        sharpness: 0.6,
+        profiles: {
+          '7': { name: 'Dell', enabled: true, values: { sharpness: 0.2 } },
+          '9': { name: 'LG', enabled: false, values: {} },
+        },
+      },
+    };
+    const root = await mount();
+    await vi.waitFor(() => expect($(root, 'monitorName').textContent).toBe('Dell'));
+    expect($<HTMLInputElement>(root, 'sharpness').value).toBe('0.2');
+    expect($(root, 'profileList').textContent).toContain('Dell [7] (this monitor)');
+    expect($(root, 'profileList').textContent).toContain('LG [9] - off');
+    choose(root, 'vsr', false);
+    await vi.waitFor(() => expect(lastSaved()).toMatchObject({ profiles: { '7': { values: { vsr: false } } } }));
+    expect(lastSaved()).toMatchObject({ vsr: true }); // the global setting is untouched
+    root.querySelectorAll<HTMLButtonElement>('#profileList button')[1]!.click();
+    await vi.waitFor(() => expect(Object.keys((lastSaved() as { profiles: object }).profiles)).toEqual(['7']));
+    choose(root, 'profileOn', false);
+    await vi.waitFor(() => expect(lastSaved()).toMatchObject({ profiles: { '7': { enabled: false } } }));
+    expect($<HTMLInputElement>(root, 'sharpness').value).toBe('0.6');
   });
 });
 

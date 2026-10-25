@@ -1,5 +1,6 @@
 // The service worker against a fake `chrome`: message routing, display pushes to tabs, the companion permission and re-injection on update.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { COMPANION_HOST } from '../src/shared/companion';
 
 type Listener = (...args: any[]) => unknown;
 const event = () => {
@@ -144,7 +145,116 @@ describe('the companion permission', () => {
   });
 });
 
+describe('the companion app', () => {
+  /** A native port the test drives: `post` delivers a message from the app, `drop` disconnects it. */
+  function connectNative() {
+    const onMessage = event();
+    const onDisconnect = event();
+    const port = { onMessage, onDisconnect, disconnect: vi.fn() };
+    const connect = vi.fn(() => port);
+    Object.assign(chrome.runtime, { connectNative: connect });
+    return { connect, post: (m: unknown) => onMessage.fire(m) };
+  }
+  const report = {
+    v: 1,
+    ac: false,
+    displays: [{ id: '1', name: 'Dell', primary: true, hdr: true, peakNits: 600, sdrWhiteNits: 240 }],
+  };
+
+  it("connects once the permission is granted, remembers the app's monitors and tells every tab and the popup", async () => {
+    const app = connectNative();
+    chrome.hasNative = true;
+    chrome.permissions.onAdded.fire({ permissions: ['nativeMessaging'] });
+    await vi.waitFor(() => expect(app.connect).toHaveBeenCalledWith(COMPANION_HOST));
+    app.post(report);
+    expect(chrome.storage.local.set).toHaveBeenCalledWith({ 'uhdr-companion-displays': report.displays });
+    await vi.waitFor(() =>
+      expect(chrome.tabs.sendMessage).toHaveBeenCalledWith(
+        11,
+        expect.objectContaining({
+          type: 'uhdr-companion',
+          status: 'connected',
+          state: { ac: false, displays: report.displays },
+        }),
+      ),
+    );
+    expect(chrome.runtime.sendMessage).toHaveBeenLastCalledWith(expect.objectContaining({ status: 'connected' }));
+    // The same monitors again are not written again.
+    app.post({ ...report, ac: true });
+    expect(chrome.storage.local.set).toHaveBeenCalledOnce();
+    const { sync, reply } = send({ type: 'uhdr-get-companion' });
+    expect(sync).toBe(false); // answered at once
+    expect(await reply).toMatchObject({ status: 'connected', state: { ac: true } });
+  });
+
+  it('says why when the permission cannot be read', async () => {
+    chrome.permissions.contains.mockRejectedValueOnce(new Error('no'));
+    chrome.permissions.onAdded.fire({ permissions: ['nativeMessaging'] });
+    await vi.waitFor(() =>
+      expect(chrome.runtime.sendMessage).toHaveBeenLastCalledWith(
+        expect.objectContaining({ detail: 'could not read the permission: no' }),
+      ),
+    );
+  });
+
+  it('ignores permission changes that are not about native messaging', () => {
+    const calls = chrome.permissions.contains.mock.calls.length;
+    chrome.permissions.onAdded.fire({ permissions: ['tabs'] });
+    chrome.permissions.onRemoved.fire({ permissions: ['tabs'] });
+    expect(chrome.permissions.contains.mock.calls.length).toBe(calls);
+    expect(chrome.storage.local.remove).not.toHaveBeenCalled();
+  });
+});
+
+describe('tabs and windows', () => {
+  it("forgets a tab's frames when it navigates or closes, so an old frame's badge no longer counts", () => {
+    const hdr = { kind: 'hdr', text: 'HDR' };
+    const badgeOf = (tabId: number) =>
+      chrome.action.setBadgeText.mock.calls.filter(([d]) => d.tabId === tabId).at(-1)?.[0];
+    send({ type: 'uhdr-badge', badge: hdr }, { tab: { id: 3 }, frameId: 0 });
+    chrome.tabs.onUpdated.fire(3, { title: 'x' }); // not a navigation
+    send({ type: 'uhdr-badge', badge: null }, { tab: { id: 3 }, frameId: 1 });
+    expect(badgeOf(3)).toEqual({ tabId: 3, text: 'HDR' });
+    chrome.tabs.onUpdated.fire(3, { status: 'loading' });
+    send({ type: 'uhdr-badge', badge: null }, { tab: { id: 3 }, frameId: 1 });
+    expect(badgeOf(3)).toEqual({ tabId: 3, text: '' });
+    send({ type: 'uhdr-badge', badge: hdr }, { tab: { id: 4 }, frameId: 0 });
+    chrome.tabs.onRemoved.fire(4);
+    send({ type: 'uhdr-badge', badge: null }, { tab: { id: 4 }, frameId: 1 });
+    expect(badgeOf(4)).toEqual({ tabId: 4, text: '' });
+    const calls = chrome.action.setBadgeText.mock.calls.length;
+    send({ type: 'uhdr-badge', badge: hdr }); // no tab: ignored
+    expect(chrome.action.setBadgeText.mock.calls.length).toBe(calls);
+  });
+
+  it('a closed window cancels its pending push', async () => {
+    vi.useFakeTimers();
+    chrome.windows.onBoundsChanged.fire({ id: 5 });
+    chrome.windows.onRemoved.fire(5);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(displayPushes()).toEqual([]);
+  });
+});
+
 describe('install and update', () => {
+  it('the old-copy check looks for the old global or an unowned overlay canvas', async () => {
+    chrome.runtime.onInstalled.fire({ reason: 'update' });
+    await vi.waitFor(() => expect(chrome.scripting.executeScript).toHaveBeenCalled());
+    const check = (chrome.scripting.executeScript.mock.calls[0]![0] as unknown as { func: () => boolean }).func;
+    const page = (loaded: boolean, owner: boolean, canvas: boolean) => {
+      vi.stubGlobal('window', { __uhdrLoaded: loaded });
+      vi.stubGlobal('document', {
+        documentElement: { hasAttribute: () => owner },
+        querySelector: () => (canvas ? {} : null),
+      });
+      return check();
+    };
+    expect(page(true, true, false)).toBe(true);
+    expect(page(false, false, true)).toBe(true);
+    expect(page(false, true, true)).toBe(false);
+    expect(page(false, false, false)).toBe(false);
+  });
+
   it('injects the content script into open web pages without an old copy', async () => {
     chrome.runtime.onInstalled.fire({ reason: 'update' });
     await vi.waitFor(() =>

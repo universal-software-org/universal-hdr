@@ -1,0 +1,200 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+// The GPU objects one overlay owns on one device. They are created together and freed together (`destroy`), so a new buffer or
+// texture only has to be added here, and a lost device is handled by dropping the whole object.
+import { AiTextures } from './ai';
+import type { GpuState } from './gpu';
+import { PixelProbe } from './probe';
+import { UNIFORM_FLOATS } from './uniforms';
+
+/** Nodes per side of the tone-map LUT (the error against the exact math is measured by tools/lut-harness.mjs). */
+export const TONE_LUT_SIZE = 65;
+
+/** Frees a GPU object; a failure (the device is already gone) must not stop the others from being freed. */
+function free(o: { destroy(): void } | null | undefined): void {
+  try {
+    o?.destroy();
+  } catch {
+    /* ignore */
+  }
+}
+
+/** The upscaled picture at destination size, and the bind groups of the passes that read it. */
+export interface MidTarget {
+  w: number;
+  h: number;
+  texture: GPUTexture;
+  view: GPUTextureView;
+  bindGroupFinal: GPUBindGroup;
+  bindGroupCompute: GPUBindGroup;
+}
+
+/** Ping-pong textures at source size for the clean-up pass: one is written each frame, the other holds the previous frame. */
+export interface CleanTargets {
+  w: number;
+  h: number;
+  textures: [GPUTexture, GPUTexture];
+  views: [GPUTextureView, GPUTextureView];
+}
+
+export class FrameResources {
+  readonly g: GpuState;
+  readonly uniformBuffer: GPUBuffer;
+  readonly histBuffer: GPUBuffer;
+  readonly statsBuffer: GPUBuffer;
+  /** 1x1 stand-in for the clean texture when clean-up is off. */
+  readonly dummyView: GPUTextureView;
+  readonly toneLutBindGroup: GPUBindGroup;
+  /** What the tone-map LUT was last built for ('' = never built). */
+  toneLutKey = '';
+  mid: MidTarget | null = null;
+  clean: CleanTargets | null = null;
+  /** Index of the clean texture written this frame. */
+  cleanIdx: 0 | 1 = 0;
+  /** AI upscaler feature maps (empty unless the AI upscaler is running). */
+  readonly ai = new AiTextures();
+  /** Output pixel read-back, only when the page asked for it (probe.ts). */
+  readonly probe: PixelProbe | null = null;
+  private readonly fixed: { destroy(): void }[] = [];
+  private readonly toneLutView: GPUTextureView;
+  destroyed = false;
+
+  constructor(g: GpuState, probe = false) {
+    this.g = g;
+    const device = g.device;
+    try {
+      this.uniformBuffer = this.own(
+        device.createBuffer({
+          label: 'uhdr-uniforms',
+          size: UNIFORM_FLOATS * 4,
+          usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+        }),
+      );
+      this.histBuffer = this.own(
+        device.createBuffer({ label: 'uhdr-hist', size: 64 * 4, usage: GPUBufferUsage.STORAGE }),
+      );
+      this.statsBuffer = this.own(
+        device.createBuffer({ label: 'uhdr-stats', size: 32, usage: GPUBufferUsage.STORAGE }),
+      );
+      this.dummyView = this.own(
+        device.createTexture({
+          label: 'uhdr-dummy',
+          size: [1, 1],
+          format: 'rgba16float',
+          usage: GPUTextureUsage.TEXTURE_BINDING,
+        }),
+      ).createView();
+      this.toneLutView = this.own(
+        device.createTexture({
+          label: 'uhdr-tonelut',
+          size: [TONE_LUT_SIZE, TONE_LUT_SIZE, TONE_LUT_SIZE],
+          dimension: '3d',
+          format: 'rgba16float',
+          usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.STORAGE_BINDING,
+        }),
+      ).createView();
+      this.toneLutBindGroup = device.createBindGroup({
+        label: 'uhdr-tonelut-bg',
+        layout: g.layoutToneLut,
+        entries: [
+          { binding: 0, resource: { buffer: this.uniformBuffer } },
+          { binding: 11, resource: this.toneLutView },
+        ],
+      });
+      if (probe) this.probe = this.own(new PixelProbe(device, g.canvasFormat));
+    } catch (err) {
+      this.destroy(); // what was created before the failure
+      throw err;
+    }
+  }
+
+  private own<T extends { destroy(): void }>(o: T): T {
+    this.fixed.push(o);
+    return o;
+  }
+
+  /** The destination-size target, recreated when the size changes. */
+  ensureMid(w: number, h: number): MidTarget {
+    if (this.mid && this.mid.w === w && this.mid.h === h) return this.mid;
+    free(this.mid?.texture);
+    this.mid = null;
+    const { device } = this.g;
+    const texture = device.createTexture({
+      label: 'uhdr-mid',
+      size: [w, h],
+      format: 'rgba16float',
+      usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
+    });
+    try {
+      const view = texture.createView();
+      const bindGroupFinal = device.createBindGroup({
+        label: 'uhdr-final-bg',
+        layout: this.g.layoutFinal,
+        entries: [
+          { binding: 0, resource: { buffer: this.uniformBuffer } },
+          { binding: 1, resource: this.g.sampler },
+          { binding: 3, resource: view },
+          { binding: 4, resource: { buffer: this.statsBuffer } },
+          { binding: 10, resource: this.toneLutView },
+        ],
+      });
+      const bindGroupCompute = device.createBindGroup({
+        label: 'uhdr-compute-bg',
+        layout: this.g.layoutCompute,
+        entries: [
+          { binding: 0, resource: { buffer: this.uniformBuffer } },
+          { binding: 3, resource: view },
+          { binding: 7, resource: { buffer: this.histBuffer } },
+          { binding: 8, resource: { buffer: this.statsBuffer } },
+        ],
+      });
+      this.mid = { w, h, texture, view, bindGroupFinal, bindGroupCompute };
+      return this.mid;
+    } catch (err) {
+      free(texture);
+      throw err;
+    }
+  }
+
+  /** The clean-up textures at source size. Returns whether they were just (re)created, so they hold no previous frame yet. */
+  ensureClean(w: number, h: number): boolean {
+    if (this.clean && this.clean.w === w && this.clean.h === h) return false;
+    this.releaseClean();
+    const make = (i: number): GPUTexture =>
+      this.g.device.createTexture({
+        label: 'uhdr-clean' + i,
+        size: [w, h],
+        format: 'rgba16float',
+        usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
+      });
+    const a = make(0);
+    let b: GPUTexture;
+    try {
+      b = make(1);
+    } catch (err) {
+      free(a);
+      throw err;
+    }
+    this.clean = { w, h, textures: [a, b], views: [a.createView(), b.createView()] };
+    this.cleanIdx = 0;
+    return true;
+  }
+
+  releaseClean(): void {
+    if (this.clean) for (const t of this.clean.textures) free(t);
+    this.clean = null;
+    this.cleanIdx = 0;
+  }
+
+  /** Frees everything. Safe to call more than once and after the device was lost. */
+  destroy(): void {
+    this.destroyed = true;
+    for (const o of this.fixed) free(o);
+    this.fixed.length = 0;
+    free(this.mid?.texture);
+    this.mid = null;
+    this.releaseClean();
+    this.ai.release();
+  }
+}

@@ -7,6 +7,7 @@ const scanner = vi.hoisted(() => ({
   destroyAll: vi.fn(),
   onMutations: vi.fn(),
   scan: vi.fn(),
+  watchShadowRoots: vi.fn(),
 }));
 vi.mock('../src/content/scanner', () => scanner);
 const gpuStatus = vi.hoisted(() => ({ adapterInfo: null, error: '' }));

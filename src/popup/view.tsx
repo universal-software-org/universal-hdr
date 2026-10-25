@@ -7,6 +7,7 @@ import type { ComponentChildren } from 'preact';
 import type { Platform } from '../shared/platform';
 import type { PowerSource } from '../shared/power';
 import { PEAK_PRESETS } from '../shared/presets';
+import { RANGES } from '../shared/settings';
 import { SLIDERS } from './status';
 import type { SliderKey, StatusBlock, StatusLine } from './status';
 
@@ -102,18 +103,12 @@ const checked = (e: Event): boolean => (e.currentTarget as HTMLInputElement).che
 function Slider({
   id,
   label,
-  min,
-  max,
-  step,
   m,
   on,
   disabled,
 }: {
   id: SliderKey;
   label: string;
-  min: number;
-  max: number;
-  step: number;
   m: PopupModel;
   on: PopupActions;
   disabled?: boolean;
@@ -127,9 +122,9 @@ function Slider({
       <input
         type="range"
         id={id}
-        min={min}
-        max={max}
-        step={step}
+        min={RANGES[id].min}
+        max={RANGES[id].max}
+        step={RANGES[id].step}
         value={String(m.sliders[id])}
         disabled={disabled}
         onInput={(e) => on.slide(id, Number(val(e)))}
@@ -331,16 +326,7 @@ function SettingsTab({ m, on }: { m: PopupModel; on: PopupActions }) {
         <p class="hint" id="peakNote">
           {m.peakNote}
         </p>
-        <Slider
-          id="paperWhite"
-          label="SDR white (set equal to OS)"
-          min={80}
-          max={400}
-          step={1}
-          disabled={m.peakAuto}
-          m={m}
-          on={on}
-        />
+        <Slider id="paperWhite" label="SDR white (set equal to OS)" disabled={m.peakAuto} m={m} on={on} />
         <p class="hint" id="paperWhiteHint">
           {m.paperWhiteHint}
         </p>
@@ -349,18 +335,9 @@ function SettingsTab({ m, on }: { m: PopupModel; on: PopupActions }) {
             {m.paperWhiteWin}
           </p>
         )}
-        <Slider
-          id="peakNits"
-          label="Peak brightness"
-          min={400}
-          max={4000}
-          step={50}
-          disabled={m.peakAuto}
-          m={m}
-          on={on}
-        />
-        <Slider id="hdrStrength" label="HDR strength" min={0} max={1} step={0.01} m={m} on={on} />
-        <Slider id="adaptive" label="Adaptive HDR (ease white pages)" min={0} max={1} step={0.05} m={m} on={on} />
+        <Slider id="peakNits" label="Peak brightness" disabled={m.peakAuto} m={m} on={on} />
+        <Slider id="hdrStrength" label="HDR strength" m={m} on={on} />
+        <Slider id="adaptive" label="Adaptive HDR (ease white pages)" m={m} on={on} />
         <p class="hint">
           Eases the highlight boost when much of the picture is a flat, bright white or cream area, such as a white
           page, slide, paper or plain bright wall, so it does not blaze at full peak. Textured bright scenes (snow, sky,
@@ -368,9 +345,9 @@ function SettingsTab({ m, on }: { m: PopupModel; on: PopupActions }) {
         </p>
         <details class="help" id="advancedPanel">
           <summary>Advanced</summary>
-          <Slider id="saturation" label="Saturation" min={0.8} max={1.5} step={0.05} m={m} on={on} />
-          <Slider id="blackFloor" label="Black floor" min={0} max={0.05} step={0.004} m={m} on={on} />
-          <Slider id="shadowGamma" label="Shadow gamma" min={0.9} max={1.3} step={0.01} m={m} on={on} />
+          <Slider id="saturation" label="Saturation" m={m} on={on} />
+          <Slider id="blackFloor" label="Black floor" m={m} on={on} />
+          <Slider id="shadowGamma" label="Shadow gamma" m={m} on={on} />
         </details>
         <div class="row">
           <label class="name" for="encoding">
@@ -442,8 +419,8 @@ function SettingsTab({ m, on }: { m: PopupModel; on: PopupActions }) {
           scaled up by more than 1.3{'×'}. Colour still comes from EASU, except with Lite, which filters colour itself.
           The Status section below shows what Auto picked and why.
         </p>
-        <Slider id="sharpness" label="Sharpness" min={0} max={1} step={0.01} m={m} on={on} />
-        <Slider id="cleanup" label="Source clean-up (deblock/denoise)" min={0} max={1} step={0.05} m={m} on={on} />
+        <Slider id="sharpness" label="Sharpness" m={m} on={on} />
+        <Slider id="cleanup" label="Source clean-up (deblock/denoise)" m={m} on={on} />
       </section>
 
       <section>

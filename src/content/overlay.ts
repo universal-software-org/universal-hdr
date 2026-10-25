@@ -3,14 +3,18 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 import { errMessage } from '../shared/errors';
 import type { OverlayStatus } from '../shared/types';
-import { AiTextures } from './ai';
+import type { AiGpu } from './ai';
 import { MICRO_MODEL, aiModel, aiShape, aiWanted, resolvePreset, upscalerStatus } from './aimath';
-import type { Resolved, Tier } from './aimath';
+import type { AiModel, Resolved, Tier } from './aimath';
+import { emptyLayout, fitLayout } from './fit';
 import { FramePump } from './framepump';
 import { ensureAi, ensureMicro, getGPU } from './gpu';
 import type { GpuState } from './gpu';
+import type { GpuTimer } from './gputimer';
 import { microPass } from './micro';
-import { parseObjectPosition, positionOffset } from './position';
+import { probeRequested } from './probe';
+import type { MicroGpu } from './micro';
+import { FrameResources, TONE_LUT_SIZE } from './resources';
 import {
   CONTROLS_STRIP_PX,
   FRAME_STALL_MS,
@@ -27,45 +31,28 @@ import { UNIFORM_FLOATS, U, packUniforms, resolveSrgbEncoding } from './uniforms
 import type { Layout } from './uniforms';
 
 const CLEAR_BLACK = { r: 0, g: 0, b: 0, a: 1 };
-/** Nodes per side of the tone-map LUT (the error against the exact math is measured by tools/lut-harness.mjs). */
-const TONE_LUT_SIZE = 65;
+/** A second device loss within this long destroys the overlay (a GPU that keeps failing); a later one is recovered from like the first. */
+export const DEVICE_LOSS_WINDOW_MS = 60_000;
+
+/** What upscales a frame. */
+type Upscale = { kind: 'easu' } | { kind: 'micro'; micro: MicroGpu } | { kind: 'ai'; ai: AiGpu; model: AiModel };
 
 export class Overlay {
   readonly video: HTMLVideoElement;
   readonly canvas: HTMLCanvasElement;
   ctx: GPUCanvasContext | null = null;
-  gpu: GpuState | null = null;
-  uniformBuffer: GPUBuffer | null = null;
+  /** The GPU objects of this overlay on the current device (null before the first init and after a device loss or destroy). */
+  res: FrameResources | null = null;
   readonly uniforms = new Float32Array(UNIFORM_FLOATS);
-  midTexture: GPUTexture | null = null;
-  midView: GPUTextureView | null = null;
-  midW = 0;
-  midH = 0;
-  bindGroupFinal: GPUBindGroup | null = null;
-  bindGroupCompute: GPUBindGroup | null = null;
-  histBuffer: GPUBuffer | null = null;
-  statsBuffer: GPUBuffer | null = null;
-  dummyTex: GPUTexture | null = null; // 1x1 stand-in for cleanTex when clean-up is off
-  dummyView: GPUTextureView | null = null;
-  toneLut: GPUTexture | null = null; // tone-map LUT (cs_tone_lut), rebuilt when toneLutKey changes
-  toneLutView: GPUTextureView | null = null;
-  toneLutBg: GPUBindGroup | null = null;
-  toneLutKey = '';
-  cleanTex: [GPUTexture | null, GPUTexture | null] = [null, null]; // ping-pong source-resolution textures
-  cleanView: [GPUTextureView | null, GPUTextureView | null] = [null, null];
-  cleanW = 0;
-  cleanH = 0;
-  cleanIdx = 0; // index written this frame; the other holds the previous frame
   resetPrev = true; // ignore prevTex on the next clean pass
   resetStats = true; // snap scene stats on the next analysis
   cleanRanLast = false;
   statsRanLast = false;
   statsDt = 0; // seconds between the last two scene analyses (frame-rate independent stats smoothing)
   statsStamp = 0;
-  aiTex = new AiTextures(); // AI upscaler feature maps (empty unless the AI upscaler is running)
   aiRanLast = false;
   microRanLast = false; // the Lite (MicroSR) pass replaced EASU last frame
-  /** Model, size and media time of the frame whose network output is in `aiTex`. */
+  /** Model, size and media time of the frame whose network output is in `res.ai`. */
   aiKey = '';
   lastScale = 0;
   lastTier: Tier = 'low'; // what Auto picked last (hysteresis); forgotten when the source size changes
@@ -78,7 +65,8 @@ export class Overlay {
   starting = true;
   suspended = false; // native video fullscreen
   visible = true;
-  lostCount = 0;
+  /** When the GPU device was last lost (0 = never): a second loss soon after gives up instead of looping on a failing GPU. */
+  lastDeviceLoss = 0;
   hdrAvailable = false;
   toneModeOk = false;
   encodeSrgb = false;
@@ -103,7 +91,7 @@ export class Overlay {
   placeStamp = 0;
   hover = false; // pointer over a video with native controls
   clipBottom = 0; // CSS px of canvas clipped to reveal native controls
-  readonly layout: Layout = { x: 0, y: 0, w: 0, h: 0, u0: 0, v0: 0, u1: 1, v1: 1 };
+  readonly layout: Layout = emptyLayout({ x: 0, y: 0, w: 0, h: 0, u0: 0, v0: 0, u1: 1, v1: 1 });
 
   sourceHdr = false;
   // Native HDR (PQ / HLG) source: the browser already plays it as HDR, so the overlay steps aside (video shown, canvas hidden)
@@ -179,7 +167,6 @@ export class Overlay {
   async initGPU(): Promise<void> {
     const g = await getGPU();
     if (this.destroyed) return;
-    this.gpu = g;
     const device = g.device;
     const ctx = this.ctx;
     // Unreachable while not destroyed; the old code threw here (null.configure), which start() /
@@ -195,14 +182,18 @@ export class Overlay {
     // 'srgb-linear' (scRGB) is preferred, but some Chromium builds (e.g. Brave) don't ship it
     // as a canvas PredefinedColorSpace yet. Fall back to 'srgb' and sRGB-encode in the shader;
     // the extended transfer curve still carries values above 1.0 into HDR headroom.
+    const probe = probeRequested();
+    // The pixel probe copies out of the canvas texture.
+    const usage = GPUTextureUsage.RENDER_ATTACHMENT | (probe ? GPUTextureUsage.COPY_SRC : 0);
     if (g.canvasFormat !== 'rgba16float') {
       // No float canvas (Firefox): plain 8-bit sRGB output, no HDR headroom.
-      ctx.configure({ device, format: g.canvasFormat, alphaMode: 'opaque', colorSpace: 'srgb' });
+      ctx.configure({ device, format: g.canvasFormat, usage, alphaMode: 'opaque', colorSpace: 'srgb' });
       this.encodeSrgb = true;
     } else {
       const baseConfig = {
         device,
         format: 'rgba16float',
+        usage,
         toneMapping: { mode: 'extended' },
         alphaMode: 'opaque',
       } as const;
@@ -225,90 +216,15 @@ export class Overlay {
     this.toneModeOk = toneOk;
     this.refreshHdrAvailable();
 
-    this.uniformBuffer = device.createBuffer({
-      label: 'uhdr-uniforms',
-      size: UNIFORM_FLOATS * 4,
-      usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
-    });
-    this.histBuffer = device.createBuffer({
-      label: 'uhdr-hist',
-      size: 64 * 4,
-      usage: GPUBufferUsage.STORAGE,
-    });
-    this.statsBuffer = device.createBuffer({
-      label: 'uhdr-stats',
-      size: 32,
-      usage: GPUBufferUsage.STORAGE,
-    });
-    this.dummyTex = device.createTexture({
-      label: 'uhdr-dummy',
-      size: [1, 1],
-      format: 'rgba16float',
-      usage: GPUTextureUsage.TEXTURE_BINDING,
-    });
-    this.dummyView = this.dummyTex.createView();
-    this.toneLut = device.createTexture({
-      label: 'uhdr-tonelut',
-      size: [TONE_LUT_SIZE, TONE_LUT_SIZE, TONE_LUT_SIZE],
-      dimension: '3d',
-      format: 'rgba16float',
-      usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.STORAGE_BINDING,
-    });
-    this.toneLutView = this.toneLut.createView();
-    this.toneLutBg = device.createBindGroup({
-      label: 'uhdr-tonelut-bg',
-      layout: g.layoutToneLut,
-      entries: [
-        { binding: 0, resource: { buffer: this.uniformBuffer } },
-        { binding: 11, resource: this.toneLutView },
-      ],
-    });
-    this.toneLutKey = '';
-    this.releaseClean();
-    this.aiTex.release();
-    this.midTexture = null;
-    this.midView = null;
-    this.bindGroupFinal = null;
-    this.bindGroupCompute = null;
-    this.midW = 0;
-    this.midH = 0;
+    this.res?.destroy();
+    this.res = null;
+    this.res = new FrameResources(g, probe);
     this.resetPrev = true;
     this.resetStats = true;
     this.cleanRanLast = false;
     this.statsRanLast = false;
-  }
-
-  releaseClean(): void {
-    for (const i of [0, 1] as const) {
-      try {
-        this.cleanTex[i]?.destroy();
-      } catch {
-        /* ignore */
-      }
-      this.cleanTex[i] = null;
-      this.cleanView[i] = null;
-    }
-    this.cleanW = 0;
-    this.cleanH = 0;
-    this.cleanIdx = 0;
-  }
-
-  ensureClean(g: GpuState, w: number, h: number): void {
-    if (this.cleanTex[0] && this.cleanW === w && this.cleanH === h) return;
-    this.releaseClean();
-    for (const i of [0, 1] as const) {
-      const tex = g.device.createTexture({
-        label: 'uhdr-clean' + i,
-        size: [w, h],
-        format: 'rgba16float',
-        usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
-      });
-      this.cleanTex[i] = tex;
-      this.cleanView[i] = tex.createView();
-    }
-    this.cleanW = w;
-    this.cleanH = h;
-    this.resetPrev = true; // fresh textures hold no previous frame
+    this.aiRanLast = false;
+    this.microRanLast = false;
   }
 
   refreshHdrAvailable(): void {
@@ -559,39 +475,20 @@ export class Overlay {
     }
   };
 
+  /** The shared device was lost (gpu.ts): drop this overlay's objects on it and start again on a new device, unless it keeps happening. */
   onDeviceLost(): void {
     if (this.destroyed) return;
-    this.lostCount += 1;
-    if (this.lostCount > 1) {
-      this.destroy('GPU device lost', true);
+    const now = performance.now();
+    const again = this.lastDeviceLoss > 0 && now - this.lastDeviceLoss < DEVICE_LOSS_WINDOW_MS;
+    this.lastDeviceLoss = now;
+    if (again) {
+      this.destroy('GPU device lost twice within a minute', true);
       return;
     }
-    this.gpu = null;
-    this.uniformBuffer = null;
-    this.midTexture = null;
-    this.midView = null;
-    this.bindGroupFinal = null;
-    this.bindGroupCompute = null;
-    this.histBuffer = null;
-    this.statsBuffer = null;
-    this.dummyTex = null;
-    this.dummyView = null;
-    this.toneLut = null;
-    this.toneLutView = null;
-    this.toneLutBg = null;
-    this.cleanTex = [null, null];
-    this.cleanView = [null, null];
-    this.cleanW = 0;
-    this.cleanH = 0;
-    this.aiTex = new AiTextures(); // the old device's textures are gone with it
-    this.aiRanLast = false;
-    this.microRanLast = false;
+    this.res?.destroy(); // a no-op on the lost device, but it leaves nothing behind that refers to it
+    this.res = null;
     this.aiFailed = false;
     this.aiError = null;
-    this.midW = 0;
-    this.midH = 0;
-    this.resetPrev = true;
-    this.resetStats = true;
     this.initGPU().then(
       () => {
         if (this.destroyed) return;
@@ -612,39 +509,12 @@ export class Overlay {
     this.detachObservers();
     this.restoreVideo();
     try {
-      if (this.ctx) this.ctx.unconfigure();
+      this.ctx?.unconfigure();
     } catch {
       /* ignore */
     }
-    try {
-      if (this.midTexture) this.midTexture.destroy();
-    } catch {
-      /* ignore */
-    }
-    try {
-      if (this.uniformBuffer) this.uniformBuffer.destroy();
-      if (this.histBuffer) this.histBuffer.destroy();
-      if (this.statsBuffer) this.statsBuffer.destroy();
-      if (this.dummyTex) this.dummyTex.destroy();
-      if (this.toneLut) this.toneLut.destroy();
-    } catch {
-      /* ignore */
-    }
-    this.releaseClean();
-    this.aiTex.release();
-    this.histBuffer = null;
-    this.statsBuffer = null;
-    this.dummyTex = null;
-    this.dummyView = null;
-    this.toneLut = null;
-    this.toneLutView = null;
-    this.toneLutBg = null;
-    this.bindGroupCompute = null;
-    this.midTexture = null;
-    this.midView = null;
-    this.uniformBuffer = null;
-    this.bindGroupFinal = null;
-    this.gpu = null;
+    this.res?.destroy();
+    this.res = null;
     this.ctx = null;
     if (this.canvas.parentNode) this.canvas.remove();
     overlays.delete(this);
@@ -659,90 +529,26 @@ export class Overlay {
   // --- layout ------------------------------------------------------------
 
   updateLayout(): void {
-    const video = this.video;
-    const bw = this.canvas.width;
-    const bh = this.canvas.height;
-    const vw = video.videoWidth;
-    const vh = video.videoHeight;
-    const L = this.layout;
-    if (!vw || !vh || !bw || !bh) {
-      L.x = 0;
-      L.y = 0;
-      L.w = 0;
-      L.h = 0;
-      L.u0 = 0;
-      L.v0 = 0;
-      L.u1 = 1;
-      L.v1 = 1;
-      return;
-    }
-    const cs = getComputedStyle(video);
-    const fit = cs.objectFit || 'fill';
-    const [px, py] = parseObjectPosition(cs.objectPosition);
-    const cssW = Math.max(1, this.cssW);
-    const cssH = Math.max(1, this.cssH);
-    const kx = bw / cssW;
-    const ky = bh / cssH;
-
-    let dw: number;
-    let dh: number;
-    const sContain = Math.min(bw / vw, bh / vh);
-    const sCover = Math.max(bw / vw, bh / vh);
-    switch (fit) {
-      case 'contain':
-        dw = vw * sContain;
-        dh = vh * sContain;
-        break;
-      case 'cover':
-        dw = vw * sCover;
-        dh = vh * sCover;
-        break;
-      case 'none':
-        dw = vw * kx;
-        dh = vh * ky;
-        break;
-      case 'scale-down': {
-        const s = Math.min(sContain, kx);
-        dw = vw * s;
-        dh = vh * s;
-        break;
-      }
-      default: // fill
-        dw = bw;
-        dh = bh;
-    }
-
-    const ox = positionOffset(px, bw - dw, kx);
-    const oy = positionOffset(py, bh - dh, ky);
-
-    const x0 = Math.round(Math.max(ox, 0));
-    const y0 = Math.round(Math.max(oy, 0));
-    const x1 = Math.round(Math.min(ox + dw, bw));
-    const y1 = Math.round(Math.min(oy + dh, bh));
-    if (x1 <= x0 || y1 <= y0 || dw <= 0 || dh <= 0) {
-      L.x = 0;
-      L.y = 0;
-      L.w = 0;
-      L.h = 0;
-      L.u0 = 0;
-      L.v0 = 0;
-      L.u1 = 1;
-      L.v1 = 1;
-      return;
-    }
-    L.x = x0;
-    L.y = y0;
-    L.w = x1 - x0;
-    L.h = y1 - y0;
-    L.u0 = Math.min(1, Math.max(0, (x0 - ox) / dw));
-    L.v0 = Math.min(1, Math.max(0, (y0 - oy) / dh));
-    L.u1 = Math.min(1, Math.max(0, (x1 - ox) / dw));
-    L.v1 = Math.min(1, Math.max(0, (y1 - oy) / dh));
+    const cs = getComputedStyle(this.video);
+    fitLayout(
+      {
+        bw: this.canvas.width,
+        bh: this.canvas.height,
+        vw: this.video.videoWidth,
+        vh: this.video.videoHeight,
+        cssW: this.cssW,
+        cssH: this.cssH,
+        fit: cs.objectFit || 'fill',
+        position: cs.objectPosition,
+      },
+      this.layout,
+    );
   }
 
   // Uniform packing lives in uniforms.ts (see packUniforms for the buffer layout).
   writeUniforms(): void {
-    if (!this.uniformBuffer || !this.gpu) return;
+    const res = this.res;
+    if (!res) return;
     packUniforms(
       {
         layout: this.layout,
@@ -756,7 +562,7 @@ export class Overlay {
       },
       this.uniforms,
     );
-    this.gpu.device.queue.writeBuffer(this.uniformBuffer, 0, this.uniforms);
+    res.g.device.queue.writeBuffer(res.uniformBuffer, 0, this.uniforms);
   }
 
   useSrgbEncoding(): boolean {
@@ -769,53 +575,6 @@ export class Overlay {
     this.aiError = null;
     this.writeUniforms();
     this.renderOnce();
-  }
-
-  ensureMid(g: GpuState, w: number, h: number): void {
-    if (this.midTexture && this.midW === w && this.midH === h) return;
-    const uniformBuffer = this.uniformBuffer;
-    const statsBuffer = this.statsBuffer;
-    const histBuffer = this.histBuffer;
-    const toneLutView = this.toneLutView;
-    // Invariant (all created together in initGPU). The old code threw from createBindGroup here.
-    if (!uniformBuffer || !statsBuffer || !histBuffer || !toneLutView) throw new Error('GPU buffers missing');
-    if (this.midTexture) {
-      try {
-        this.midTexture.destroy();
-      } catch {
-        /* ignore */
-      }
-    }
-    this.midTexture = g.device.createTexture({
-      label: 'uhdr-mid',
-      size: [w, h],
-      format: 'rgba16float',
-      usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
-    });
-    this.midView = this.midTexture.createView();
-    this.midW = w;
-    this.midH = h;
-    this.bindGroupFinal = g.device.createBindGroup({
-      label: 'uhdr-final-bg',
-      layout: g.layoutFinal,
-      entries: [
-        { binding: 0, resource: { buffer: uniformBuffer } },
-        { binding: 1, resource: g.sampler },
-        { binding: 3, resource: this.midView },
-        { binding: 4, resource: { buffer: statsBuffer } },
-        { binding: 10, resource: toneLutView },
-      ],
-    });
-    this.bindGroupCompute = g.device.createBindGroup({
-      label: 'uhdr-compute-bg',
-      layout: g.layoutCompute,
-      entries: [
-        { binding: 0, resource: { buffer: uniformBuffer } },
-        { binding: 3, resource: this.midView },
-        { binding: 7, resource: { buffer: histBuffer } },
-        { binding: 8, resource: { buffer: statsBuffer } },
-      ],
-    });
   }
 
   // --- rendering ---------------------------------------------------------
@@ -912,28 +671,29 @@ export class Overlay {
     }
   }
 
+  /** No frame is drawn (paused drawing, offscreen, bypassed): the previous frame and the scene stats go stale, so the next frame starts fresh. */
+  private skipFrame(): void {
+    this.cleanRanLast = false;
+    this.statsRanLast = false;
+    this.aiRanLast = false;
+    this.microRanLast = false;
+  }
+
   draw(): void {
     if (this.destroyed || this.starting) return;
     if (this.suspended || !this.visible) {
-      // Frames are skipped: prevTex and the scene stats go stale, so reset both on resume.
-      this.cleanRanLast = false;
-      this.statsRanLast = false;
-      this.aiRanLast = false;
-      this.microRanLast = false;
+      this.skipFrame();
       return;
     }
     const video = this.video;
-    const g = this.gpu;
-    if (!g || !this.ctx || !this.uniformBuffer) return;
+    const res = this.res;
+    if (!res || !this.ctx) return;
 
     if (video.mediaKeys) {
       this.destroy('DRM-protected (EME)', true);
       return;
     }
     if (video.readyState < 2 || !video.videoWidth || !video.videoHeight) return;
-
-    const device = g.device;
-    const L = this.layout;
 
     // Recompute layout when the video's intrinsic size changes.
     if (this.lastVW !== video.videoWidth || this.lastVH !== video.videoHeight) {
@@ -945,29 +705,31 @@ export class Overlay {
 
     this.detectSourceHdr(video);
     if (this.sourceBypass) {
-      this.cleanRanLast = false;
-      this.statsRanLast = false;
-      this.aiRanLast = false;
-      this.microRanLast = false;
+      this.skipFrame();
       return;
     }
 
+    let canvasTexture: GPUTexture;
     let canvasView: GPUTextureView;
     try {
-      canvasView = this.ctx.getCurrentTexture().createView();
+      canvasTexture = this.ctx.getCurrentTexture();
+      canvasView = canvasTexture.createView();
     } catch (err) {
       this.destroy('canvas error: ' + errMessage(err), true);
       return;
     }
 
+    const g = res.g;
+    const device = g.device;
+    const L = this.layout;
     const encoder = device.createCommandEncoder({ label: 'uhdr-frame' });
-    const timer = g.timer && g.timer.free ? g.timer : null;
 
     if (L.w <= 0 || L.h <= 0) {
-      const clear = encoder.beginRenderPass({
-        colorAttachments: [{ view: canvasView, loadOp: 'clear', storeOp: 'store', clearValue: CLEAR_BLACK }],
-      });
-      clear.end();
+      encoder
+        .beginRenderPass({
+          colorAttachments: [{ view: canvasView, loadOp: 'clear', storeOp: 'store', clearValue: CLEAR_BLACK }],
+        })
+        .end();
       device.queue.submit([encoder.finish()]);
       return;
     }
@@ -982,29 +744,67 @@ export class Overlay {
       return;
     }
 
-    this.ensureMid(g, L.w, L.h);
-    const midView = this.midView;
-    const bindGroupFinal = this.bindGroupFinal;
-    const bindGroupCompute = this.bindGroupCompute;
-    const dummyView = this.dummyView;
-    // Invariants; the old code threw (WebGPU TypeError on a null resource), so render() destroys the
-    // overlay and restores the video instead of leaving it hidden behind a frozen canvas.
-    if (!midView || !bindGroupFinal || !bindGroupCompute || !dummyView) throw new Error('GPU resources missing');
+    const mid = res.ensureMid(L.w, L.h);
+    const { cleanActive, adaptActive } = this.prepareStages(res);
+    const timer = g.timer && g.timer.free ? g.timer : null;
+    // The external texture is only valid within this task: the passes that read it get fresh bind groups every frame.
+    const source = cleanActive ? this.encodeClean(encoder, res, external, timer) : res.dummyView;
+    const up = this.chooseUpscaler(g);
+    this.encodeUpscale(encoder, res, up, mid.view, external, source, cleanActive);
+    this.encodeToneLut(encoder, res);
+    if (adaptActive) {
+      const cp = encoder.beginComputePass({ label: 'uhdr-analyze' });
+      cp.setBindGroup(0, mid.bindGroupCompute);
+      cp.setPipeline(g.histPipeline);
+      cp.dispatchWorkgroups(1);
+      cp.setPipeline(g.statsPipeline);
+      cp.dispatchWorkgroups(1);
+      cp.end();
+    }
+    const passB = encoder.beginRenderPass({
+      colorAttachments: [{ view: canvasView, loadOp: 'clear', storeOp: 'store', clearValue: CLEAR_BLACK }],
+      ...(timer ? { timestampWrites: timer.writes('final') } : {}),
+    });
+    passB.setPipeline(g.finalPipeline);
+    passB.setBindGroup(0, mid.bindGroupFinal);
+    passB.draw(3);
+    passB.end();
 
-    // Optional stages follow the uniforms actually uploaded (single source of truth for the shader).
+    timer?.resolve(encoder);
+    const probed = res.probe?.copy(encoder, canvasTexture, L) ?? false;
+    device.queue.submit([encoder.finish()]);
+    timer?.read(cleanActive);
+    if (probed) res.probe?.read();
+
+    if (cleanActive) {
+      res.cleanIdx = res.cleanIdx === 0 ? 1 : 0; // this frame's output becomes next frame's prev
+      this.resetPrev = false;
+    }
+    if (adaptActive) this.resetStats = false;
+    this.cleanRanLast = cleanActive;
+    this.statsRanLast = adaptActive;
+    this.aiRanLast = up.kind === 'ai';
+    this.microRanLast = up.kind === 'micro';
+  }
+
+  /**
+   * Which optional stages run this frame, following the uniforms actually uploaded (the shader's single source of truth), and the
+   * bookkeeping they need first: clean-up textures at source size, the reset flags and the time since the last scene analysis.
+   */
+  private prepareStages(res: FrameResources): { cleanActive: boolean; adaptActive: boolean } {
     const u = this.uniforms;
+    const video = this.video;
     const cleanActive = (u[U.CLEANUP] as number) > 0;
     const adaptActive =
       (u[U.ADAPTIVE] as number) > 0 && (u[U.HDR] as number) > 0.5 && (u[U.HDR_AVAILABLE] as number) > 0.5;
-    const cur = this.cleanIdx;
     if (cleanActive) {
-      this.ensureClean(g, video.videoWidth, video.videoHeight);
-      if (!this.cleanRanLast) this.resetPrev = true; // prev is stale after being skipped
-    } else if (this.cleanTex[0]) {
-      this.releaseClean();
+      // Fresh textures hold no previous frame, and neither do kept ones after skipped frames.
+      if (res.ensureClean(video.videoWidth, video.videoHeight) || !this.cleanRanLast) this.resetPrev = true;
+    } else if (res.clean) {
+      res.releaseClean();
     }
-    if (adaptActive && !this.statsRanLast) this.resetStats = true;
     if (adaptActive) {
+      if (!this.statsRanLast) this.resetStats = true;
       const t = performance.now();
       this.statsDt = this.statsRanLast && this.statsStamp > 0 ? Math.min((t - this.statsStamp) / 1000, 0.25) : 0;
       this.statsStamp = t;
@@ -1012,190 +812,171 @@ export class Overlay {
     // Re-upload when the reset flags changed or (adaptive on) every analysis, since the frame interval changes.
     if (adaptActive || u[U.RESET_PREV] !== (this.resetPrev ? 1 : 0) || u[U.RESET_STATS] !== (this.resetStats ? 1 : 0))
       this.writeUniforms();
-    const curIdx = cleanActive ? this.cleanIdx : cur;
-    const prevIdx = 1 - curIdx;
-    const curView = this.cleanView[curIdx as 0 | 1];
-    const prevView = this.cleanView[prevIdx as 0 | 1];
+    return { cleanActive, adaptActive };
+  }
 
-    // The external texture is only valid within this task: fresh bind group every frame.
-    const easuClean = cleanActive ? curView : dummyView;
-    if (!easuClean) throw new Error('clean texture missing');
-    const bindGroupEasu = device.createBindGroup({
-      label: 'uhdr-easu-bg',
-      layout: g.layoutEasu,
+  /** Pass 0, source clean-up: writes this frame's cleaned source (read by the upscale) from the video and the previous cleaned frame. */
+  private encodeClean(
+    encoder: GPUCommandEncoder,
+    res: FrameResources,
+    external: GPUExternalTexture,
+    timer: GpuTimer | null,
+  ): GPUTextureView {
+    const clean = res.clean;
+    if (!clean) throw new Error('clean textures missing'); // prepareStages created them
+    const cur = clean.views[res.cleanIdx];
+    const prev = clean.views[res.cleanIdx === 0 ? 1 : 0];
+    const g = res.g;
+    const bindGroup = g.device.createBindGroup({
+      label: 'uhdr-clean-bg',
+      layout: g.layoutClean,
       entries: [
-        { binding: 0, resource: { buffer: this.uniformBuffer } },
-        { binding: 1, resource: g.sampler },
+        { binding: 0, resource: { buffer: res.uniformBuffer } },
         { binding: 2, resource: external },
-        { binding: 5, resource: easuClean },
+        { binding: 6, resource: prev },
       ],
     });
+    const pass = encoder.beginRenderPass({
+      colorAttachments: [{ view: cur, loadOp: 'clear', storeOp: 'store', clearValue: CLEAR_BLACK }],
+      ...(timer ? { timestampWrites: timer.writes('clean') } : {}),
+    });
+    pass.setPipeline(g.cleanPipeline);
+    pass.setBindGroup(0, bindGroup);
+    pass.draw(3);
+    pass.end();
+    return cur;
+  }
 
-    if (cleanActive) {
-      if (!curView || !prevView) throw new Error('clean textures missing');
-      const bindGroupClean = device.createBindGroup({
-        label: 'uhdr-clean-bg',
-        layout: g.layoutClean,
-        entries: [
-          { binding: 0, resource: { buffer: this.uniformBuffer } },
-          { binding: 2, resource: external },
-          { binding: 6, resource: prevView },
-        ],
-      });
-      const pass0 = encoder.beginRenderPass({
-        colorAttachments: [{ view: curView, loadOp: 'clear', storeOp: 'store', clearValue: CLEAR_BLACK }],
-        ...(timer ? { timestampWrites: timer.writes('clean') } : {}),
-      });
-      pass0.setPipeline(g.cleanPipeline);
-      pass0.setBindGroup(0, bindGroupClean);
-      pass0.draw(3);
-      pass0.end();
-    }
-
-    // AI upscaler (preset -> model, see resolvePreset): only while upscaling by more than 1.3x. The pipelines are built lazily; until they exist (or if that failed) the
-    // normal EASU pass below runs.
-    let aiActive = false;
+  /**
+   * What upscales this frame (preset -> model, see resolvePreset). The AI and Lite pipelines are built lazily, once per device: until
+   * they exist, or when building them failed, plain EASU runs. Only while upscaling by more than 1.3x (aiWanted).
+   */
+  private chooseUpscaler(g: GpuState): Upscale {
+    const video = this.video;
+    const L = this.layout;
+    const settings = state.settings;
     const srcKey = `${video.videoWidth}x${video.videoHeight}`;
     if (srcKey !== this.lastSrcKey) {
       // a different video: Auto starts fresh instead of keeping the previous video's tier
       this.lastSrcKey = srcKey;
       this.lastTier = 'low';
     }
-    const resolved = resolvePreset(state.settings.preset, {
-      vsr: state.settings.vsr,
+    const cropU = L.u1 - L.u0;
+    const cropV = L.v1 - L.v0;
+    const resolved = resolvePreset(settings.preset, {
+      vsr: settings.vsr,
       dstW: L.w,
       dstH: L.h,
       srcW: video.videoWidth,
       srcH: video.videoHeight,
-      cropU: L.u1 - L.u0,
-      cropV: L.v1 - L.v0,
+      cropU,
+      cropV,
       fps: video.paused ? 30 : this.fps,
       power: state.power,
       prev: this.lastTier,
       prevScale: this.lastScale,
     });
-    this.lastScale = Math.min(L.w / (video.videoWidth * (L.u1 - L.u0)), L.h / (video.videoHeight * (L.v1 - L.v0)));
+    this.lastScale = Math.min(L.w / (video.videoWidth * cropU), L.h / (video.videoHeight * cropV));
     this.resolved = resolved;
     this.lastTier = resolved.tier;
+    if (!aiWanted(resolved.upscaler, settings.vsr, L.w, L.h, video.videoWidth, video.videoHeight, cropU, cropV))
+      return { kind: 'easu' };
+    if (resolved.upscaler === 'micro') {
+      const micro = g.micro.get(MICRO_MODEL.hid);
+      if (micro) return { kind: 'micro', micro };
+      if (!g.microPending.has(MICRO_MODEL.hid)) this.build('MicroSR', () => ensureMicro(g, MICRO_MODEL));
+      return { kind: 'easu' };
+    }
     const model = aiModel(resolved.model);
     const ai = g.ai.get(aiShape(model));
-    // Lite (MicroSR) replaces the EASU pass itself, with no feature maps; the same scale limit and failure handling as the AI presets.
-    let microActive = false;
-    const micro = g.micro.get(MICRO_MODEL.hid);
-    if (
-      aiWanted(
-        resolved.upscaler,
-        state.settings.vsr,
-        L.w,
-        L.h,
-        video.videoWidth,
-        video.videoHeight,
-        L.u1 - L.u0,
-        L.v1 - L.v0,
-      )
-    ) {
-      if (resolved.upscaler === 'micro') {
-        if (micro) microActive = true;
-        else if (!g.microPending.has(MICRO_MODEL.hid) && !this.aiFailed) {
-          ensureMicro(g, MICRO_MODEL).then(
-            () => this.renderOnce(),
-            (err: unknown) => {
-              this.aiFailed = true;
-              this.aiError = errMessage(err);
-              console.warn('[Universal HDR] MicroSR upscaler unavailable:', this.aiError);
-            },
-          );
-        }
-      } else if (ai) aiActive = true;
-      else if (!g.aiPending.has(aiShape(model)) && !this.aiFailed) {
-        ensureAi(g, model).then(
-          () => this.renderOnce(),
-          (err: unknown) => {
-            this.aiFailed = true;
-            this.aiError = errMessage(err);
-            console.warn('[Universal HDR] AI upscaler unavailable:', this.aiError);
-          },
-        );
-      }
-    }
-    if (!aiActive && this.aiTex.ready) this.aiTex.release();
+    if (ai) return { kind: 'ai', ai, model };
+    if (!g.aiPending.has(aiShape(model))) this.build('AI', () => ensureAi(g, model));
+    return { kind: 'easu' };
+  }
 
-    if (aiActive && ai) {
+  /** Starts a lazy pipeline build (unless one already failed for this overlay) and draws again once it is ready. */
+  private build(what: string, start: () => Promise<void>): void {
+    if (this.aiFailed) return;
+    start().then(
+      () => this.renderOnce(),
+      (err: unknown) => {
+        this.aiFailed = true;
+        this.aiError = errMessage(err);
+        console.warn(`[Universal HDR] ${what} upscaler unavailable:`, this.aiError);
+      },
+    );
+  }
+
+  /** The upscale into the destination-size target: the AI network plus its resample, the Lite pass, or EASU. */
+  private encodeUpscale(
+    encoder: GPUCommandEncoder,
+    res: FrameResources,
+    up: Upscale,
+    target: GPUTextureView,
+    external: GPUExternalTexture,
+    source: GPUTextureView,
+    cleanActive: boolean,
+  ): void {
+    const g = res.g;
+    const video = this.video;
+    if (up.kind !== 'ai' && res.ai.ready) res.ai.release();
+    if (up.kind === 'ai') {
       // The network output only depends on the frame, the model and the clean-up output, not on the tone uniforms: a re-render of the same
       // frame (paused video: settings, resize, seek to the same time) keeps it and only redoes the resample and the final pass.
       // Clean-up writes a new texture every draw, so it never skips.
-      const aiKey = `${model.id}|${video.videoWidth}x${video.videoHeight}|${video.currentTime}`;
-      if (cleanActive || !this.aiRanLast || !this.aiTex.ready || aiKey !== this.aiKey) {
-        this.aiTex.encode(
+      const aiKey = `${up.model.id}|${video.videoWidth}x${video.videoHeight}|${video.currentTime}`;
+      if (cleanActive || !this.aiRanLast || !res.ai.ready || aiKey !== this.aiKey) {
+        res.ai.encode(
           encoder,
           g,
-          ai,
-          model,
-          this.uniformBuffer,
+          up.ai,
+          up.model,
+          res.uniformBuffer,
           external,
-          easuClean,
+          source,
           video.videoWidth,
           video.videoHeight,
         );
         this.aiKey = aiKey;
       }
-      this.aiTex.resample(encoder, g, ai, midView, this.uniformBuffer, external, easuClean);
-    } else if (microActive && micro) {
-      microPass(encoder, g, micro, midView, this.uniformBuffer, external, easuClean);
-    } else {
-      const passA = encoder.beginRenderPass({
-        colorAttachments: [{ view: midView, loadOp: 'clear', storeOp: 'store', clearValue: CLEAR_BLACK }],
-      });
-      passA.setPipeline(g.easuPipeline);
-      passA.setBindGroup(0, bindGroupEasu);
-      passA.draw(3);
-      passA.end();
+      res.ai.resample(encoder, g, up.ai, target, res.uniformBuffer, external, source);
+      return;
     }
-
-    // Tone-map LUT: rebuilt only when what it depends on changes (saturation, strength, HDR flag), not with the per-frame scene adaptation.
-    const toneKey = `${u[U.SATURATION]}|${u[U.HDR_STRENGTH]}|${(u[U.HDR] as number) > 0.5 && (u[U.HDR_AVAILABLE] as number) > 0.5}`;
-    if (this.toneLutBg && toneKey !== this.toneLutKey) {
-      const lp = encoder.beginComputePass({ label: 'uhdr-tonelut' });
-      lp.setPipeline(g.toneLutPipeline);
-      lp.setBindGroup(0, this.toneLutBg);
-      const groups = Math.ceil(TONE_LUT_SIZE / 4);
-      lp.dispatchWorkgroups(groups, groups, groups);
-      lp.end();
-      this.toneLutKey = toneKey;
+    if (up.kind === 'micro') {
+      microPass(encoder, g, up.micro, target, res.uniformBuffer, external, source);
+      return;
     }
-
-    if (adaptActive) {
-      const cp = encoder.beginComputePass({ label: 'uhdr-analyze' });
-      cp.setBindGroup(0, bindGroupCompute);
-      cp.setPipeline(g.histPipeline);
-      cp.dispatchWorkgroups(1);
-      cp.setPipeline(g.statsPipeline);
-      cp.dispatchWorkgroups(1);
-      cp.end();
-    }
-
-    const passB = encoder.beginRenderPass({
-      colorAttachments: [{ view: canvasView, loadOp: 'clear', storeOp: 'store', clearValue: CLEAR_BLACK }],
-      ...(timer ? { timestampWrites: timer.writes('final') } : {}),
+    const bindGroup = g.device.createBindGroup({
+      label: 'uhdr-easu-bg',
+      layout: g.layoutEasu,
+      entries: [
+        { binding: 0, resource: { buffer: res.uniformBuffer } },
+        { binding: 1, resource: g.sampler },
+        { binding: 2, resource: external },
+        { binding: 5, resource: source },
+      ],
     });
-    passB.setPipeline(g.finalPipeline);
-    passB.setBindGroup(0, bindGroupFinal);
-    passB.draw(3);
-    passB.end();
+    const pass = encoder.beginRenderPass({
+      colorAttachments: [{ view: target, loadOp: 'clear', storeOp: 'store', clearValue: CLEAR_BLACK }],
+    });
+    pass.setPipeline(g.easuPipeline);
+    pass.setBindGroup(0, bindGroup);
+    pass.draw(3);
+    pass.end();
+  }
 
-    timer?.resolve(encoder);
-    device.queue.submit([encoder.finish()]);
-    timer?.read(cleanActive);
-
-    if (cleanActive) {
-      this.cleanIdx = prevIdx; // this frame's output becomes next frame's prev
-      this.resetPrev = false;
-    }
-    if (adaptActive) this.resetStats = false;
-    this.cleanRanLast = cleanActive;
-    this.statsRanLast = adaptActive;
-    this.aiRanLast = aiActive;
-    this.microRanLast = microActive;
+  /** Tone-map LUT: rebuilt only when what it depends on changes (saturation, strength, HDR flag), not with the per-frame scene adaptation. */
+  private encodeToneLut(encoder: GPUCommandEncoder, res: FrameResources): void {
+    const u = this.uniforms;
+    const key = `${u[U.SATURATION]}|${u[U.HDR_STRENGTH]}|${(u[U.HDR] as number) > 0.5 && (u[U.HDR_AVAILABLE] as number) > 0.5}`;
+    if (key === res.toneLutKey) return;
+    const pass = encoder.beginComputePass({ label: 'uhdr-tonelut' });
+    pass.setPipeline(res.g.toneLutPipeline);
+    pass.setBindGroup(0, res.toneLutBindGroup);
+    const groups = Math.ceil(TONE_LUT_SIZE / 4);
+    pass.dispatchWorkgroups(groups, groups, groups);
+    pass.end();
+    res.toneLutKey = key;
   }
 
   // Detects a native HDR source (PQ / HLG transfer) via the decoded frame's color space.
@@ -1290,6 +1071,7 @@ export class Overlay {
       tier: this.resolved && (this.aiRanLast || this.microRanLast) ? this.resolved.tier : 'low',
       adaptive: this.uniforms[U.ADAPTIVE] as number,
       cleanup: this.uniforms[U.CLEANUP] as number,
+      ...(this.res?.probe ? { probe: this.res.probe.values } : {}),
     };
   }
 }

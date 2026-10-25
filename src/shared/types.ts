@@ -116,6 +116,8 @@ export interface OverlayStatus {
   upscalerNote: string | null;
   adaptive: number;
   cleanup: number;
+  /** Output pixels at PROBE_POINTS (RGBA), only when the page opted in (src/content/probe.ts); null until the first read-back. */
+  probe?: [number, number, number, number][] | null;
 }
 
 export interface FailureEntry {

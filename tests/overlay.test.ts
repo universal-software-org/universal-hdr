@@ -1,0 +1,581 @@
+// @vitest-environment happy-dom
+// The overlay's life cycle against a fake WebGPU device (tests/fakegpu.ts): start-up and its refusals, hiding and restoring the video,
+// the passes of a frame, the lazy AI pipelines, device loss and every way an overlay ends. Real rendering is in e2e/render.spec.ts.
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { fakeDevice, fakeGpu, pipelineName } from './fakegpu';
+import type { FakeDevice } from './fakegpu';
+import type { GpuState } from '../src/content/gpu';
+import { MICRO_MODEL, aiShape } from '../src/content/aimath';
+import type { AiModel } from '../src/content/aimath';
+
+const gpu = vi.hoisted(() => ({
+  current: null as unknown as GpuState,
+  getGPU: vi.fn(),
+  ensureAi: vi.fn(),
+  ensureMicro: vi.fn(),
+}));
+vi.mock('../src/content/gpu', () => ({
+  getGPU: gpu.getGPU,
+  ensureAi: gpu.ensureAi,
+  ensureMicro: gpu.ensureMicro,
+}));
+
+// Observers the tests drive by hand (happy-dom has no layout, so it would never report anything).
+const intersections: ((entries: { isIntersecting: boolean }[]) => void)[] = [];
+vi.stubGlobal(
+  'IntersectionObserver',
+  class {
+    constructor(cb: (entries: { isIntersecting: boolean }[]) => void) {
+      intersections.push(cb);
+    }
+    observe() {}
+    disconnect() {}
+  },
+);
+vi.stubGlobal(
+  'ResizeObserver',
+  class {
+    observe() {}
+    disconnect() {}
+  },
+);
+
+const { Overlay, DEVICE_LOSS_WINDOW_MS } = await import('../src/content/overlay');
+const { failedVideos, overlayByVideo, overlays, setStoredSettings, state } = await import('../src/content/state');
+const { FRAME_STALL_MS } = await import('../src/content/state');
+
+let fd: FakeDevice;
+/** The canvas context every overlay canvas gets; `noLinear` makes 'srgb-linear' throw like Brave does. */
+let ctx: {
+  configure: ReturnType<typeof vi.fn>;
+  unconfigure: ReturnType<typeof vi.fn>;
+  getCurrentTexture: () => unknown;
+  getConfiguration: () => unknown;
+  config: Record<string, unknown> | null;
+  noLinear: boolean;
+};
+
+function freshGpu(): void {
+  fd = fakeDevice();
+  gpu.current = fakeGpu(fd);
+}
+
+interface TestVideo extends HTMLVideoElement {
+  /** Runs the pending requestVideoFrameCallback, as a new video frame would. */
+  frame(): void;
+  rvfc: ReturnType<typeof vi.fn>;
+  set(
+    props: Partial<Record<'paused' | 'controls' | 'readyState' | 'videoWidth' | 'mediaKeys' | 'currentSrc', unknown>>,
+  ): void;
+}
+
+function makeVideo(): TestVideo {
+  const v = document.createElement('video') as TestVideo;
+  const props: Record<string, unknown> = {
+    readyState: 4,
+    videoWidth: 320,
+    videoHeight: 180,
+    clientWidth: 960,
+    clientHeight: 540,
+    paused: false,
+    controls: false,
+    mediaKeys: null,
+    currentSrc: 'https://example.test/a.mp4',
+    currentTime: 0,
+  };
+  for (const k of Object.keys(props)) Object.defineProperty(v, k, { configurable: true, get: () => props[k] });
+  v.set = (p) => Object.assign(props, p);
+  let pending: (() => void) | null = null;
+  v.rvfc = vi.fn((cb: () => void) => {
+    pending = cb;
+    return 1;
+  });
+  v.requestVideoFrameCallback = v.rvfc as never;
+  v.cancelVideoFrameCallback = () => {
+    pending = null;
+  };
+  v.frame = () => {
+    const cb = pending;
+    pending = null;
+    cb?.();
+  };
+  document.body.append(v);
+  return v;
+}
+
+async function startOverlay(v = makeVideo()) {
+  const ov = new Overlay(v);
+  overlays.add(ov);
+  overlayByVideo.set(v, ov);
+  await ov.start();
+  return { ov, v };
+}
+
+/** The pipelines of the last submitted frame, in pass order. */
+const lastFrame = (): string[] => (fd.frames.at(-1) ?? []).map(pipelineName);
+
+beforeEach(() => {
+  freshGpu();
+  gpu.getGPU.mockImplementation(() => Promise.resolve(gpu.current));
+  gpu.ensureAi.mockReset();
+  gpu.ensureMicro.mockReset();
+  intersections.length = 0;
+  ctx = {
+    config: null,
+    noLinear: false,
+    configure: vi.fn((c: Record<string, unknown>) => {
+      if (c.colorSpace === 'srgb-linear' && ctx.noLinear) throw new TypeError('not a valid enum value');
+      ctx.config = c;
+    }),
+    unconfigure: vi.fn(),
+    getCurrentTexture: () => ({
+      label: 'canvas',
+      width: 960,
+      height: 540,
+      createView: () => ({ of: { label: 'canvas' } }),
+    }),
+    getConfiguration: () => ctx.config,
+  };
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(((type: string) =>
+    type === 'webgpu' ? ctx : null) as never);
+  setStoredSettings({ preset: 'low', powerSource: 'plugged', cleanup: 0, adaptive: 0 });
+});
+
+afterEach(() => {
+  for (const ov of Array.from(overlays)) ov.destroy('test end', false);
+  document.body.innerHTML = '';
+  vi.restoreAllMocks();
+});
+
+describe('start', () => {
+  it('puts the canvas after the video, hides the video and draws a frame', async () => {
+    const { ov, v } = await startOverlay();
+    expect(v.nextSibling).toBe(ov.canvas);
+    expect([ov.canvas.width, ov.canvas.height]).toEqual([960, 540]);
+    expect(v.style.getPropertyValue('opacity')).toBe('0');
+    expect(v.style.getPropertyPriority('opacity')).toBe('important');
+    expect(ctx.config).toMatchObject({
+      format: 'rgba16float',
+      colorSpace: 'srgb-linear',
+      toneMapping: { mode: 'extended' },
+    });
+    expect(lastFrame()).toEqual(['easu', 'toneLut', 'final']);
+    expect(ov.status()).toMatchObject({
+      state: 'running',
+      w: 960,
+      h: 540,
+      srcW: 320,
+      srcH: 180,
+      colorSpace: 'srgb-linear',
+    });
+    expect(v.rvfc).toHaveBeenCalled();
+  });
+
+  it("falls back to 'srgb' where 'srgb-linear' is missing, and to an 8-bit canvas without float canvases", async () => {
+    ctx.noLinear = true;
+    const { ov } = await startOverlay();
+    expect(ctx.config).toMatchObject({ colorSpace: 'srgb' });
+    expect(ov.status()).toMatchObject({ colorSpace: 'srgb (fallback)', encoding: 'sRGB curve' });
+    gpu.current = fakeGpu(fd, 'bgra8unorm');
+    const second = await startOverlay();
+    expect(ctx.config).toMatchObject({ format: 'bgra8unorm', colorSpace: 'srgb' });
+    expect(second.ov.status()).toMatchObject({ toneMapping: false, hdrAvailable: false });
+  });
+
+  it.each([
+    [
+      'requestVideoFrameCallback unsupported',
+      (v: TestVideo) => Object.assign(v, { requestVideoFrameCallback: undefined }),
+    ],
+    ['DRM-protected (EME)', (v: TestVideo) => v.set({ mediaKeys: {} })],
+  ])('refuses a video when %s, for good', async (reason, prepare) => {
+    const v = makeVideo();
+    prepare(v);
+    const { ov } = await startOverlay(v);
+    expect(ov.destroyed).toBe(true);
+    expect(failedVideos.get(v)).toBe(reason);
+    expect(v.style.getPropertyValue('opacity')).toBe('');
+    expect(document.querySelector('canvas')).toBeNull();
+  });
+
+  it('a video without a parent is skipped but may be tried again', async () => {
+    const v = makeVideo();
+    v.remove();
+    const { ov } = await startOverlay(v);
+    expect(ov.destroyed).toBe(true);
+    expect(failedVideos.has(v)).toBe(false);
+  });
+
+  it('restores the video when the GPU cannot be set up', async () => {
+    gpu.getGPU.mockImplementation(() => Promise.reject(new Error('No WebGPU adapter available')));
+    const { ov, v } = await startOverlay();
+    expect(ov.destroyed).toBe(true);
+    expect(failedVideos.get(v)).toBe('init error: No WebGPU adapter available');
+    expect(v.style.getPropertyValue('opacity')).toBe('');
+  });
+
+  it('frees what it created when destroyed while the GPU was still coming up', async () => {
+    let resolve!: (g: GpuState) => void;
+    gpu.getGPU.mockImplementation(() => new Promise((r) => (resolve = r)));
+    const v = makeVideo();
+    const ov = new Overlay(v);
+    const started = ov.start();
+    ov.destroy('removed', false);
+    resolve(gpu.current);
+    await started;
+    expect(fd.objects).toEqual([]);
+    expect(v.style.getPropertyValue('opacity')).toBe('');
+  });
+});
+
+describe('destroy', () => {
+  it('frees every GPU object, removes the canvas and gives the video its own opacity back', async () => {
+    const v = makeVideo();
+    v.style.setProperty('opacity', '0.5', 'important');
+    const { ov } = await startOverlay(v);
+    setStoredSettings({ preset: 'low', powerSource: 'plugged', cleanup: 0.5 });
+    ov.applySettings();
+    expect(fd.live().length).toBeGreaterThan(0);
+    ov.destroy('removed', false);
+    expect(fd.live()).toEqual([]);
+    expect(ctx.unconfigure).toHaveBeenCalled();
+    expect(ov.canvas.isConnected).toBe(false);
+    expect(v.style.getPropertyValue('opacity')).toBe('0.5');
+    expect(v.style.getPropertyPriority('opacity')).toBe('important');
+    expect(overlays.has(ov)).toBe(false);
+    expect(overlayByVideo.has(v)).toBe(false);
+    expect(failedVideos.has(v)).toBe(false);
+  });
+
+  it('a permanent failure is forgotten when the video gets a new source', async () => {
+    const { ov, v } = await startOverlay();
+    ov.destroy('render error: x', true);
+    expect(failedVideos.get(v)).toBe('render error: x');
+    v.dispatchEvent(new Event('emptied'));
+    expect(failedVideos.has(v)).toBe(false);
+  });
+});
+
+describe('frames', () => {
+  it('draws on every video frame and keeps the callback armed', async () => {
+    const { v } = await startOverlay();
+    const before = fd.frames.length;
+    v.frame();
+    v.frame();
+    expect(fd.frames.length).toBe(before + 2);
+    expect(lastFrame()).toEqual(['easu', 'final']); // the tone LUT is built once
+  });
+
+  it('runs clean-up into alternating textures, and frees them when it is turned off', async () => {
+    setStoredSettings({ preset: 'low', powerSource: 'plugged', cleanup: 0.5 });
+    const { ov, v } = await startOverlay();
+    expect(lastFrame()).toEqual(['clean', 'easu', 'toneLut', 'final']);
+    const targets = () => fd.frames.at(-1)![0]!.target;
+    const first = targets();
+    v.frame();
+    expect(targets()).not.toBe(first);
+    v.frame();
+    expect(targets()).toBe(first);
+    setStoredSettings({ preset: 'low', powerSource: 'plugged', cleanup: 0 });
+    ov.applySettings();
+    expect(lastFrame()).toEqual(['easu', 'final']);
+    expect(fd.objects.filter((o) => o.label.startsWith('uhdr-clean')).every((o) => o.destroyed)).toBe(true);
+  });
+
+  it('rebuilds the tone LUT only when what it depends on changes', async () => {
+    const { ov, v } = await startOverlay();
+    v.frame();
+    expect(lastFrame()).not.toContain('toneLut');
+    setStoredSettings({ preset: 'low', powerSource: 'plugged', cleanup: 0, saturation: 1.2 });
+    ov.applySettings();
+    expect(lastFrame()).toContain('toneLut');
+  });
+
+  it('clears the canvas when the picture lands outside it', async () => {
+    const { ov } = await startOverlay();
+    ov.layout.w = 0;
+    ov.lastVW = 320;
+    ov.lastVH = 180;
+    ov.renderOnce();
+    expect(fd.frames.at(-1)!.map((p) => p.target)).toEqual(['canvas']);
+    expect(fd.frames.at(-1)![0]!.draws).toBe(0);
+  });
+
+  it('draws nothing offscreen, cancels the frame callback, and resumes when visible again', async () => {
+    const { v } = await startOverlay();
+    const before = fd.frames.length;
+    intersections.at(-1)!([{ isIntersecting: false }]);
+    v.frame();
+    expect(fd.frames.length).toBe(before);
+    intersections.at(-1)!([{ isIntersecting: true }]);
+    expect(fd.frames.length).toBe(before + 1);
+    v.frame();
+    expect(fd.frames.length).toBe(before + 2);
+  });
+
+  it('a cross-origin video ends the overlay with a reason, other import errors too', async () => {
+    const { ov, v } = await startOverlay();
+    fd.importError = Object.assign(new Error('tainted'), { name: 'SecurityError' });
+    v.frame();
+    expect(ov.destroyed).toBe(true);
+    expect(failedVideos.get(v)).toBe('cross-origin video (no CORS)');
+    fd.importError = null;
+    const second = await startOverlay();
+    fd.importError = new Error('busy');
+    second.v.frame();
+    expect(failedVideos.get(second.v)).toBe('importExternalTexture failed: busy');
+  });
+
+  it('a render error ends the overlay instead of leaving the video hidden behind a frozen canvas', async () => {
+    const { ov, v } = await startOverlay();
+    ctx.getCurrentTexture = () => {
+      throw new Error('context lost');
+    };
+    v.frame();
+    expect(ov.destroyed).toBe(true);
+    expect(failedVideos.get(v)).toBe('canvas error: context lost');
+    expect(v.style.getPropertyValue('opacity')).toBe('');
+  });
+
+  it('the watchdog re-arms a playing video whose frame callbacks stopped', async () => {
+    const now = vi.spyOn(performance, 'now');
+    const { ov, v } = await startOverlay();
+    const calls = v.rvfc.mock.calls.length;
+    ov.watchdog();
+    expect(v.rvfc.mock.calls.length).toBe(calls); // not stalled yet
+    now.mockReturnValue(performance.now() + FRAME_STALL_MS + 1000);
+    ov.watchdog();
+    expect(v.rvfc.mock.calls.length).toBe(calls + 1);
+    v.set({ paused: true });
+    now.mockReturnValue(performance.now() + 10 * FRAME_STALL_MS);
+    ov.watchdog();
+    expect(v.rvfc.mock.calls.length).toBe(calls + 1); // a paused video sends no frames on purpose
+  });
+});
+
+describe('the video element', () => {
+  it('shows native controls while paused or hovered, with the canvas clipped off them', async () => {
+    const v = makeVideo();
+    v.set({ controls: true, paused: true });
+    const { ov } = await startOverlay(v);
+    expect(v.style.getPropertyValue('opacity')).toBe('');
+    expect(ov.canvas.style.getPropertyValue('clip-path')).toBe('inset(0px 0px 48px 0px)');
+    v.set({ paused: false });
+    v.dispatchEvent(new Event('play'));
+    expect(v.style.getPropertyValue('opacity')).toBe('0');
+    expect(ov.canvas.style.getPropertyValue('clip-path')).toBe('none');
+    v.dispatchEvent(new Event('pointerenter'));
+    expect(v.style.getPropertyValue('opacity')).toBe('');
+    v.dispatchEvent(new Event('pointerleave'));
+    expect(v.style.getPropertyValue('opacity')).toBe('0');
+  });
+
+  it('hides the video again when the site changes its opacity, and restores the site value at the end', async () => {
+    const { ov, v } = await startOverlay();
+    v.style.setProperty('opacity', '0.8');
+    await new Promise((r) => setTimeout(r, 0)); // MutationObserver
+    expect(v.style.getPropertyValue('opacity')).toBe('0');
+    ov.destroy('x', false);
+    expect(v.style.getPropertyValue('opacity')).toBe('0.8');
+  });
+
+  it('steps aside while the video itself is fullscreen', async () => {
+    const { ov, v } = await startOverlay();
+    Object.defineProperty(document, 'fullscreenElement', { configurable: true, get: () => v });
+    document.dispatchEvent(new Event('fullscreenchange'));
+    expect(ov.status().state).toBe('suspended (video fullscreen)');
+    expect(v.style.getPropertyValue('opacity')).toBe('');
+    const before = fd.frames.length;
+    v.frame();
+    expect(fd.frames.length).toBe(before);
+    Object.defineProperty(document, 'fullscreenElement', { configurable: true, get: () => null });
+    document.dispatchEvent(new Event('fullscreenchange'));
+    expect(ov.status().state).toBe('running');
+    expect(v.style.getPropertyValue('opacity')).toBe('0');
+  });
+
+  it('steps aside for a native HDR source and comes back for SDR', async () => {
+    let transfer = 'pq';
+    vi.stubGlobal(
+      'VideoFrame',
+      class {
+        get colorSpace() {
+          return { transfer };
+        }
+        close() {}
+      },
+    );
+    try {
+      const { ov, v } = await startOverlay();
+      expect(ov.status()).toMatchObject({
+        state: 'bypassed (native HDR source)',
+        sourceTransfer: 'pq',
+        sourceHdr: true,
+      });
+      expect(v.style.getPropertyValue('opacity')).toBe('');
+      expect(ov.canvas.style.getPropertyValue('display')).toBe('none');
+      transfer = 'bt709';
+      v.set({ currentSrc: 'https://example.test/b.mp4' });
+      v.frame();
+      expect(ov.status()).toMatchObject({ state: 'running', sourceHdr: false });
+      expect(v.style.getPropertyValue('opacity')).toBe('0');
+      expect(ov.canvas.style.getPropertyValue('display')).toBe('block');
+    } finally {
+      vi.stubGlobal('VideoFrame', undefined);
+    }
+  });
+
+  it('a new source starts from fresh per-video state and re-arms the frame callback', async () => {
+    const { ov, v } = await startOverlay();
+    ov.resetPrev = false;
+    const calls = v.rvfc.mock.calls.length;
+    v.dispatchEvent(new Event('loadstart'));
+    expect(ov.resetPrev).toBe(true);
+    expect(v.rvfc.mock.calls.length).toBeGreaterThan(calls);
+  });
+
+  it('an encrypted event ends the overlay', async () => {
+    const { ov, v } = await startOverlay();
+    v.dispatchEvent(new Event('encrypted'));
+    expect(ov.destroyed).toBe(true);
+    expect(failedVideos.get(v)).toBe('DRM-protected (EME)');
+  });
+});
+
+describe('AI upscaler', () => {
+  const named = (name: string) => ({ name }) as never;
+  const fakeAi = (shape: string) => ({
+    shape,
+    groups: 2,
+    layoutL0: named('l0-layout'),
+    layoutHidden: named('hidden-layout'),
+    layoutLast: named('last-layout'),
+    layoutResample: named('resample-layout'),
+    weights: named('weights'),
+    loaded: '',
+    l0: named('ai-l0'),
+    hidden: Array.from({ length: 12 }, () => named('ai-hidden')),
+    last: named('ai-last'),
+    resample: named('ai-resample'),
+  });
+
+  it('builds the pipelines once, runs EASU until they exist, then the network', async () => {
+    setStoredSettings({ preset: 'medium', powerSource: 'plugged', cleanup: 0, adaptive: 0 });
+    let done!: () => void;
+    gpu.ensureAi.mockImplementation((g: GpuState, model: AiModel) => {
+      g.aiPending.add(aiShape(model));
+      return new Promise<void>((r) => {
+        done = () => {
+          g.aiPending.delete(aiShape(model));
+          g.ai.set(aiShape(model), fakeAi(aiShape(model)) as never);
+          r();
+        };
+      });
+    });
+    const { ov, v } = await startOverlay();
+    expect(lastFrame()[0]).toBe('easu');
+    v.frame();
+    expect(gpu.ensureAi).toHaveBeenCalledOnce();
+    done();
+    await Promise.resolve();
+    expect(lastFrame()).toEqual(['ai-l0', ...lastFrame().slice(1, -3), 'ai-last', 'ai-resample', 'final']);
+    expect(ov.status()).toMatchObject({ tier: 'medium', upscaler: 'Medium', upscalerNote: null });
+    // A re-render of the same frame keeps the network output and only redoes the resample.
+    ov.renderOnce();
+    expect(lastFrame()).toEqual(['ai-resample', 'final']);
+    // Plain EASU again: the feature maps are freed.
+    setStoredSettings({ preset: 'low', powerSource: 'plugged', cleanup: 0, adaptive: 0 });
+    ov.applySettings();
+    expect(lastFrame()).toEqual(['easu', 'final']);
+    expect(fd.objects.filter((o) => o.label.startsWith('uhdr-ai')).every((o) => o.destroyed)).toBe(true);
+  });
+
+  it('stays on EASU with a note when the build fails, and tries again after a settings change', async () => {
+    setStoredSettings({ preset: 'high', powerSource: 'plugged', cleanup: 0, adaptive: 0 });
+    gpu.ensureAi.mockRejectedValue(new Error('pipeline failed'));
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { ov, v } = await startOverlay();
+    await Promise.resolve();
+    await Promise.resolve();
+    v.frame();
+    expect(gpu.ensureAi).toHaveBeenCalledOnce();
+    expect(lastFrame()[0]).toBe('easu');
+    expect(ov.status().upscalerNote).toBe('AI unavailable, using EASU: pipeline failed');
+    ov.applySettings();
+    expect(gpu.ensureAi).toHaveBeenCalledTimes(2);
+  });
+
+  it('Lite replaces the EASU pass with the MicroSR pass', async () => {
+    setStoredSettings({ preset: 'lite', powerSource: 'plugged', cleanup: 0, adaptive: 0 });
+    gpu.ensureMicro.mockImplementation((g: GpuState) => {
+      g.micro.set(MICRO_MODEL.hid, {
+        hid: MICRO_MODEL.hid,
+        layout: named('l'),
+        weights: named('w'),
+        pipeline: named('micro'),
+      });
+      return Promise.resolve();
+    });
+    const { ov } = await startOverlay();
+    await Promise.resolve();
+    expect(lastFrame()).toEqual(['micro', 'final']);
+    expect(ov.status()).toMatchObject({ tier: 'lite', upscaler: 'Lite' });
+  });
+
+  it('does not upscale with a network when the picture is not enlarged enough', async () => {
+    setStoredSettings({ preset: 'medium', powerSource: 'plugged', cleanup: 0, adaptive: 0 });
+    const v = makeVideo();
+    v.set({ videoWidth: 960 });
+    Object.defineProperty(v, 'videoHeight', { configurable: true, get: () => 540 });
+    const { ov } = await startOverlay(v);
+    expect(gpu.ensureAi).not.toHaveBeenCalled();
+    expect(ov.status().upscalerNote).toBe('AI only runs when the video is upscaled by more than 1.3x (using EASU now)');
+  });
+});
+
+describe('device loss', () => {
+  it('starts again on a new device, and gives up when it is lost again within a minute', async () => {
+    const now = vi.spyOn(performance, 'now').mockReturnValue(1000);
+    const { ov, v } = await startOverlay();
+    const first = fd;
+    freshGpu();
+    ov.onDeviceLost();
+    expect(ov.res).toBeNull();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(first.live()).toEqual([]);
+    expect(ov.destroyed).toBe(false);
+    expect(fd.frames.length).toBeGreaterThan(0); // drawn on the new device
+    now.mockReturnValue(1000 + DEVICE_LOSS_WINDOW_MS + 1);
+    freshGpu();
+    ov.onDeviceLost(); // a minute later: recovered from again
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(ov.destroyed).toBe(false);
+    now.mockReturnValue(1000 + DEVICE_LOSS_WINDOW_MS + 5000);
+    ov.onDeviceLost();
+    expect(ov.destroyed).toBe(true);
+    expect(failedVideos.get(v)).toBe('GPU device lost twice within a minute');
+  });
+
+  it('ends the overlay when no new device can be had', async () => {
+    const { ov, v } = await startOverlay();
+    gpu.getGPU.mockImplementation(() => Promise.reject(new Error('No WebGPU adapter available')));
+    ov.onDeviceLost();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(ov.destroyed).toBe(true);
+    expect(failedVideos.get(v)).toBe('GPU re-init failed: No WebGPU adapter available');
+  });
+});
+
+describe('settings', () => {
+  it('uploads the settings to the uniforms and redraws', async () => {
+    const { ov } = await startOverlay();
+    const writes = fd.writes.length;
+    setStoredSettings({ preset: 'low', powerSource: 'plugged', cleanup: 0, adaptive: 0, peakNits: 1500 });
+    ov.applySettings();
+    expect(fd.writes.length).toBeGreaterThan(writes);
+    expect(Array.from(fd.writes.at(-1)!.data as Float32Array)).toContain(1500);
+    expect(state.settings.peakNits).toBe(1500);
+  });
+});

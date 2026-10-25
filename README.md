@@ -17,7 +17,8 @@ Chrome MV3 extension: WebGPU SDR-to-HDR inverse tone mapping and FSR1-style supe
 ## Develop
 
     npm install
-    npm run check       # tsc --noEmit (src + tests, strict), vitest, and the extension build
+    npm run check       # format, tsc --noEmit (strict), lint, vitest with coverage floors, the build, and the e2e tests
+    npm run test:e2e    # just the e2e tests (builds first; needs `npx playwright install chromium` once)
     npm run build       # just build .output/chrome-mv3/ (WXT)
     npm run dev         # rebuild on save and reload the loaded extension
 
@@ -27,7 +28,7 @@ The build is [WXT](https://wxt.dev/) (`wxt.config.ts` holds the manifest).
 
 Layout:
 
-- `src/content/` content script (GPU setup, `Overlay`, video scanner, bootstrap, `__uhdrStatus` hook)
+- `src/content/` content script (GPU setup, `Overlay` and the GPU objects it owns (`resources.ts`), object-fit layout (`fit.ts`), video scanner, bootstrap, `__uhdrStatus` hook)
 - `src/popup/` the popup in Preact: `view.tsx` (markup, drawn from a `PopupModel`), `app.tsx` (state, storage, browser APIs), `status.ts` (the Status panel as data)
 - `src/background/` service worker (display / monitor-profile resolution; all listeners at top level)
 - `src/entrypoints/` the WXT entrypoints (background, content script, popup page) that start the code above
@@ -35,7 +36,10 @@ Layout:
 - `public/icons/` toolbar and store icons, copied unchanged into the build
 - `static/sideload-key.pub` the manifest key of the sideload build
 - `shared/` WGSL shader sources (see `shared/README.md`)
-- `tests/` vitest suites; the WebGPU/DOM `Overlay` class cannot be unit-tested and is verified only by running the extension
+- `tests/` vitest suites; the GPU code runs against a fake device (`tests/fakegpu.ts`) that records what is created, freed and drawn
+- `e2e/` Playwright: the built extension in Chromium on software WebGPU (SwiftShader), with the real WGSL; the drawn pixels are read
+  back through the opt-in probe (`localStorage['uhdr-probe']`, `src/content/probe.ts`) because a headless browser does not composite
+  the canvas
 
 ## Comparison
 

@@ -6,7 +6,7 @@ import { REMEMBERED_DISPLAYS_KEY, parseRememberedDisplays } from '../shared/comp
 import type { CompanionDisplay, CompanionState } from '../shared/companion';
 import type { RuntimeMessage, StatusFrame } from '../shared/types';
 import { gpuStatus } from './gpu';
-import { applyAllSettings, destroyAll, onMutations, scan } from './scanner';
+import { applyAllSettings, destroyAll, onMutations, scan, watchShadowRoots } from './scanner';
 import {
   SCAN_INTERVAL_MS,
   SETTINGS_KEY,
@@ -192,8 +192,10 @@ async function boot(): Promise<void> {
     return;
   }
 
-  observer = new MutationObserver(onMutations);
-  observer.observe(document.documentElement, { childList: true, subtree: true });
+  const mutations = new MutationObserver(onMutations);
+  observer = mutations;
+  mutations.observe(document.documentElement, { childList: true, subtree: true });
+  watchShadowRoots((root) => mutations.observe(root, { childList: true, subtree: true }));
   scanTimer = setInterval(() => {
     if (!extensionAlive()) shutdown('extension updated or removed');
     else {

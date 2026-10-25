@@ -9,21 +9,8 @@
 // `-b firefox --mv3` drops the Chrome-only keys and adds the gecko id (Firefox 141+, WebGPU required); WXT turns the
 // service worker into background.scripts.
 import fs from 'node:fs';
-import type { Plugin } from 'vite';
 import { defineConfig } from 'wxt';
-import { readAiWeightsBase64, readWgsl } from './scripts/assets.mjs';
-
-// Resolves `import WGSL from 'virtual:wgsl'` to the shader source as a string constant, and
-// `import W from 'virtual:ai-weights'` to { model id: weight blob as a base64 string } (shared/ai/models.json).
-const virtualAssets = (): Plugin => ({
-  name: 'uhdr-virtual',
-  resolveId: (id) => (/^virtual:(wgsl|ai-weights)$/.test(id) ? `\0${id}` : undefined),
-  load: (id) => {
-    if (id === '\0virtual:wgsl') return `export default ${JSON.stringify(readWgsl())};`;
-    if (id === '\0virtual:ai-weights') return `export default ${JSON.stringify(readAiWeightsBase64())};`;
-    return undefined;
-  },
-});
+import { virtualAssets } from './scripts/assets.mjs';
 
 export default defineConfig({
   srcDir: 'src',

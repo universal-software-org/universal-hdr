@@ -23,3 +23,20 @@ export function readAiWeightsBase64() {
     models.map((m) => [m.id, fs.readFileSync(path.join(root, 'shared/ai', m.file)).toString('base64')]),
   );
 }
+
+/**
+ * Vite plugin: `import WGSL from 'virtual:wgsl'` is the shader source as a string constant and `import W from 'virtual:ai-weights'` is
+ * readAiWeightsBase64(). Used by the build (wxt.config.ts) and the unit tests (vitest.config.ts).
+ * @returns {import('vite').Plugin}
+ */
+export function virtualAssets() {
+  return {
+    name: 'uhdr-virtual',
+    resolveId: (id) => (/^virtual:(wgsl|ai-weights)$/.test(id) ? `\0${id}` : undefined),
+    load: (id) => {
+      if (id === '\0virtual:wgsl') return `export default ${JSON.stringify(readWgsl())};`;
+      if (id === '\0virtual:ai-weights') return `export default ${JSON.stringify(readAiWeightsBase64())};`;
+      return undefined;
+    },
+  };
+}

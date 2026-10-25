@@ -127,6 +127,7 @@ function Slider({
         step={RANGES[id].step}
         value={String(m.sliders[id])}
         disabled={disabled}
+        aria-valuetext={SLIDERS[id](m.sliders[id])}
         onInput={(e) => on.slide(id, Number(val(e)))}
         onChange={() => on.slideEnd()}
       />
@@ -164,13 +165,15 @@ const offOnBattery = (m: PopupModel, main: 'hdr' | 'vsr', battery: 'batteryHdr' 
   m.onBattery && m.checks[main] && !m.checks[battery];
 
 /** The HDR and Super Resolution sections dim when their part is off, by its own switch or, on battery, by its battery switch. */
-function sectionClass(m: PopupModel, main: 'hdr' | 'vsr', battery: 'batteryHdr' | 'batteryVsr'): string | undefined {
+function sectionState(m: PopupModel, main: 'hdr' | 'vsr', battery: 'batteryHdr' | 'batteryVsr') {
   const disabled = !m.checks.enabled || (m.onBattery && !m.checks.batteryEnabled);
   const off = !m.checks[main] || offOnBattery(m, main, battery);
-  return [disabled && 'disabled', off && 'off'].filter(Boolean).join(' ') || undefined;
+  return { disabled, off, class: [disabled && 'disabled', off && 'off'].filter(Boolean).join(' ') || undefined };
 }
 
 function SettingsTab({ m, on }: { m: PopupModel; on: PopupActions }) {
+  const hdr = sectionState(m, 'hdr', 'batteryHdr');
+  const vsr = sectionState(m, 'vsr', 'batteryVsr');
   return (
     <div
       class="tabpanel"
@@ -280,8 +283,8 @@ function SettingsTab({ m, on }: { m: PopupModel; on: PopupActions }) {
                 <button
                   type="button"
                   class="del"
-                  title="Delete this profile"
-                  aria-label="Delete this profile"
+                  title={`Delete profile ${p.label}`}
+                  aria-label={`Delete profile ${p.label}`}
                   onClick={() => on.deleteProfile(p.id)}
                 >
                   {'✕'}
@@ -292,7 +295,7 @@ function SettingsTab({ m, on }: { m: PopupModel; on: PopupActions }) {
         </details>
       </section>
 
-      <section id="hdrSection" class={sectionClass(m, 'hdr', 'batteryHdr')}>
+      <section id="hdrSection" class={hdr.class} inert={hdr.disabled}>
         <h2>HDR</h2>
         <div class="row switch">
           <Checkbox id="hdr" label="Enable SDR to HDR" m={m} on={on} />
@@ -305,88 +308,90 @@ function SettingsTab({ m, on }: { m: PopupModel; on: PopupActions }) {
             Off while on battery. Tick SDR to HDR on battery to keep it on.
           </p>
         )}
-        <div class="row">
-          <label class="name" for="peakPreset">
-            Display peak preset
-          </label>
-          <select id="peakPreset" value={m.peakPreset} onChange={(e) => on.peakPreset(val(e))}>
-            <option value="auto" hidden={!m.companionOffered}>
-              Auto (from companion app)
-            </option>
-            <option value="custom" hidden disabled>
-              Custom
-            </option>
-            {PEAK_PRESETS.map(([peak, white], i) => (
-              <option value={String(peak)} key={peak}>
-                {i === 0 ? `${peak} nits (SDR white ${white})` : `${peak} nits (${white})`}
+        <div class="dim" inert={hdr.off}>
+          <div class="row">
+            <label class="name" for="peakPreset">
+              Display peak preset
+            </label>
+            <select id="peakPreset" value={m.peakPreset} onChange={(e) => on.peakPreset(val(e))}>
+              <option value="auto" hidden={!m.companionOffered}>
+                Auto (from companion app)
               </option>
-            ))}
-          </select>
-        </div>
-        <p class="hint" id="peakNote">
-          {m.peakNote}
-        </p>
-        <Slider id="paperWhite" label="SDR white (set equal to OS)" disabled={m.peakAuto} m={m} on={on} />
-        <p class="hint" id="paperWhiteHint">
-          {m.paperWhiteHint}
-        </p>
-        {m.platform === 'windows' && (
-          <p class="hint" id="paperWhiteWin">
-            {m.paperWhiteWin}
+              <option value="custom" hidden disabled>
+                Custom
+              </option>
+              {PEAK_PRESETS.map(([peak, white], i) => (
+                <option value={String(peak)} key={peak}>
+                  {i === 0 ? `${peak} nits (SDR white ${white})` : `${peak} nits (${white})`}
+                </option>
+              ))}
+            </select>
+          </div>
+          <p class="hint" id="peakNote">
+            {m.peakNote}
           </p>
-        )}
-        <Slider id="peakNits" label="Peak brightness" disabled={m.peakAuto} m={m} on={on} />
-        <Slider id="hdrStrength" label="HDR strength" m={m} on={on} />
-        <Slider id="adaptive" label="Adaptive HDR (ease white pages)" m={m} on={on} />
-        <p class="hint">
-          Eases the highlight boost when much of the picture is a flat, bright white or cream area, such as a white
-          page, slide, paper or plain bright wall, so it does not blaze at full peak. Textured bright scenes (snow, sky,
-          a white car) and strongly coloured areas are left alone. 0 turns it off and skips the scene analysis.
-        </p>
-        <details class="help" id="advancedPanel">
-          <summary>Advanced</summary>
-          <Slider id="saturation" label="Saturation" m={m} on={on} />
-          <Slider id="blackFloor" label="Black floor" m={m} on={on} />
-          <Slider id="shadowGamma" label="Shadow gamma" m={m} on={on} />
-        </details>
-        <div class="row">
-          <label class="name" for="encoding">
-            Output encoding
-          </label>
-          <select id="encoding" value={m.encoding} onChange={(e) => on.encoding(val(e))}>
-            <option value="auto">Auto</option>
-            <option value="srgb">sRGB curve</option>
-            <option value="linear">Linear</option>
-          </select>
-        </div>
-        <details class="help">
-          <summary>HDR help</summary>
+          <Slider id="paperWhite" label="SDR white (set equal to OS)" disabled={m.peakAuto} m={m} on={on} />
+          <p class="hint" id="paperWhiteHint">
+            {m.paperWhiteHint}
+          </p>
+          {m.platform === 'windows' && (
+            <p class="hint" id="paperWhiteWin">
+              {m.paperWhiteWin}
+            </p>
+          )}
+          <Slider id="peakNits" label="Peak brightness" disabled={m.peakAuto} m={m} on={on} />
+          <Slider id="hdrStrength" label="HDR strength" m={m} on={on} />
+          <Slider id="adaptive" label="Adaptive HDR (ease white pages)" m={m} on={on} />
           <p class="hint">
-            Washed out? Under Advanced, raise Black floor or Saturation, or try Linear encoding. Dark and crushed? Lower
-            Black floor or try the sRGB curve.
+            Eases the highlight boost when much of the picture is a flat, bright white or cream area, such as a white
+            page, slide, paper or plain bright wall, so it does not blaze at full peak. Textured bright scenes (snow,
+            sky, a white car) and strongly coloured areas are left alone. 0 turns it off and skips the scene analysis.
           </p>
-          <p class="hint">
-            Set SDR white equal to your OS{'’'}s SDR white level. It does not change brightness {'—'} use the OS
-            brightness control for that. It only sets the highlight headroom (Peak {'÷'} SDR white); a higher value
-            means less highlight expansion.
-          </p>
-          <OsHint os="windows" m={m}>
-            Windows: SDR white = 80 + {'“'}SDR content brightness{'”'} slider {'×'} 4 nits (0 = 80, 31 {'≈'} 203, 100 =
-            480). Turn HDR on in Settings {'→'} System {'→'} Display {'→'} Use HDR.
-          </OsHint>
-          <OsHint os="mac" m={m}>
-            macOS: SDR white follows your display brightness, and the HDR headroom above it shrinks as brightness goes
-            up, so lower brightness leaves more room for highlights. Built-in XDR displays are always HDR-capable; on
-            external displays turn on {'“'}High Dynamic Range{'”'} in System Settings {'→'} Displays.
-          </OsHint>
-          <OsHint os="mac" m={m}>
-            MacBook Pro XDR: pick the 1500 nits preset, then set SDR white to match your current brightness.
-          </OsHint>
-          <p class="hint">Tested on Windows and macOS.</p>
-        </details>
+          <details class="help" id="advancedPanel">
+            <summary>Advanced</summary>
+            <Slider id="saturation" label="Saturation" m={m} on={on} />
+            <Slider id="blackFloor" label="Black floor" m={m} on={on} />
+            <Slider id="shadowGamma" label="Shadow gamma" m={m} on={on} />
+          </details>
+          <div class="row">
+            <label class="name" for="encoding">
+              Output encoding
+            </label>
+            <select id="encoding" value={m.encoding} onChange={(e) => on.encoding(val(e))}>
+              <option value="auto">Auto</option>
+              <option value="srgb">sRGB curve</option>
+              <option value="linear">Linear</option>
+            </select>
+          </div>
+          <details class="help">
+            <summary>HDR help</summary>
+            <p class="hint">
+              Washed out? Under Advanced, raise Black floor or Saturation, or try Linear encoding. Dark and crushed?
+              Lower Black floor or try the sRGB curve.
+            </p>
+            <p class="hint">
+              Set SDR white equal to your OS{'’'}s SDR white level. It does not change brightness {'—'} use the OS
+              brightness control for that. It only sets the highlight headroom (Peak {'÷'} SDR white); a higher value
+              means less highlight expansion.
+            </p>
+            <OsHint os="windows" m={m}>
+              Windows: SDR white = 80 + {'“'}SDR content brightness{'”'} slider {'×'} 4 nits (0 = 80, 31 {'≈'} 203, 100
+              = 480). Turn HDR on in Settings {'→'} System {'→'} Display {'→'} Use HDR.
+            </OsHint>
+            <OsHint os="mac" m={m}>
+              macOS: SDR white follows your display brightness, and the HDR headroom above it shrinks as brightness goes
+              up, so lower brightness leaves more room for highlights. Built-in XDR displays are always HDR-capable; on
+              external displays turn on {'“'}High Dynamic Range{'”'} in System Settings {'→'} Displays.
+            </OsHint>
+            <OsHint os="mac" m={m}>
+              MacBook Pro XDR: pick the 1500 nits preset, then set SDR white to match your current brightness.
+            </OsHint>
+            <p class="hint">Tested on Windows and macOS.</p>
+          </details>
+        </div>
       </section>
 
-      <section id="vsrSection" class={sectionClass(m, 'vsr', 'batteryVsr')}>
+      <section id="vsrSection" class={vsr.class} inert={vsr.disabled}>
         <h2>Super Resolution</h2>
         <div class="row switch">
           <Checkbox id="vsr" label="Enable Upscale" m={m} on={on} />
@@ -399,28 +404,30 @@ function SettingsTab({ m, on }: { m: PopupModel; on: PopupActions }) {
             ? 'Off while on battery. Tick Upscale on battery to keep it on.'
             : 'On battery the upscaler is plain EASU (Low), never a network.'}
         </p>
-        <div class="row">
-          <label class="name" for="preset">
-            Upscaler (plugged in)
-          </label>
-          <select id="preset" value={m.preset} onChange={(e) => on.preset(val(e))}>
-            {PRESET_OPTIONS.map(([v, label]) => (
-              <option value={v} key={v}>
-                {label}
-              </option>
-            ))}
-          </select>
+        <div class="dim" inert={vsr.off}>
+          <div class="row">
+            <label class="name" for="preset">
+              Upscaler (plugged in)
+            </label>
+            <select id="preset" value={m.preset} onChange={(e) => on.preset(val(e))}>
+              {PRESET_OPTIONS.map(([v, label]) => (
+                <option value={v} key={v}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </div>
+          <p class="hint" id="presetNote">
+            {m.presetNote}
+          </p>
+          <p class="hint">
+            AI adds detail with a small neural network on the brightness channel and only kicks in when the picture is
+            scaled up by more than 1.3{'×'}. Colour still comes from EASU, except with Lite, which filters colour
+            itself. The Status section below shows what Auto picked and why.
+          </p>
+          <Slider id="sharpness" label="Sharpness" m={m} on={on} />
+          <Slider id="cleanup" label="Source clean-up (deblock/denoise)" m={m} on={on} />
         </div>
-        <p class="hint" id="presetNote">
-          {m.presetNote}
-        </p>
-        <p class="hint">
-          AI adds detail with a small neural network on the brightness channel and only kicks in when the picture is
-          scaled up by more than 1.3{'×'}. Colour still comes from EASU, except with Lite, which filters colour itself.
-          The Status section below shows what Auto picked and why.
-        </p>
-        <Slider id="sharpness" label="Sharpness" m={m} on={on} />
-        <Slider id="cleanup" label="Source clean-up (deblock/denoise)" m={m} on={on} />
       </section>
 
       <section>
@@ -436,7 +443,7 @@ function SettingsTab({ m, on }: { m: PopupModel; on: PopupActions }) {
       <button id="reset" type="button" onClick={() => on.reset()}>
         Reset to defaults
       </button>
-      <div class="hint" id="saveMsg">
+      <div class="hint" id="saveMsg" role="status" aria-live="polite">
         {m.saveMsg}
       </div>
     </div>
@@ -454,7 +461,13 @@ function AboutTab({ m }: { m: PopupModel }) {
             {m.version && `v${m.version}`}
           </span>
         </p>
-        <p style={{ margin: '0 0 6px' }}>Created by Kenny Do</p>
+        <p style={{ margin: '0 0 6px' }}>
+          A{' '}
+          <a id="aboutPublisher" href="https://universalsoftware.org" target="_blank" rel="noopener noreferrer">
+            Universal Software
+          </a>{' '}
+          project by Kenny Do
+        </p>
         <p class="hint" style={{ marginTop: 0 }}>
           SDR-to-HDR inverse tone mapping and super resolution (EASU, MicroSR and small neural networks) for any HTML5
           video, run on your GPU with WebGPU. Nothing leaves your computer.
@@ -466,6 +479,18 @@ function AboutTab({ m }: { m: PopupModel }) {
           <a href="https://github.com/ke-d/universal-hdr" target="_blank" rel="noopener noreferrer">
             Source code and issues
           </a>
+          {' · '}
+          <a
+            href="https://github.com/ke-d/universal-hdr/blob/main/PRIVACY.md"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            Privacy
+          </a>
+          {' · '}
+          <a href="https://universalsoftware.org" target="_blank" rel="noopener noreferrer">
+            Website
+          </a>
         </p>
         <p class="hint" style={{ marginTop: 0 }}>
           Mozilla Public License 2.0. Includes AMD FidelityFX FSR 1 (MIT) and ArtCNN by Artoriuz (MIT); see
@@ -474,6 +499,25 @@ function AboutTab({ m }: { m: PopupModel }) {
       </section>
     </div>
   );
+}
+
+/** Left/Right/Home/End move between the tabs and select the one reached, as the tabs pattern expects. */
+function tabKey(e: KeyboardEvent, tabs: Tab[], current: Tab, on: PopupActions): void {
+  const i = tabs.indexOf(current);
+  const to =
+    e.key === 'ArrowRight'
+      ? (i + 1) % tabs.length
+      : e.key === 'ArrowLeft'
+        ? (i + tabs.length - 1) % tabs.length
+        : e.key === 'Home'
+          ? 0
+          : e.key === 'End'
+            ? tabs.length - 1
+            : -1;
+  if (to < 0) return;
+  e.preventDefault();
+  on.tab(tabs[to]!);
+  document.getElementById(`tabBtn${tabs[to]}`)?.focus();
 }
 
 export function PopupView({ m, on }: { m: PopupModel; on: PopupActions }) {
@@ -489,8 +533,10 @@ export function PopupView({ m, on }: { m: PopupModel; on: PopupActions }) {
             id={`tabBtn${t}`}
             aria-controls={`tab${t}`}
             aria-selected={m.tab === t ? 'true' : 'false'}
+            tabIndex={m.tab === t ? 0 : -1}
             key={t}
             onClick={() => on.tab(t)}
+            onKeyDown={(e) => tabKey(e, tabs, m.tab, on)}
           >
             {t}
           </button>

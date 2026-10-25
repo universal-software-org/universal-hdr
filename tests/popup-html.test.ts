@@ -155,6 +155,10 @@ describe('popup markup', () => {
     expect(byId(about, 'tabAbout')?.hidden).toBe(false);
     expect(byId(about, 'tabSettings')?.hidden).toBe(true);
     expect(byId(about, 'aboutVersion')?.textContent).toBe('v1.0.0');
+    // the publisher and the website link; links open in a new tab without handing the page a window reference
+    const links = [...about.querySelectorAll('a')].map((a) => [a.getAttribute('href'), a.getAttribute('rel')]);
+    expect(links).toContainEqual(['https://universalsoftware.org', 'noopener noreferrer']);
+    expect(byId(about, 'aboutPublisher')?.textContent).toBe('Universal Software');
   });
 
   it('the power and companion-app settings sit in the general section at the top, before the HDR section', () => {
@@ -174,7 +178,18 @@ describe('popup markup', () => {
     }
     expect(byId(draw({ checks: { ...model().checks, enabled: false } }), 'hdrSection')?.className).toBe('disabled');
     expect(byId(draw(), 'hdrSection')?.hasAttribute('class')).toBe(false);
-    expect(html).toMatch(/section\.off > :not\(h2\):not\(\.switch\)/);
+    // a dimmed part is inert (no focus, no clicks, hidden from assistive tech); the switches stay outside it, so they remain usable
+    for (const [sec, id, control] of [
+      ['hdrSection', 'hdr', 'peakPreset'],
+      ['vsrSection', 'vsr', 'preset'],
+    ] as const) {
+      expect(byId(root, control)?.closest('[inert]')?.closest('section')?.id, sec).toBe(sec);
+      expect(byId(root, id)?.closest('[inert]'), sec).toBeNull();
+    }
+    expect(byId(draw({ checks: { ...model().checks, enabled: false } }), 'hdrSection')?.hasAttribute('inert')).toBe(
+      true,
+    );
+    expect(byId(draw(), 'peakPreset')?.closest('[inert]')).toBeNull();
   });
 
   it('the battery options sit in the section they belong to, and Run on battery under Power', () => {

@@ -89,6 +89,9 @@ describe('firefox manifest', () => {
     const m = JSON.parse(fs.readFileSync(path.join(root, '.output/firefox-mv3/manifest.json'), 'utf8'));
     expect(m.background).toEqual({ scripts: ['background.js'] });
     expect(m.browser_specific_settings.gecko.id).toBeTruthy();
+    expect(m.browser_specific_settings.gecko_android.strict_min_version).toBe(
+      m.browser_specific_settings.gecko.strict_min_version,
+    );
     expect(m.minimum_chrome_version).toBeUndefined();
     expect(m.optional_permissions).toBeUndefined();
   });

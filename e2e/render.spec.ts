@@ -53,10 +53,13 @@ test.beforeEach(async () => {
       '--enable-features=Vulkan',
       '--use-vulkan=swiftshader',
       '--disable-vulkan-surface',
-      // No X11 window surface: on a machine without a display (CI), ANGLE asks SwiftShader for VK_KHR_xcb_surface, fails to start, and
-      // with no GL no video frame can be imported.
-      '--ozone-platform=headless',
     ],
+    // ANGLE finds its Vulkan driver through the system loader: on a machine with none installed (CI) GL does not start, and without GL
+    // no video frame can be imported. The browser ships SwiftShader's driver manifest next to its executable.
+    env: {
+      ...process.env,
+      VK_ICD_FILENAMES: path.join(path.dirname(chromium.executablePath()), 'vk_swiftshader_icd.json'),
+    },
   });
   await context.route(`${ORIGIN}/**`, (route) => route.fulfill({ contentType: 'text/html', body: PAGE }));
   worker = context.serviceWorkers()[0] ?? (await context.waitForEvent('serviceworker'));

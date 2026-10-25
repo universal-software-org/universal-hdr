@@ -14,7 +14,9 @@ import type { GpuTimer } from './gputimer';
 import { microPass } from './micro';
 import { probeRequested } from './probe';
 import type { MicroGpu } from './micro';
+import { CanvasPlacement, VideoHider } from './placement';
 import { FrameResources, TONE_LUT_SIZE } from './resources';
+import { SourceProbe } from './sourceprobe';
 import {
   CONTROLS_STRIP_PX,
   FRAME_STALL_MS,
@@ -87,8 +89,14 @@ export class Overlay {
   private lastTier: Tier = 'low'; // what Auto picked last (hysteresis); forgotten when the source size changes
   private lastSrcKey = '';
   private resolved: Resolved | null = null; // what the preset means right now, for the status
-  private aiFailed = false; // building the AI pipelines failed: stay on EASU until the settings change
-  private aiError: string | null = null; // the reason, shown in the popup status
+  /**
+   * The upscaler whose pipelines failed to build on this device ('micro' or the AI model id) and why: it stays on EASU (with a note in the
+   * status) and is not built again until another upscaler is picked or the device is new. A settings change alone is no reason to retry; a
+   * slider drag would rebuild a failing pipeline several times a second.
+   */
+  private buildFailure: { upscaler: string; error: string } | null = null;
+  /** The upscaler the last frame wanted (as buildFailure names it), for the status note. */
+  private wantedUpscaler = '';
 
   private phase: Phase = 'starting';
   /** A frame has been drawn since start: until then the video stays visible (its poster or first frame) and the canvas hidden. */
@@ -102,38 +110,28 @@ export class Overlay {
   private encodeSrgb = false;
 
   private readonly pump: FramePump;
-  private hdrProbeFails = 0;
   private lastFrameStamp = performance.now(); // when onFrame last ran (the watchdog re-arms the callback if it stops)
   private frames = 0;
   private fps = 0;
   private fpsStamp = performance.now();
 
-  private savedOpacity = '';
-  private savedPriority = '';
-  private videoHidden = false;
+  private readonly placement: CanvasPlacement;
+  private readonly hider: VideoHider;
+  private readonly source = new SourceProbe();
 
   private lastVW = 0;
   private lastVH = 0;
-  private cssW = 0; // video content-box size in CSS pixels
-  private cssH = 0;
-  private styleKey = '';
   private resyncPending = false;
   private placeStamp = 0;
   private hover = false; // pointer over a video with native controls
-  private clipBottom = 0; // CSS px of canvas clipped to reveal native controls
   private readonly layout: Layout = emptyLayout({ x: 0, y: 0, w: 0, h: 0, u0: 0, v0: 0, u1: 1, v1: 1 });
 
-  private sourceHdr = false;
   // Native HDR (PQ / HLG) source: the browser already plays it as HDR, so the overlay steps aside (video shown, canvas hidden)
   // instead of upscaling the browser's tone-mapped SDR version of it.
   private sourceBypass = false;
-  private sourceTransfer: string | null = null;
-  private hdrProbeCount = 0;
-  private hdrProbeSrc: string | undefined = undefined;
 
   private resizeObserver: ResizeObserver | null = null;
   private intersectionObserver: IntersectionObserver | null = null;
-  private styleObserver: MutationObserver | null = null;
 
   get destroyed(): boolean {
     return this.phase === 'destroyed';
@@ -153,6 +151,8 @@ export class Overlay {
     this.canvas = document.createElement('canvas');
     // '2': drawn by a copy that stops when a re-injected copy announces itself (the background tells such copies from older ones by it).
     this.canvas.setAttribute('data-uhdr', '2');
+    this.placement = new CanvasPlacement(video, this.canvas);
+    this.hider = new VideoHider(video);
   }
 
   // --- lifecycle ---------------------------------------------------------
@@ -182,8 +182,8 @@ export class Overlay {
       this.applyCanvasStyle();
       video.after(this.canvas);
       const dpr = window.devicePixelRatio || 1;
-      this.canvas.width = Math.max(1, Math.min(MAX_DIM, Math.round(this.cssW * dpr)));
-      this.canvas.height = Math.max(1, Math.min(MAX_DIM, Math.round(this.cssH * dpr)));
+      this.canvas.width = Math.max(1, Math.min(MAX_DIM, Math.round(this.placement.cssW * dpr)));
+      this.canvas.height = Math.max(1, Math.min(MAX_DIM, Math.round(this.placement.cssH * dpr)));
 
       await this.initGPU();
       if (this.destroyed) return;
@@ -270,87 +270,13 @@ export class Overlay {
     this.applySettings();
   };
 
-  // The canvas covers the video's content box (where the video actually paints),
-  // in the same containing block: absolute for in-flow/absolute videos, fixed for fixed ones.
   private applyCanvasStyle(): void {
-    const video = this.video;
-    const cs = getComputedStyle(video);
-    const pl = parseFloat(cs.paddingLeft) || 0;
-    const pr = parseFloat(cs.paddingRight) || 0;
-    const pt = parseFloat(cs.paddingTop) || 0;
-    const pb = parseFloat(cs.paddingBottom) || 0;
-    const insetX = video.clientLeft + pl;
-    const insetY = video.clientTop + pt;
-    this.cssW = Math.max(0, video.clientWidth - pl - pr);
-    this.cssH = Math.max(0, video.clientHeight - pt - pb);
-
-    let origin = cs.transformOrigin;
-    if (cs.transform !== 'none' && (insetX || insetY)) {
-      const parts = origin.trim().split(/\s+/).map(parseFloat);
-      if (parts.length >= 2 && parts.every(Number.isFinite)) {
-        parts[0] = (parts[0] as number) - insetX;
-        parts[1] = (parts[1] as number) - insetY;
-        origin = parts.map((n) => n + 'px').join(' ');
-      }
-    }
-
-    const props: [string, string][] = [
-      ['position', cs.position === 'fixed' ? 'fixed' : 'absolute'],
-      ['pointer-events', 'none'],
-      ['margin', '0'],
-      ['border', '0'],
-      ['padding', '0'],
-      ['max-width', 'none'],
-      ['max-height', 'none'],
-      ['min-width', '0'],
-      ['min-height', '0'],
-      ['box-sizing', 'content-box'],
-      ['left', video.offsetLeft + insetX + 'px'],
-      ['top', video.offsetTop + insetY + 'px'],
-      ['right', 'auto'],
-      ['bottom', 'auto'],
-      ['width', this.cssW + 'px'],
-      ['height', this.cssH + 'px'],
-      ['z-index', cs.zIndex],
-      ['transform', cs.transform],
-      ['transform-origin', origin],
-      ['border-radius', cs.borderRadius],
-      ['display', cs.display === 'none' || !this.showsPicture() ? 'none' : 'block'],
-      ['visibility', cs.visibility === 'hidden' ? 'hidden' : 'visible'],
-      ['clip-path', this.clipBottom > 0 ? `inset(0px 0px ${this.clipBottom}px 0px)` : 'none'],
-    ];
-    const s = this.canvas.style;
-    // Skip redundant writes (this runs periodically); re-apply if the site wiped our style.
-    const key = props.map((p) => p[1]).join('|');
-    if (key === this.styleKey && s.getPropertyValue('position')) return;
-    this.styleKey = key;
-    for (const [name, value] of props) s.setProperty(name, value, 'important');
+    this.placement.apply(this.showsPicture());
   }
 
   ensurePlaced(): void {
     if (this.destroyed || this.starting) return;
-    if (!this.canvas.isConnected || this.canvas.previousSibling !== this.video) {
-      if (this.video.parentNode) this.video.after(this.canvas);
-    }
-    this.applyCanvasStyle();
-  }
-
-  private hideVideo(): void {
-    const st = this.video.style;
-    if (!this.videoHidden) {
-      this.savedOpacity = st.getPropertyValue('opacity');
-      this.savedPriority = st.getPropertyPriority('opacity');
-      this.videoHidden = true;
-    }
-    st.setProperty('opacity', '0', 'important');
-  }
-
-  private restoreVideo(): void {
-    if (!this.videoHidden) return;
-    const st = this.video.style;
-    if (this.savedOpacity) st.setProperty('opacity', this.savedOpacity, this.savedPriority);
-    else st.removeProperty('opacity');
-    this.videoHidden = false;
+    this.placement.keepPlaced(this.showsPicture());
   }
 
   attachObservers(): void {
@@ -401,20 +327,7 @@ export class Overlay {
     });
     this.intersectionObserver.observe(video);
 
-    this.styleObserver = new MutationObserver(() => {
-      if (this.destroyed || this.suspended || !this.videoHidden) return;
-      const st = video.style;
-      const cur = st.getPropertyValue('opacity');
-      const prio = st.getPropertyPriority('opacity');
-      if (cur !== '0' || prio !== 'important') {
-        // The site changed the inline opacity: remember its value for restore, then re-hide.
-        // Our own re-hide produces '0 !important', so the next callback is a no-op (no loop).
-        this.savedOpacity = cur;
-        this.savedPriority = prio;
-        st.setProperty('opacity', '0', 'important');
-      }
-    });
-    this.styleObserver.observe(video, { attributes: true, attributeFilter: ['style'] });
+    this.hider.watch();
 
     video.addEventListener('seeked', this.onSeekedLike);
     video.addEventListener('pause', this.onSeekedLike);
@@ -436,10 +349,9 @@ export class Overlay {
     const video = this.video;
     if (this.resizeObserver) this.resizeObserver.disconnect();
     if (this.intersectionObserver) this.intersectionObserver.disconnect();
-    if (this.styleObserver) this.styleObserver.disconnect();
+    this.hider.unwatch();
     this.resizeObserver = null;
     this.intersectionObserver = null;
-    this.styleObserver = null;
     video.removeEventListener('seeked', this.onSeekedLike);
     video.removeEventListener('pause', this.onSeekedLike);
     video.removeEventListener('loadeddata', this.onSeekedLike);
@@ -491,9 +403,9 @@ export class Overlay {
     if (this.destroyed) return;
     const picture = this.showsPicture();
     const controls = picture && this.video.controls && (this.hover || this.video.paused);
-    if (picture && !controls) this.hideVideo();
-    else this.restoreVideo();
-    this.clipBottom = controls ? Math.min(CONTROLS_STRIP_PX, Math.floor(this.cssH)) : 0;
+    if (picture && !controls) this.hider.hide();
+    else this.hider.restore();
+    this.placement.clipBottom = controls ? Math.min(CONTROLS_STRIP_PX, Math.floor(this.placement.cssH)) : 0;
     this.applyCanvasStyle(); // writes only what changed
   }
 
@@ -526,8 +438,7 @@ export class Overlay {
     }
     this.res?.destroy(); // a no-op on the lost device, but it leaves nothing behind that refers to it
     this.res = null;
-    this.aiFailed = false;
-    this.aiError = null;
+    this.buildFailure = null; // a new device may build it
     this.initGPU().then(
       () => {
         if (this.destroyed) return;
@@ -546,7 +457,7 @@ export class Overlay {
     const video = this.video;
     this.pump.cancel();
     this.detachObservers();
-    this.restoreVideo();
+    this.hider.restore();
     try {
       this.ctx?.unconfigure();
     } catch {
@@ -575,8 +486,8 @@ export class Overlay {
         bh: this.canvas.height,
         vw: this.video.videoWidth,
         vh: this.video.videoHeight,
-        cssW: this.cssW,
-        cssH: this.cssH,
+        cssW: this.placement.cssW,
+        cssH: this.placement.cssH,
         fit: cs.objectFit || 'fill',
         position: cs.objectPosition,
       },
@@ -592,7 +503,7 @@ export class Overlay {
       {
         layout: this.layout,
         settings: state.settings,
-        sourceHdr: this.sourceHdr,
+        sourceHdr: this.source.hdr,
         hdrAvailable: this.hdrAvailable,
         canvasSrgbFallback: this.encodeSrgb,
         resetPrev: this.hist.resetPrev,
@@ -610,8 +521,6 @@ export class Overlay {
 
   applySettings(): void {
     if (this.destroyed || this.starting) return;
-    this.aiFailed = false; // a settings change is the retry point after a failed AI pipeline build
-    this.aiError = null;
     this.writeUniforms();
     this.renderOnce();
   }
@@ -630,8 +539,7 @@ export class Overlay {
   /** The source changed (a new video loads into this element): start from clean per-video state and make sure frames keep coming. */
   onSourceChange = (): void => {
     if (this.destroyed || this.starting) return;
-    this.hdrProbeCount = 0;
-    this.hdrProbeSrc = ''; // probe the new source's colour space on its first frame
+    this.source.reset(); // look at the new source's colour space on its first frame
     this.hist.restart();
     this.rearmFrameCallback();
     this.resyncPending = true; // redo placement and the canvas on the new video's first frame, once the site has laid it out
@@ -646,7 +554,7 @@ export class Overlay {
     if (this.destroyed || this.starting) return;
     // oxlint-disable-next-line no-self-assign -- assigning width resets the drawing buffer
     this.canvas.width = this.canvas.width;
-    this.styleKey = '';
+    this.placement.invalidate();
     this.ensurePlaced();
     this.updateLayout();
     this.writeUniforms();
@@ -917,32 +825,39 @@ export class Overlay {
     this.lastScale = Math.min(L.w / (video.videoWidth * cropU), L.h / (video.videoHeight * cropV));
     this.resolved = resolved;
     this.lastTier = resolved.tier;
+    this.wantedUpscaler = '';
     if (!aiWanted(resolved.upscaler, settings.vsr, L.w, L.h, video.videoWidth, video.videoHeight, cropU, cropV))
       return { kind: 'easu' };
     if (resolved.upscaler === 'micro') {
+      this.wantedUpscaler = 'micro';
       const micro = g.micro.get(MICRO_MODEL.hid);
       if (micro) return { kind: 'micro', micro };
-      if (!g.microPending.has(MICRO_MODEL.hid)) this.build('MicroSR', () => ensureMicro(g, MICRO_MODEL));
+      if (!g.microPending.has(MICRO_MODEL.hid)) this.build('micro', 'MicroSR', () => ensureMicro(g, MICRO_MODEL));
       return { kind: 'easu' };
     }
     const model = aiModel(resolved.model);
+    this.wantedUpscaler = model.id;
     const ai = g.ai.get(aiShape(model));
     if (ai) return { kind: 'ai', ai, model };
-    if (!g.aiPending.has(aiShape(model))) this.build('AI', () => ensureAi(g, model));
+    if (!g.aiPending.has(aiShape(model))) this.build(model.id, 'AI', () => ensureAi(g, model));
     return { kind: 'easu' };
   }
 
-  /** Starts a lazy pipeline build (unless one already failed for this overlay) and draws again once it is ready. */
-  private build(what: string, start: () => Promise<void>): void {
-    if (this.aiFailed) return;
+  /** Builds an upscaler's pipelines lazily (once; the caller skips one in progress, a failed one is not repeated) and draws again when ready. */
+  private build(upscaler: string, what: string, start: () => Promise<void>): void {
+    if (this.buildFailure?.upscaler === upscaler) return;
     start().then(
       () => this.renderOnce(),
       (err: unknown) => {
-        this.aiFailed = true;
-        this.aiError = errMessage(err);
-        console.warn(`[Universal HDR] ${what} upscaler unavailable:`, this.aiError);
+        this.buildFailure = { upscaler, error: errMessage(err) };
+        console.warn(`[Universal HDR] ${what} upscaler unavailable:`, this.buildFailure.error);
       },
     );
+  }
+
+  /** Why the upscaler the last frame wanted is not running, when its build failed. */
+  private buildError(): string | null {
+    return this.buildFailure && this.buildFailure.upscaler === this.wantedUpscaler ? this.buildFailure.error : null;
   }
 
   /** The upscale into the destination-size target: the AI network plus its resample, the Lite pass, or EASU. */
@@ -1017,32 +932,11 @@ export class Overlay {
     res.toneLutKey = key;
   }
 
-  // Detects a native HDR source (PQ / HLG transfer) via the decoded frame's color space.
-  // Re-checked on size change and every ~2s of frames (cheap; VideoFrame wraps the decoded frame).
-  detectSourceHdr(video: HTMLVideoElement): void {
-    this.hdrProbeCount += 1;
-    if (this.hdrProbeCount % 120 !== 1 && this.hdrProbeSrc === video.currentSrc) return;
-    if (typeof VideoFrame !== 'function') return;
-    let frame: VideoFrame | undefined;
-    try {
-      frame = new VideoFrame(video);
-      this.hdrProbeSrc = video.currentSrc; // remembered only once the probe worked, so a failed one is retried on the next frame
-      // DOM typings omit the HDR transfers 'pq' / 'hlg', so widen to string.
-      const t = (frame.colorSpace && frame.colorSpace.transfer) as string | null | undefined;
-      const hdr = t === 'pq' || t === 'hlg';
-      this.sourceTransfer = t || null;
-      if (hdr !== this.sourceHdr) {
-        this.sourceHdr = hdr;
-        this.setSourceBypass(hdr);
-        this.writeUniforms();
-      }
-      this.hdrProbeFails = 0;
-    } catch {
-      // No frame yet (a source just changed) or an unsupported source (e.g. tainted): keep the previous answer; after a few tries stop asking until the next re-probe.
-      if (++this.hdrProbeFails >= 5) this.hdrProbeSrc = video.currentSrc;
-    } finally {
-      if (frame) frame.close();
-    }
+  /** A native HDR source is shown by the browser itself (bypass); the transfer also goes into the uniforms. */
+  private detectSourceHdr(video: HTMLVideoElement): void {
+    if (!this.source.check(video)) return;
+    this.setSourceBypass(this.source.hdr);
+    this.writeUniforms();
   }
 
   setSourceBypass(on: boolean): void {
@@ -1066,7 +960,8 @@ export class Overlay {
       (r.upscaler === 'easu' && (auto || state.settings.preset === 'low'))
     )
       return null;
-    if (this.aiError) return `AI unavailable, using EASU: ${this.aiError}`;
+    const error = this.buildError();
+    if (error) return `AI unavailable, using EASU: ${error}`;
     if (auto) return null;
     if (!state.settings.vsr) return 'AI needs upscaling turned on';
     return 'AI only runs when the video is upscaled by more than 1.3x (using EASU now)';
@@ -1074,7 +969,12 @@ export class Overlay {
 
   /** The status line for the upscaler (see upscalerStatus). */
   private upscalerLabel(): string {
-    return upscalerStatus(this.resolved, state.settings.preset, this.hist.aiRan || this.hist.microRan, !!this.aiError);
+    return upscalerStatus(
+      this.resolved,
+      state.settings.preset,
+      this.hist.aiRan || this.hist.microRan,
+      !!this.buildError(),
+    );
   }
 
   status(): OverlayStatus {
@@ -1092,8 +992,8 @@ export class Overlay {
       state: st,
       hdrAvailable: this.hdrAvailable,
       toneMapping: this.toneModeOk,
-      sourceHdr: this.sourceHdr,
-      sourceTransfer: this.sourceTransfer || null,
+      sourceHdr: this.source.hdr,
+      sourceTransfer: this.source.transfer,
       colorSpace: this.encodeSrgb ? 'srgb (fallback)' : 'srgb-linear',
       encoding: this.useSrgbEncoding() ? 'sRGB curve' : 'linear',
       upscalerNote: this.upscalerNote(),

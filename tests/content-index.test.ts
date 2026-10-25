@@ -120,6 +120,16 @@ describe('startContent', () => {
     expect(document.documentElement.hasAttribute('data-uhdr-owner')).toBe(false);
   });
 
+  it('a second copy injected into the same world while the first runs does not start', async () => {
+    await start(true);
+    vi.resetModules();
+    const { startContent } = await import('../src/content/index');
+    startContent();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(scanner.startScanner).toHaveBeenCalledOnce();
+    expect(scanner.destroyAll).not.toHaveBeenCalled();
+  });
+
   it('an ordinary page load announces nothing, and an announcement cannot stop a working copy', async () => {
     const heard = vi.fn();
     window.addEventListener('uhdr-takeover', heard);

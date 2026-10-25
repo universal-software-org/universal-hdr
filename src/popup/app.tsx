@@ -102,6 +102,14 @@ const sameDisplay = (a: DisplayRef | null, b: DisplayRef | null): boolean =>
   (a ? String(a.id) : null) === (b ? String(b.id) : null) &&
   (!a || !b || (a.name === b.name && a.detail === b.detail && a.isPrimary === b.isPrimary));
 
+/** The keys whose values differ between `before` and `after`, with their values in `after`. */
+function changedKeys(before: Settings, after: Settings): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const k of Object.keys(after) as (keyof Settings)[])
+    if (JSON.stringify(after[k]) !== JSON.stringify(before[k])) out[k] = after[k];
+  return out;
+}
+
 /** What the popup knows once storage, the tab and the permissions have been read. */
 interface Loaded {
   settings: Settings;
@@ -168,10 +176,16 @@ function Popup({ loaded }: { loaded: Loaded }) {
   latest.current = { settings, display };
 
   // --- persistence ---------------------------------------------------------------
-  const save = useRef({ last: 0, timer: undefined as ReturnType<typeof setTimeout> | undefined });
+  // `written`: the settings as last written (or loaded), to tell which keys this popup has changed since.
+  const save = useRef({
+    last: 0,
+    timer: undefined as ReturnType<typeof setTimeout> | undefined,
+    written: loaded.settings,
+  });
   const writeNow = (): void => {
     save.current.last = Date.now();
     save.current.timer = undefined;
+    save.current.written = latest.current.settings;
     chrome.storage.local.set({ [SETTINGS_KEY]: latest.current.settings }, () => {
       const err = chrome.runtime.lastError;
       setSaveMsg(err ? `Could not save: ${err.message}` : '');
@@ -272,13 +286,18 @@ function Popup({ loaded }: { loaded: Loaded }) {
       if (msg?.type === 'uhdr-companion') applyCompanion(msg);
     };
     chrome.runtime.onMessage.addListener(onMessage);
-    // Settings changed elsewhere (another popup, a second window) are taken over, unless a change of ours is still waiting to be written;
-    // our own writes come back here too and are equal.
+    // Settings changed elsewhere (another popup, a second window) are taken over. The keys this popup changed and has not written yet are
+    // kept on top, so the pending write saves both changes. Our own writes come back here too and are equal.
     const onStorage = (changes: Record<string, chrome.storage.StorageChange>, area: string): void => {
       const change = changes[SETTINGS_KEY];
-      if (area !== 'local' || !change || save.current.timer !== undefined) return;
-      const next = mergeSettings(change.newValue);
-      if (JSON.stringify(next) === JSON.stringify(latest.current.settings)) return;
+      if (area !== 'local' || !change) return;
+      const outside = mergeSettings(change.newValue);
+      const mine = latest.current.settings;
+      const written = save.current.written;
+      save.current.written = outside;
+      const next =
+        save.current.timer === undefined ? outside : mergeSettings({ ...outside, ...changedKeys(written, mine) });
+      if (JSON.stringify(next) === JSON.stringify(mine)) return;
       latest.current.settings = next;
       setSettings(next);
     };

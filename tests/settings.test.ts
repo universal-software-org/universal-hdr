@@ -96,6 +96,12 @@ describe('mergeSettings', () => {
   it.each([null, 'a', 7, {}, true])('replaces non-array disabledSites (%s) with []', (v) => {
     expect(mergeSettings({ disabledSites: v }).disabledSites).toEqual([]);
   });
+  it('profiles: a non-object one is dropped, a name that is not a string becomes empty', () => {
+    expect(mergeSettings({ profiles: [1] }).profiles).toEqual({});
+    const p = mergeSettings({ profiles: { '3': { name: { x: 1 }, enabled: true, values: {} }, '4': 'junk' } }).profiles;
+    expect(p['3']).toEqual({ name: '', enabled: true, values: {} });
+    expect(p['4']).toBeUndefined();
+  });
   it('keeps array disabledSites, without the entries that are not host names', () => {
     expect(mergeSettings({ disabledSites: ['a.com'] }).disabledSites).toEqual(['a.com']);
     expect(mergeSettings({ disabledSites: ['a.com', 3, null, 'b.org'] }).disabledSites).toEqual(['a.com', 'b.org']);

@@ -122,6 +122,21 @@ describe('scan', () => {
     expect(observed).toEqual([known.shadowRoot, later.shadowRoot]);
   });
 
+  it('on a page without video the walk slows down after 15 scans, and speeds up again once a video shows', () => {
+    const walkSpy = vi.spyOn(document, 'querySelectorAll');
+    const walks = () => walkSpy.mock.calls.filter(([sel]) => sel === '*').length;
+    for (let i = 0; i < 15; i++) scan(); // idle from now on
+    expect(walks()).toBe(3); // scans 0, 5, 10
+    for (let i = 15; i < 60; i++) scan();
+    expect(walks()).toBe(4); // and scan 30 only
+    document.body.append(videoEl());
+    scan(); // the video in the document is found without a walk
+    expect(made).toHaveLength(1);
+    const before = walks();
+    for (let i = 0; i < 10; i++) scan();
+    expect(walks() - before).toBe(2); // every fifth again
+  });
+
   it('forgets the shadow roots of removed hosts, and hands the known ones to a late watcher', () => {
     const host = shadowHost();
     document.body.append(host);

@@ -1,10 +1,14 @@
 // This Source Code Form is subject to the terms of the Mozilla Public
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// Resolves which display a browser window is on and tells content scripts, so they
-// can apply a per-monitor settings profile. Content scripts cannot use
-// chrome.system.display themselves. All listeners are registered at top level so the
-// MV3 service worker is woken for them; startBackground() (called from src/entrypoints/background.ts) does the rest.
+// The background worker, for what content scripts cannot do themselves:
+// - displays: which monitor each window is on (chrome.system.display), pushed to its tabs for the per-monitor profiles;
+// - the toolbar badge of each tab, from what its frames report (badge.ts);
+// - the companion app link (companion.ts) and its power and display report;
+// - the shaders and AI weights, sent to a frame that sets up its GPU (kept out of the content script);
+// - re-injecting the content script into open tabs after an install or update (reinject.ts).
+// All listeners are registered at top level so the MV3 service worker is woken for them; startBackground() (src/entrypoints/background.ts)
+// does the rest.
 import WGSL from 'virtual:wgsl';
 import WEIGHTS from 'virtual:ai-weights';
 import type { ResolvedDisplay, RuntimeMessage, RuntimeReplies } from '../shared/types';
@@ -13,6 +17,7 @@ import { REMEMBERED_DISPLAYS_KEY } from '../shared/companion';
 import type { CompanionState } from '../shared/companion';
 import { Companion } from './companion';
 import { safeResolve } from './display';
+import { reinjectContentScript } from './reinject';
 
 const DEBOUNCE_MS = 250;
 
@@ -135,9 +140,6 @@ function syncCompanion(): void {
     },
   );
 }
-chrome.permissions.onAdded.addListener((p) => {
-  if (p.permissions?.includes('nativeMessaging')) syncCompanion();
-});
 chrome.permissions.onRemoved.addListener((p) => {
   if (!p.permissions?.includes('nativeMessaging')) return;
   companion.stop(); // first, so a late report cannot write the key again
@@ -209,57 +211,18 @@ function watchDisplays(): void {
     void pushAllWindows();
   });
 }
+// Both optional permissions start their feature when the popup gets them granted.
 chrome.permissions.onAdded.addListener((p) => {
-  if (p.permissions && p.permissions.includes('system.display')) {
+  if (p.permissions?.includes('nativeMessaging')) syncCompanion();
+  if (p.permissions?.includes('system.display')) {
     watchDisplays();
     void pushAllWindows();
   }
 });
 
-// An installed or updated extension is not injected into pages that are already open (the old copy there is orphaned and dead): inject the
-// content script now so the user does not have to reload every tab. The first script marks the page's world as re-injected, so the new copy
-// announces itself and the old one stops (see src/content/index.ts). Copies from before that announcement existed cannot be taken over (they keep
-// scanning and would add a second overlay), so those frames are skipped and still need one reload. They are recognised by `window.__uhdrLoaded`
-// (no current copy sets it) or, if that world is not shared with this one, by an overlay canvas without a takeover-aware owner: no
-// `data-uhdr-owner` on <html> (the copies of 2026-10-18 to 10-24) and not marked data-uhdr="2" (the copies since).
 chrome.runtime.onInstalled.addListener((details) => {
-  if (details.reason !== 'install' && details.reason !== 'update') return;
-  const file = chrome.runtime.getManifest().content_scripts?.[0]?.js?.[0];
-  if (!file) return;
-  void chrome.tabs
-    .query({})
-    .then((tabs) => {
-      for (const tab of tabs) {
-        if (tab.id === undefined || !tab.url || !/^(https?|file):/.test(tab.url)) continue;
-        const tabId = tab.id;
-        const target = { tabId, allFrames: true };
-        // Restricted pages (Web Store, chrome://, file URLs without access) reject: expected.
-        chrome.scripting
-          .executeScript({ target, func: markReinjected })
-          .then((results) => {
-            const legacyFrames = new Set(results.filter((r) => r.result).map((r) => r.frameId));
-            if (legacyFrames.size === 0) return chrome.scripting.executeScript({ target, files: [file] });
-            // Inject only into the frames that have no legacy copy.
-            const frameIds = results.filter((r) => !r.result).map((r) => r.frameId);
-            return frameIds.length
-              ? chrome.scripting.executeScript({ target: { tabId, frameIds }, files: [file] })
-              : undefined;
-          })
-          .catch(() => {});
-      }
-    })
-    .catch(() => {});
+  if (details.reason === 'install' || details.reason === 'update') void reinjectContentScript();
 });
-
-/** Runs in each frame before the re-injection: marks this world as re-injected and says whether a legacy copy runs there. */
-export function markReinjected(): boolean {
-  (globalThis as { __uhdrReinjected?: boolean }).__uhdrReinjected = true;
-  return (
-    !!(window as unknown as { __uhdrLoaded?: boolean }).__uhdrLoaded ||
-    (!document.documentElement.hasAttribute('data-uhdr-owner') &&
-      !!document.querySelector('canvas[data-uhdr]:not([data-uhdr="2"])'))
-  );
-}
 
 /** The start-up work that is not a listener: connect the companion, watch displays if their permissions are already granted, collect the badges. */
 export function startBackground(): void {

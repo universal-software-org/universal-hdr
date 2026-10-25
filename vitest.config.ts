@@ -14,7 +14,7 @@ export default defineConfig({
       exclude: ['src/entrypoints/**', 'src/**/*.d.ts'],
       reporter: ['text', 'text-summary', 'html', 'lcov'],
       // Just under the measured totals; raise them when coverage grows.
-      thresholds: { statements: 93, branches: 86, functions: 95, lines: 95 },
+      thresholds: { statements: 95, branches: 88, functions: 95, lines: 97 },
     },
   },
 });

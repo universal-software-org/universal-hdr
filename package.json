@@ -10,6 +10,7 @@
     "postinstall": "wxt prepare",
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.test.json",
     "test": "vitest run",
+    "test:unit": "vitest run --exclude tests/build.test.ts",
     "build": "wxt build",
     "build:sideload": "UHDR_SIDELOAD=1 wxt build",
     "build:firefox": "wxt build -b firefox --mv3",

@@ -56,9 +56,13 @@ export function consider(video: Element): void {
 // takes a walk over every element, which is the expensive part of a scan on a big page, so it runs only every SHADOW_WALK_EVERY scans; a
 // root once found is searched on every scan and watched for added videos (`watchShadowRoots`), so only a new root waits for the next walk.
 const SHADOW_WALK_EVERY = 5;
+// A page that has shown no video for IDLE_AFTER scans (most pages, and every frame of them) walks only every IDLE_WALK_EVERY scans.
+const IDLE_AFTER = 15;
+const IDLE_WALK_EVERY = 30;
 const MAX_SHADOW_DEPTH = 8;
 const shadowRoots = new Set<ShadowRoot>();
 let scans = 0;
+let emptyScans = 0; // scans in a row that found no video
 let observeRoot: ((root: ShadowRoot) => void) | null = null;
 
 /** Makes newly found shadow roots observed (the content script hands in its MutationObserver). */
@@ -81,12 +85,13 @@ function findShadowRoots(root: ParentNode, depth: number): void {
   }
 }
 
-/** Every video in the document and in the known shadow roots; walks for new roots every SHADOW_WALK_EVERY calls. */
+/** Every video in the document and in the known shadow roots; walks for new roots every SHADOW_WALK_EVERY calls (IDLE_WALK_EVERY when idle). */
 function collectVideos(): HTMLVideoElement[] {
   for (const sr of shadowRoots) if (!sr.host.isConnected) shadowRoots.delete(sr);
-  if (scans++ % SHADOW_WALK_EVERY === 0) findShadowRoots(document, 0);
+  if (scans++ % (emptyScans >= IDLE_AFTER ? IDLE_WALK_EVERY : SHADOW_WALK_EVERY) === 0) findShadowRoots(document, 0);
   const out = Array.from(document.querySelectorAll('video'));
   for (const sr of shadowRoots) sr.querySelectorAll('video').forEach((v) => out.push(v));
+  emptyScans = out.length ? 0 : emptyScans + 1;
   return out;
 }
 
@@ -125,6 +130,7 @@ export function resetScanner(): void {
   wasActive = false;
   shadowRoots.clear();
   scans = 0;
+  emptyScans = 0;
   observeRoot = null;
 }
 

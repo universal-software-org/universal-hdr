@@ -35,17 +35,26 @@ vi.stubGlobal(
     disconnect() {}
   },
 );
+type ResizeEntry = Partial<Pick<ResizeObserverEntry, 'devicePixelContentBoxSize' | 'contentRect'>>;
+const resizes: ((entries: ResizeEntry[]) => void)[] = [];
 vi.stubGlobal(
   'ResizeObserver',
   class {
+    constructor(cb: (entries: ResizeEntry[]) => void) {
+      resizes.push(cb);
+    }
     observe() {}
     disconnect() {}
   },
 );
 
+// An HDR display (state.ts reads it at load): happy-dom answers no to every media query.
+const hdrDisplay = Object.assign(new EventTarget(), { matches: true });
+vi.stubGlobal('matchMedia', (query: string) => (query === '(dynamic-range: high)' ? hdrDisplay : { matches: false }));
+
 const { Overlay, DEVICE_LOSS_WINDOW_MS } = await import('../src/content/overlay');
 const { failedVideos, overlayByVideo, overlays, setStoredSettings, state } = await import('../src/content/state');
-const { FRAME_STALL_MS } = await import('../src/content/state');
+const { FRAME_STALL_MS, MAX_DIM } = await import('../src/content/state');
 
 let fd: FakeDevice;
 /** The canvas context every overlay canvas gets; `noLinear` makes 'srgb-linear' throw like Brave does. */
@@ -68,7 +77,9 @@ interface TestVideo extends HTMLVideoElement {
   frame(): void;
   rvfc: ReturnType<typeof vi.fn>;
   set(
-    props: Partial<Record<'paused' | 'controls' | 'readyState' | 'videoWidth' | 'mediaKeys' | 'currentSrc', unknown>>,
+    props: Partial<
+      Record<'paused' | 'controls' | 'readyState' | 'videoWidth' | 'videoHeight' | 'mediaKeys' | 'currentSrc', unknown>
+    >,
   ): void;
 }
 
@@ -125,6 +136,7 @@ beforeEach(() => {
   gpu.ensureAi.mockReset();
   gpu.ensureMicro.mockReset();
   intersections.length = 0;
+  resizes.length = 0;
   ctx = {
     config: null,
     noLinear: false,
@@ -286,7 +298,7 @@ describe('frames', () => {
   });
 
   it('runs clean-up into alternating textures, and frees them when it is turned off', async () => {
-    setStoredSettings({ preset: 'low', powerSource: 'plugged', cleanup: 0.5 });
+    setStoredSettings({ preset: 'low', powerSource: 'plugged', cleanup: 0.5, adaptive: 0 });
     const { ov, v } = await startOverlay();
     expect(lastFrame()).toEqual(['clean', 'easu', 'toneLut', 'final']);
     const targets = () => fd.frames.at(-1)![0]!.target;
@@ -295,7 +307,7 @@ describe('frames', () => {
     expect(targets()).not.toBe(first);
     v.frame();
     expect(targets()).toBe(first);
-    setStoredSettings({ preset: 'low', powerSource: 'plugged', cleanup: 0 });
+    setStoredSettings({ preset: 'low', powerSource: 'plugged', cleanup: 0, adaptive: 0 });
     ov.applySettings();
     expect(lastFrame()).toEqual(['easu', 'final']);
     expect(fd.objects.filter((o) => o.label.startsWith('uhdr-clean')).every((o) => o.destroyed)).toBe(true);
@@ -485,14 +497,15 @@ describe('AI upscaler', () => {
     setStoredSettings({ preset: 'medium', powerSource: 'plugged', cleanup: 0, adaptive: 0 });
     let done!: () => void;
     gpu.ensureAi.mockImplementation((g: GpuState, model: AiModel) => {
-      g.aiPending.add(aiShape(model));
-      return new Promise<void>((r) => {
+      const build = new Promise<void>((r) => {
         done = () => {
           g.aiPending.delete(aiShape(model));
           g.ai.set(aiShape(model), fakeAi(aiShape(model)) as never);
           r();
         };
       });
+      g.aiPending.set(aiShape(model), build);
+      return build;
     });
     const { ov, v } = await startOverlay();
     expect(lastFrame()[0]).toBe('easu');
@@ -512,19 +525,31 @@ describe('AI upscaler', () => {
     expect(fd.objects.filter((o) => o.label.startsWith('uhdr-ai')).every((o) => o.destroyed)).toBe(true);
   });
 
-  it('stays on EASU with a note when the build fails, and tries again after a settings change', async () => {
+  it('stays on EASU with a note when the build fails; tries again only for another model or a new device, not on any settings change', async () => {
     setStoredSettings({ preset: 'high', powerSource: 'plugged', cleanup: 0, adaptive: 0 });
     gpu.ensureAi.mockRejectedValue(new Error('pipeline failed'));
-    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const { ov, v } = await startOverlay();
     await Promise.resolve();
     await Promise.resolve();
     v.frame();
     expect(gpu.ensureAi).toHaveBeenCalledOnce();
+    expect(warn).toHaveBeenCalledOnce();
     expect(lastFrame()[0]).toBe('easu');
     expect(ov.status().upscalerNote).toBe('AI unavailable, using EASU: pipeline failed');
-    ov.applySettings();
+    for (let i = 0; i < 5; i++) {
+      setStoredSettings({ preset: 'high', powerSource: 'plugged', cleanup: 0, adaptive: 0, saturation: 1 + i / 20 });
+      ov.applySettings(); // a slider drag
+    }
+    expect(gpu.ensureAi).toHaveBeenCalledOnce();
+    expect(ov.status().upscalerNote).toBe('AI unavailable, using EASU: pipeline failed');
+    setStoredSettings({ preset: 'max', powerSource: 'plugged', cleanup: 0, adaptive: 0 });
+    ov.applySettings(); // another model: built
     expect(gpu.ensureAi).toHaveBeenCalledTimes(2);
+    await Promise.resolve();
+    setStoredSettings({ preset: 'low', powerSource: 'plugged', cleanup: 0, adaptive: 0 });
+    ov.applySettings();
+    expect(ov.status().upscalerNote).toBeNull(); // the failure is about a model that is not wanted any more
   });
 
   it('Lite replaces the EASU pass with the MicroSR pass', async () => {
@@ -586,6 +611,73 @@ describe('device loss', () => {
     await new Promise((r) => setTimeout(r, 0));
     expect(ov.destroyed).toBe(true);
     expect(failedVideos.get(v)).toBe('GPU re-init failed: No WebGPU adapter available');
+  });
+});
+
+describe('resizes', () => {
+  it('sizes the drawing buffer from the device-pixel box, else the CSS box times the pixel ratio, within the GPU limit', async () => {
+    const { ov } = await startOverlay();
+    const resize = resizes.at(-1)!;
+    const frames = fd.frames.length;
+    resize([{ devicePixelContentBoxSize: [{ inlineSize: 1280, blockSize: 720 }] }]);
+    expect([ov.canvas.width, ov.canvas.height]).toEqual([1280, 720]);
+    expect(fd.frames.length).toBe(frames + 1); // drawn at the new size
+    vi.stubGlobal('devicePixelRatio', 2);
+    resize([{ contentRect: { width: 400, height: 300 } as DOMRectReadOnly }]);
+    expect([ov.canvas.width, ov.canvas.height]).toEqual([800, 600]);
+    resize([{ devicePixelContentBoxSize: [{ inlineSize: 100_000, blockSize: 0 }] }]);
+    expect([ov.canvas.width, ov.canvas.height]).toEqual([MAX_DIM, 1]);
+    resize([]);
+    ov.destroy('x', false);
+    resize([{ devicePixelContentBoxSize: [{ inlineSize: 10, blockSize: 10 }] }]);
+    expect(ov.canvas.width).toBe(MAX_DIM); // a destroyed overlay ignores it
+    vi.stubGlobal('devicePixelRatio', 1);
+  });
+});
+
+describe('scene analysis', () => {
+  it('runs with adaptive on and HDR out, snaps the first stats and smooths later ones by the time between frames', async () => {
+    vi.spyOn(performance, 'now').mockReturnValue(1000);
+    setStoredSettings({ preset: 'low', powerSource: 'plugged', cleanup: 0, adaptive: 0.5, hdr: true });
+    const { ov, v } = await startOverlay();
+    expect(ov.status().hdrAvailable).toBe(true);
+    const u = () => fd.writes.at(-1)!.data as Float32Array;
+    expect(lastFrame()).toContain('stats'); // the histogram and the stats, in one compute pass
+    expect(u()[U.RESET_STATS]).toBe(1);
+    vi.mocked(performance.now).mockReturnValue(1100);
+    v.frame();
+    expect(u()[U.RESET_STATS]).toBe(0);
+    expect(u()[U.STATS_DT]).toBeCloseTo(0.1);
+    vi.mocked(performance.now).mockReturnValue(5000);
+    v.frame();
+    expect(u()[U.STATS_DT]).toBeCloseTo(0.25); // a long gap counts as at most a quarter second
+  });
+});
+
+describe('status', () => {
+  it('tells offscreen and paused apart from running', async () => {
+    const { ov, v } = await startOverlay();
+    expect(ov.status().state).toBe('running');
+    v.set({ paused: true });
+    expect(ov.status()).toMatchObject({ state: 'paused', fps: 0 });
+    intersections.at(-1)!([{ isIntersecting: false }]);
+    expect(ov.status().state).toBe('offscreen');
+  });
+
+  it('explains a fixed AI preset that does not run', async () => {
+    setStoredSettings({ preset: 'high', powerSource: 'plugged', cleanup: 0, adaptive: 0, vsr: false });
+    const { ov } = await startOverlay();
+    expect(ov.status().upscalerNote).toBe('AI needs upscaling turned on');
+    const v = makeVideo();
+    v.set({ videoWidth: 960, videoHeight: 540 }); // shown at its own size: nothing to upscale
+    setStoredSettings({ preset: 'high', powerSource: 'plugged', cleanup: 0, adaptive: 0 });
+    const second = await startOverlay(v);
+    expect(second.ov.status().upscalerNote).toBe(
+      'AI only runs when the video is upscaled by more than 1.3x (using EASU now)',
+    );
+    setStoredSettings({ preset: 'auto', powerSource: 'plugged', cleanup: 0, adaptive: 0 });
+    second.ov.applySettings();
+    expect(second.ov.status().upscalerNote).toBeNull();
   });
 });
 

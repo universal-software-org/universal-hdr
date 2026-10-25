@@ -18,6 +18,7 @@ Chrome MV3 extension: WebGPU SDR-to-HDR inverse tone mapping and FSR1-style supe
 
     npm install
     npm run check       # format, tsc --noEmit (strict), lint, vitest with coverage floors, the build, and the e2e tests
+    npm run test:unit   # the unit tests without the build test (fast; writes nothing)
     npm run test:e2e    # just the e2e tests (builds first; needs `npx playwright install chromium` once)
     npm run build       # just build .output/chrome-mv3/ (WXT)
     npm run dev         # rebuild on save and reload the loaded extension

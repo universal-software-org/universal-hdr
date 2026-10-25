@@ -24,10 +24,11 @@ export interface GpuState {
   canvasFormat: GPUTextureFormat;
   /** AI upscaler pipelines per network shape (`aiShape`); a shape is added by `ensureAi` (lazily, only when a model of it is wanted). */
   ai: Map<string, AiGpu>;
-  aiPending: Set<string>;
+  /** The builds in progress, by shape: a second ask for one waits for it. */
+  aiPending: Map<string, Promise<void>>;
   /** MicroSR (Lite) pipelines per hidden width; added by `ensureMicro` the first time Lite is wanted. */
   micro: Map<number, MicroGpu>;
-  microPending: Set<number>;
+  microPending: Map<number, Promise<void>>;
   layoutEasu: GPUBindGroupLayout;
   layoutFinal: GPUBindGroupLayout;
   layoutClean: GPUBindGroupLayout;
@@ -227,9 +228,9 @@ async function createGPU(): Promise<GpuState> {
     module,
     canvasFormat,
     ai: new Map(),
-    aiPending: new Set(),
+    aiPending: new Map(),
     micro: new Map(),
-    microPending: new Set(),
+    microPending: new Map(),
     layoutEasu,
     layoutFinal,
     layoutClean,
@@ -268,32 +269,25 @@ export function getGPU(): Promise<GpuState> {
 /** Starts building the AI pipelines for the shape of `model` (once per device and shape). Resolves when `g.ai` has them; rejects (and allows a retry) on failure. */
 export function ensureAi(g: GpuState, model: AiModel): Promise<void> {
   const shape = aiShape(model);
-  if (g.ai.has(shape) || g.aiPending.has(shape)) return Promise.resolve();
-  g.aiPending.add(shape);
-  return createAiGpu(g.device, g.module, model).then(
-    (ai) => {
-      g.ai.set(shape, ai);
-      g.aiPending.delete(shape);
-    },
-    (err: unknown) => {
-      g.aiPending.delete(shape);
-      throw err;
-    },
-  );
+  if (g.ai.has(shape)) return Promise.resolve();
+  return once(g.aiPending, shape, async () => {
+    g.ai.set(shape, await createAiGpu(g.device, g.module, model));
+  });
 }
 
 /** Starts building the MicroSR pipeline of `model` (once per device and width). Resolves when `g.micro` has it; rejects (and allows a retry) on failure. */
 export function ensureMicro(g: GpuState, model: MicroModel): Promise<void> {
-  if (g.micro.has(model.hid) || g.microPending.has(model.hid)) return Promise.resolve();
-  g.microPending.add(model.hid);
-  return createMicroGpu(g.device, g.module, model).then(
-    (micro) => {
-      g.micro.set(model.hid, micro);
-      g.microPending.delete(model.hid);
-    },
-    (err: unknown) => {
-      g.microPending.delete(model.hid);
-      throw err;
-    },
-  );
+  if (g.micro.has(model.hid)) return Promise.resolve();
+  return once(g.microPending, model.hid, async () => {
+    g.micro.set(model.hid, await createMicroGpu(g.device, g.module, model));
+  });
+}
+
+/** Runs `build` unless one for `key` is in progress, which is returned instead; the key is free again once it settles. */
+function once<K>(pending: Map<K, Promise<void>>, key: K, build: () => Promise<void>): Promise<void> {
+  const running = pending.get(key);
+  if (running) return running;
+  const p = build().finally(() => pending.delete(key));
+  pending.set(key, p);
+  return p;
 }

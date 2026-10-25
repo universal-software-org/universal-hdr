@@ -109,10 +109,22 @@ export function mergeSettings(raw: unknown): Settings {
     if (v !== undefined) fields[k] = v;
   }
   if (Array.isArray(stored.disabledSites)) s.disabledSites = stored.disabledSites.filter((h) => typeof h === 'string');
-  const profiles = stored.profiles;
-  if (profiles && typeof profiles === 'object' && !Array.isArray(profiles))
-    s.profiles = profiles as Settings['profiles'];
+  s.profiles = validProfiles(stored.profiles);
   return s;
+}
+
+/**
+ * The profiles of `raw`, by display id, without the entries that are not objects. Their values and switch are checked where they are read
+ * (resolveSettings, getValue); a name that is not a string (shown in the popup) becomes ''.
+ */
+function validProfiles(raw: unknown): Settings['profiles'] {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const out: Record<string, unknown> = {};
+  for (const [id, p] of Object.entries(raw as Record<string, unknown>)) {
+    if (!p || typeof p !== 'object') continue;
+    out[id] = typeof (p as { name?: unknown }).name === 'string' ? p : { ...p, name: '' };
+  }
+  return out as Settings['profiles'];
 }
 
 function activeValues(p: unknown): Record<string, unknown> | null {

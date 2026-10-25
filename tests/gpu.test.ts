@@ -188,7 +188,7 @@ describe('ensureAi and createAiGpu', () => {
     const model = AI_MODELS[0]!;
     fd.failNext.pipeline = new Error('out of memory');
     const failed = gpu.ensureAi(g, model);
-    await gpu.ensureAi(g, model); // pending: no second build
+    expect(gpu.ensureAi(g, model)).toBe(failed); // pending: the same build, not a second one
     await expect(failed).rejects.toThrow('out of memory');
     expect(g.aiPending.size).toBe(0);
     expect(g.ai.size).toBe(0);

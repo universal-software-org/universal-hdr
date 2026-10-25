@@ -176,6 +176,19 @@ describe('popup app', () => {
     expect($(root, 'sharpnessVal').textContent).toBe('30%');
   });
 
+  it('a change from elsewhere during a drag is kept: the pending write saves both', async () => {
+    const root = await mount();
+    const slider = $<HTMLInputElement>(root, 'sharpness');
+    slider.value = '0.1';
+    slider.dispatchEvent(new Event('input', { bubbles: true })); // written at once
+    slider.value = '0.4';
+    slider.dispatchEvent(new Event('input', { bubbles: true })); // throttled: waits
+    const writes = saved.length;
+    storageChange(SETTINGS_KEY, { ...lastSaved(), saturation: 1.3 }); // another window
+    await vi.waitFor(() => expect(saved.length).toBe(writes + 1));
+    expect(lastSaved()).toMatchObject({ sharpness: 0.4, saturation: 1.3 });
+  });
+
   it('shows why the page cannot be inspected', async () => {
     executeScript.mockRejectedValue(new Error('restricted'));
     const root = await mount();

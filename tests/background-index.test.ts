@@ -291,6 +291,18 @@ describe('install and update', () => {
     expect(chrome.scripting.executeScript.mock.calls.some(([a]) => a.target.tabId === 12)).toBe(false);
   });
 
+  it('injects nothing in Firefox, which injects the content scripts into open tabs itself', async () => {
+    vi.resetModules();
+    vi.stubEnv('FIREFOX', true as never);
+    chrome = fakeChrome();
+    vi.stubGlobal('chrome', chrome);
+    await import('../src/background/index');
+    chrome.runtime.onInstalled.fire({ reason: 'update' });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(chrome.scripting.executeScript).not.toHaveBeenCalled();
+    vi.unstubAllEnvs();
+  });
+
   it('injects only into the frames an old copy does not own', async () => {
     chrome.scripting.executeScript.mockResolvedValueOnce([
       { frameId: 0, result: true },

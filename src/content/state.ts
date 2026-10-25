@@ -106,6 +106,15 @@ function topHostname(): string {
   return window === window.top ? location.hostname : state.topHost;
 }
 
+/** Whether this frame can tell the top page's host by itself: the top frame, or a frame whose browser lists its ancestors (not Firefox). */
+export function knowsTopHost(): boolean {
+  try {
+    return window === window.top || !!location.ancestorOrigins?.length;
+  } catch {
+    return false;
+  }
+}
+
 /** Records the top page's host from the background; returns whether it changed. */
 export function setTopHost(host: string): boolean {
   if (host === state.topHost) return false;

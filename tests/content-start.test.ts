@@ -17,6 +17,12 @@ vi.mock('../src/content/overlay', () => ({
   },
 }));
 
+type Callback = (r: unknown) => void;
+/** Answers that wait until the test lets them through: the display reply and the stored settings. */
+let held: { display: (() => void) | null; settings: (() => void) | null };
+let holdReplies: boolean;
+let storageListeners: ((changes: Record<string, { newValue?: unknown }>, area: string) => void)[];
+
 function fakeChrome() {
   const noop = { addListener: () => {} };
   return {
@@ -25,14 +31,22 @@ function fakeChrome() {
       lastError: undefined,
       onMessage: noop,
       // The display reply carries the top page's host, which re-applies the settings.
-      sendMessage: (msg: { type: string }, cb?: (r: unknown) => void) =>
-        cb?.(
-          msg.type === 'uhdr-get-display' ? { display: { id: 9, name: 'Side' }, topHost: 'top.example' } : undefined,
-        ),
+      sendMessage: (msg: { type: string }, cb?: Callback) => {
+        if (msg.type !== 'uhdr-get-display') return cb?.(undefined);
+        const answer = () => cb?.({ display: { id: 9, name: 'Side' }, topHost: 'top.example' });
+        if (holdReplies) held.display = answer;
+        else answer();
+      },
     },
     storage: {
-      local: { get: (key: string, cb: (r: Record<string, unknown>) => void) => cb({ [key]: undefined }) },
-      onChanged: noop,
+      local: {
+        get: (key: string, cb: (r: Record<string, unknown>) => void) => {
+          const answer = () => cb({ [key]: key === 'uhdr' ? { hdr: true } : undefined });
+          if (holdReplies && key === 'uhdr') held.settings = answer;
+          else answer();
+        },
+      },
+      onChanged: { addListener: (l: (typeof storageListeners)[number]) => storageListeners.push(l) },
     },
   };
 }
@@ -54,14 +68,19 @@ async function start(gpu: boolean) {
   const { startContent } = await import('../src/content/index');
   const { state } = await import('../src/content/state');
   startContent();
-  await vi.waitFor(() => expect(state.topHost).toBe('top.example'));
+  if (!holdReplies) await vi.waitFor(() => expect(state.topHost).toBe('top.example'));
+  return state;
 }
 
 beforeEach(() => {
   made.length = 0;
+  held = { display: null, settings: null };
+  holdReplies = false;
+  storageListeners = [];
   vi.useFakeTimers();
 });
 afterEach(() => {
+  Object.defineProperty(window, 'top', { configurable: true, get: () => window });
   // Ends this test's copy the way an update does, so its window listeners do not answer in the next test.
   (globalThis as unknown as { chrome: { runtime: { id?: string } } }).chrome.runtime.id = undefined;
   window.dispatchEvent(new Event('uhdr-takeover'));
@@ -81,4 +100,42 @@ it('with WebGPU the video gets an overlay', async () => {
   const v = addVideo();
   await start(true);
   expect(made).toEqual([v]);
+});
+
+it("an iframe that cannot read its ancestors (Firefox) waits for the tab's site before it looks, so a disabled site shows nothing", async () => {
+  Object.defineProperty(window, 'top', { configurable: true, get: () => ({}) });
+  holdReplies = true;
+  addVideo();
+  const state = await start(true);
+  held.settings!();
+  const { setStoredSettings } = await import('../src/content/state');
+  await vi.advanceTimersByTimeAsync(0);
+  setStoredSettings({ disabledSites: ['top.example'] });
+  await vi.advanceTimersByTimeAsync(500);
+  expect(made).toEqual([]); // still waiting
+  held.display!();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(state.topHost).toBe('top.example');
+  expect(made).toEqual([]); // the site is disabled
+});
+
+it('an iframe gives up waiting for the background after a second', async () => {
+  Object.defineProperty(window, 'top', { configurable: true, get: () => ({}) });
+  holdReplies = true;
+  const v = addVideo();
+  await start(true);
+  held.settings!();
+  await vi.advanceTimersByTimeAsync(999);
+  expect(made).toEqual([]);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(made).toEqual([v]);
+});
+
+it('a settings change made while the stored settings load wins over what the load read', async () => {
+  holdReplies = true;
+  const state = await start(true);
+  storageListeners.forEach((l) => l({ uhdr: { newValue: { hdr: false } } }, 'local'));
+  held.settings!(); // the load read the value from before the change
+  await vi.advanceTimersByTimeAsync(0);
+  expect(state.settings.hdr).toBe(false);
 });

@@ -22,6 +22,7 @@ import {
   forgetRememberedDisplays,
   setDisplay,
   setStoredSettings,
+  knowsTopHost,
   setTopHost,
   state,
   watchPower,
@@ -35,6 +36,9 @@ declare global {
   // Set by the background worker just before it injects this script into a page that was already open (src/background/index.ts).
   // eslint-disable-next-line no-var
   var __uhdrReinjected: boolean | undefined;
+  /** Set by the running copy in this world: another one injected into the same world (twice by mistake) does not start. */
+  // eslint-disable-next-line no-var
+  var __uhdrRunning: (() => boolean) | undefined;
 }
 
 // --- Lifecycle ------------------------------------------------------------------------------------------------------------------
@@ -148,26 +152,26 @@ function idOf(d: { id?: string | number | null } | null | undefined): string | n
   return d && d.id !== undefined && d.id !== null ? String(d.id) : null;
 }
 
-async function boot(): Promise<void> {
-  state.rememberedDisplays = await loadRememberedDisplays();
-  setStoredSettings(await loadSettings());
-  watchPower(() => {
-    if (stopped) return;
-    applyAllSettings(); // the battery settings can turn the extension off (tear down) or back on (scan again)
-    reportBadge();
-  });
+/** How long a frame that cannot read its ancestors waits for the background to name the tab's site before it looks for videos. */
+const TOP_HOST_WAIT_MS = 1000;
 
+async function boot(): Promise<void> {
+  // The listeners come first, so a change made while the stored values load is not missed (and wins over what the load read).
+  let settingsChanged = false;
+  let rememberedChanged = false; // removed (a disconnect)
   try {
     chrome.storage.onChanged.addListener((changes, area) => {
       if (stopped || area !== 'local') return;
       // Disconnect removes the remembered displays: stop using this page's copy of them.
       const remembered = changes[REMEMBERED_DISPLAYS_KEY];
       if (remembered && remembered.newValue === undefined) {
+        rememberedChanged = true;
         forgetRememberedDisplays();
         applyAllSettings();
       }
       const change = changes[SETTINGS_KEY];
       if (!change) return;
+      settingsChanged = true;
       setStoredSettings(change.newValue);
       applyAllSettings();
       reportBadge();
@@ -200,11 +204,14 @@ async function boot(): Promise<void> {
   } catch {
     /* extension context invalidated */
   }
+  let topHostKnown!: () => void;
+  const topHostAnswered = new Promise<void>((r) => (topHostKnown = r));
   try {
     chrome.runtime.sendMessage(
       { type: 'uhdr-get-display' } satisfies RuntimeMessage,
       (res: RuntimeReplies['uhdr-get-display'] | undefined) => {
         void chrome.runtime.lastError; // no background / no receiver
+        topHostKnown();
         if (stopped || !res) return;
         const hostChanged = setTopHost(res.topHost);
         const displayChanged = !!res.display && idOf(res.display) !== state.displayId;
@@ -228,12 +235,25 @@ async function boot(): Promise<void> {
     /* extension context invalidated */
   }
 
+  const remembered = await loadRememberedDisplays();
+  if (!rememberedChanged) state.rememberedDisplays = remembered;
+  const stored = await loadSettings();
+  if (!settingsChanged) setStoredSettings(stored);
+  watchPower(() => {
+    if (stopped) return;
+    applyAllSettings(); // the battery settings can turn the extension off (tear down) or back on (scan again)
+    reportBadge();
+  });
+
   if (stopped) return; // replaced while loading the settings
   if (!navigator.gpu) {
     // The scanner stays idle: without WebGPU an overlay could only fail, and that is not an error of a video.
     gpuStatus.error = window.isSecureContext ? 'WebGPU not available' : 'WebGPU requires a secure context (HTTPS)';
     return;
   }
+  // "Disable on this site" needs the tab's site; a frame that cannot read it (Firefox iframes) waits for the background to name it.
+  if (!knowsTopHost()) await Promise.race([topHostAnswered, new Promise((r) => setTimeout(r, TOP_HOST_WAIT_MS))]);
+  if (stopped) return;
 
   const mutations = new MutationObserver(onMutations);
   observer = mutations;
@@ -252,6 +272,8 @@ async function boot(): Promise<void> {
 
 /** Takes over from any older copy in this page, then starts. Called from src/entrypoints/content.ts. */
 export function startContent(): void {
+  if (globalThis.__uhdrRunning?.()) return;
+  globalThis.__uhdrRunning = () => !stopped && extensionAlive();
   window.addEventListener(TAKEOVER_EVENT, () => {
     if (!extensionAlive()) shutdown('replaced by a newer copy');
   });

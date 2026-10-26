@@ -57,35 +57,18 @@ The AI presets only run when the picture is scaled up by more than 1.3x and fall
 | High   | R-C2F12     | 36%                              | 5                 | +0.80 / +1.65                  | +0.41 / +0.99 | +0.42 / +1.09 |
 | Max    | ArtCNN DS   | 100%                             | 7                 | +0.94 / +1.87                  | +0.40 / +0.75 | +0.58 / +1.50 |
 
-Gain is luma PSNR in dB against the original after a real x264 encode, mean over the content types, shown as _compressed video (CRF 28; text pages CRF 23) / clean video (CRF 14)_,
-from an offline upscale-factor test on 14 held-out clips plus text pages (differences under about 0.2 dB per content type are noise). Lite's cost is per output pixel, so it grows with the
-square of the scale; the other networks run on the source and do not. The gain is much larger on text, screen recordings and news-like footage (Lite / Medium / High / Max at 1.4x, compressed:
-+1.02 / +1.37 / +1.84 / +2.17 dB) and about zero on compressed live action, sports and nature. PSNR flatters sharpening: it does not say how the picture looks with RCAS on top.
+Gain is luma PSNR in dB after a real x264 encode, mean over 14 held-out clips plus text pages, as _compressed (CRF 28; text CRF 23) / clean (CRF 14)_; under about 0.2 dB
+is noise. It is much larger on text and screen recordings and about zero on compressed live action. Lite's cost grows with the square of the scale; the networks run on the source.
 
-**Auto** (`resolvePreset` in `src/content/aimath.ts`) decides per video and never picks Max. It is plain EASU when the picture is barely scaled (1.3x or less); otherwise it picks the tier
-with the best dB gained per extra GPU work that the power state allows (`pickTier` in `src/content/autotable.ts`). The table there holds each tier's gain at 1.4x, 2x and 3x; the cost
-is computed from the model's shape in `models.json`. On battery, or when the power state cannot be read, the upscaler is plain EASU (Low), and upscaling is off there by default
-(see [`power.md`](power.md#knowing-whether-the-machine-is-on-battery)); plugged in, Auto picks Low to High, each with its own minimum efficiency (`LAMBDA`), except on an integrated GPU
-(Apple silicon, Intel other than Arc discrete, Qualcomm, Arm: `integratedGpu` in `autotable.ts`), which keeps to the battery limits because it shares a laptop's heat budget (a fanless MacBook
-gets as hot plugged in as on battery; pick a preset by hand for more). In practice big or fast sources
-and large upscales drop to Low or Lite, small and slow ones get Medium or High. A running tier is kept a little past
-its limit while the scale stays the same, and a resize or fullscreen change starts fresh. `node scripts/auto-map.mjs` prints what Auto picks for each source size, frame rate, scale and power state.
-The Overlay's Upscaler line in the popup status shows what Auto chose and why. The efficiencies are judgement calls informed by the power measurements in `power.md`. There is no automatic
-downgrade for a GPU that cannot keep up yet. GPU power measurements per preset and per stage are in [`power.md`](power.md); the optional companion app is described in [`companion.md`](companion.md).
-Models are named by architecture, `C<ReLU layers>F<channels>` (an `R-` prefix means the net predicts a correction added to a bicubic upscale of the luma); the layer layout is in `shared/ai/README.md`. ArtCNN is MIT, see `shared/ai/LICENSE-ArtCNN`. The weights
-are embedded by `scripts/assets.mjs`, like the WGSL. Models of one shape (channels, ReLU layers, residual) share their shader passes and pipelines;
-switching between them only rewrites the weights buffer. The shader section is generated from `models.json`: edit
-`scripts/gen-ai-wgsl.py` and run it, `--check` verifies it is current. The EASU and RCAS passes are ports of AMD FidelityFX FSR 1 (MIT, `shared/LICENSE-FSR1`). To add a model, put its blob in `shared/ai/`, add it to
-`models.json`, run `python3 scripts/gen-ai-wgsl.py` and
-`python3 scripts/ai_ref.py --write-golden`, then add its row (gains per scale) to `AUTO_TIERS` in `src/content/autotable.ts` so Auto can use it (see `shared/ai/README.md`).
+**Auto** (`resolvePreset` in `src/content/aimath.ts`, `pickTier` in `src/content/autotable.ts`) runs plain EASU at 1.3x or less and otherwise picks the tier with the best dB per extra
+GPU work: up to High plugged in, up to Lite on an integrated GPU (it shares a laptop's heat budget), never Max. On battery or unknown power the upscaler is plain EASU
+(see [`power.md`](power.md#knowing-whether-the-machine-is-on-battery)). The popup's Upscaler line says what Auto chose and why; `node scripts/auto-map.mjs` prints its picks. It does not
+yet step down for a GPU that cannot keep up.
 
-- `python3 scripts/ai_ref.py --write-golden` regenerates `shared/ai/golden.json`, the golden values used by the tests (numpy reference, per model).
-- `node tools/ai-browser-check/run.mjs` runs the extension code in a real Chrome (WSL + Windows Chrome) and checks it against
-  those values; it also prints ms/frame.
-- `node tools/power-test.mjs` measures GPU power per preset: play one clip, set each preset when asked, and it samples `nvidia-smi` and prints mean watts, the
-  delta over VSR off and the core clock (`--seconds`, `--warmup`, `--labels`, `--csv`). It starts no browser.
-- `node tools/power-auto/run.mjs` does the same hands-free (WSL + Windows Chrome): it builds the extension, starts one Chrome with a throwaway profile, plays a looping
-  1080p clip (`--clip` for your own) and switches the preset through the extension's storage for each label.
+To add a model, follow "Adding a model" in `shared/ai/README.md` (naming and layer layout are there too); the EASU and RCAS passes are ports of AMD FidelityFX FSR 1.
+
+- `node tools/ai-browser-check/run.mjs` runs the extension code in a real Chrome (WSL + Windows Chrome), checks it against `shared/ai/golden.json` and prints ms/frame.
+- Power per preset: `tools/power-auto/run.mjs` and `tools/power-test.mjs`, see [`power.md`](power.md).
 
 ## Figures and HDR media
 

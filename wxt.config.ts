@@ -5,7 +5,8 @@
 // Entrypoints are in src/entrypoints/; the WGSL and the AI weights are embedded in the background worker via the
 // virtual:wgsl / virtual:ai-weights modules (scripts/assets.mjs), which sends them to the content script on request.
 // UHDR_SIDELOAD=1 adds static/sideload-key.pub as the manifest "key" so unpacked installs get a stable extension ID (a
-// sideloaded copy then replaces the previous one and keeps its saved settings). Never ship that build to the Web Store.
+// sideloaded copy then replaces the previous one and keeps its saved settings), and the optional nativeMessaging permission for the
+// companion app, which is not released yet (docs/companion.md): store builds do not ask for it. Never ship that build to the Web Store.
 // `-b firefox --mv3` drops the Chrome-only keys and adds the gecko id (Firefox 141+, WebGPU required); WXT turns the
 // service worker into background.scripts.
 import fs from 'node:fs';
@@ -38,7 +39,10 @@ export default defineConfig({
               gecko_android: { strict_min_version: '141.0' },
             },
           }
-        : { minimum_chrome_version: '120', optional_permissions: ['system.display', 'nativeMessaging'] }),
+        : {
+            minimum_chrome_version: '120',
+            optional_permissions: ['system.display', ...(process.env.UHDR_SIDELOAD ? ['nativeMessaging'] : [])],
+          }),
       permissions: ['storage', 'scripting'],
       host_permissions: ['<all_urls>'],
       icons: { 16: 'icons/icon-16.png', 48: 'icons/icon-48.png', 128: 'icons/icon-128.png' },

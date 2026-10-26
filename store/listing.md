@@ -27,7 +27,6 @@ Enhance HTML5 video playback with SDR-to-HDR tone mapping and super resolution.
 - **storage:** Saves the user's settings locally.
 - **scripting:** After install or update, re-injects the content script into tabs that are already open, so they work without a reload. The popup reads the page's processing status (is a video processed, GPU errors) via `chrome.scripting.executeScript`.
 - **system.display (optional):** Reads monitor properties to pick an HDR profile. Requested only when the user enables it.
-- **nativeMessaging (optional):** Requested only when the user presses Connect in the popup, to talk to the optional companion app installed on the same computer. The app reports whether the PC is plugged in and each monitor's peak brightness and SDR white level. Nothing is sent to the app or over the network.
 - **Remote code:** No. All code, shaders and model weights are bundled.
 
 ## Data usage disclosures

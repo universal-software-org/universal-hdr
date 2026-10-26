@@ -18,7 +18,7 @@ let companionRes: Record<string, unknown>;
 let saveError: string | undefined;
 /** Whether chrome.permissions.request grants what it is asked for. */
 let grantRequests: boolean;
-/** The sideload build (its manifest has a key): the popup always offers the companion app there. */
+/** The sideload build: the only one whose manifest declares nativeMessaging, so the popup offers the companion app. */
 let sideload: boolean;
 type StorageListener = (changes: Record<string, { newValue?: unknown }>, area: string) => void;
 let storageListeners: StorageListener[];
@@ -47,8 +47,7 @@ beforeEach(() => {
     lastError: undefined,
     getManifest: () => ({
       version: '1.2.3',
-      optional_permissions: ['system.display', 'nativeMessaging'],
-      ...(sideload ? { key: 'MIIB' } : {}),
+      optional_permissions: ['system.display', ...(sideload ? ['nativeMessaging'] : [])],
     }),
     sendMessage: vi.fn((msg: { type: string }, cb?: (res: unknown) => void) => {
       const res =
@@ -212,26 +211,15 @@ describe('popup app', () => {
     expect($(root, 'companionDetail').textContent).toBe('');
   });
 
-  it('outside the sideload build hides the companion app until it answers', async () => {
-    sideload = false;
-    const root = await mount();
-    // happy-dom has no Battery API: the note says so without pointing at the hidden app
-    await vi.waitFor(() => expect($(root, 'powerNote').textContent).toContain('Pick Plugged in if this computer'));
-    expect(root.querySelector('#companionBtn')).toBeNull(); // granted, but the app is not installed
-    expect(root.querySelector<HTMLOptionElement>('#peakPreset option[value="auto"]')!.hidden).toBe(true);
-    for (const l of listeners)
-      l({ type: 'uhdr-companion', status: 'connected', state: { ac: true, displays: [] }, detail: '' });
-    await vi.waitFor(() => expect($(root, 'companionStatus').textContent).toBe('connected'));
-    expect(root.querySelector<HTMLOptionElement>('#peakPreset option[value="auto"]')!.hidden).toBe(false);
-  });
-
-  it('outside the sideload build shows no Connect without the permission', async () => {
+  it('a build without nativeMessaging (store, Firefox) shows no companion app', async () => {
     sideload = false;
     permissions = new Set();
     companionRes = { type: 'uhdr-companion', status: 'off', state: null, detail: '' };
     const root = await mount();
-    await vi.waitFor(() => expect($(root, 'powerNote').textContent).not.toBe(''));
+    // happy-dom has no Battery API: the note says so without pointing at the app
+    await vi.waitFor(() => expect($(root, 'powerNote').textContent).toContain('Pick Plugged in if this computer'));
     expect(root.querySelector('#companionBtn')).toBeNull();
+    expect(root.querySelector<HTMLOptionElement>('#peakPreset option[value="auto"]')!.hidden).toBe(true);
   });
 
   it('keeps a chosen Auto peak in the dropdown while the companion app is hidden', async () => {

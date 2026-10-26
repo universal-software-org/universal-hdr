@@ -77,6 +77,12 @@ describe('.output/chrome-mv3/', () => {
     });
   });
 
+  it('asks only for system.display as an optional permission (nativeMessaging is in the sideload build only)', () => {
+    const m = JSON.parse(read('manifest.json'));
+    expect(m.optional_permissions).toEqual(['system.display']);
+    expect(m.key).toBeUndefined();
+  });
+
   it('popup.html loads its module chunk, which exists', () => {
     const m = /<script type="module"[^>]* src="\/(chunks\/popup-[\w-]+\.js)"><\/script>/.exec(read('popup.html'));
     expect(m, 'popup script tag not found').not.toBeNull();

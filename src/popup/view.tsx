@@ -19,7 +19,7 @@ export interface PopupModel {
   tab: Tab;
   version: string;
   platform: Platform;
-  /** The popup shows the companion app (not in the Firefox build; elsewhere only once the app answers, or in the sideload build). */
+  /** This build can offer the companion app (only the sideload build declares the nativeMessaging permission). */
   companionOffered: boolean;
   companionStatus: string;
   companionConnected: boolean;
@@ -314,7 +314,7 @@ function SettingsTab({ m, on }: { m: PopupModel; on: PopupActions }) {
               Display peak preset
             </label>
             <select id="peakPreset" value={m.peakPreset} onChange={(e) => on.peakPreset(val(e))}>
-              {/* kept while chosen, so a hidden companion app does not leave the dropdown blank */}
+              {/* kept while chosen, so a build without the companion app does not leave the dropdown blank */}
               <option value="auto" hidden={!m.companionOffered && m.peakPreset !== 'auto'}>
                 Auto (from companion app)
               </option>

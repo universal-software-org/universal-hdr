@@ -43,7 +43,7 @@ const PRESET_NOTES: Record<string, string> = {
 };
 const POWER_NOTES: Record<string, string> = {
   auto: 'Detected for you: from the companion app if it is connected, otherwise from the browser. On battery the battery options apply (Run on battery below, and the ones in the HDR and Super Resolution sections).',
-  // the same while the companion app is hidden (see companionShown)
+  // the same in builds without the companion app (see companionOffered)
   autoNoApp:
     'Detected for you by the browser. On battery the battery options apply (Run on battery below, and the ones in the HDR and Super Resolution sections).',
   plugged: 'Always treated as plugged in: the battery options are not used.',
@@ -74,19 +74,12 @@ interface Companion {
   remembered: CompanionDisplay[];
 }
 
-/** Whether this build can offer the link at all (the Firefox build has no nativeMessaging permission to request). */
+/**
+ * Whether this build can offer the link at all: only the sideload build declares the nativeMessaging permission (the app is not released
+ * yet; the store and Firefox builds have nothing to request).
+ */
 const companionOffered = (): boolean =>
   chrome.runtime.getManifest().optional_permissions?.includes('nativeMessaging') ?? false;
-
-/** The sideload build (a fixed manifest key): the ID the companion app allows by default. */
-const sideloaded = (): boolean => 'key' in chrome.runtime.getManifest();
-
-/**
- * Whether the popup shows the companion app at all. The app is not released yet, so its controls stay hidden unless it already answers this
- * extension (the permission was granted and the app did not refuse), except in the sideload build, where Connect is how it is first linked.
- */
-const companionShown = (c: Companion): boolean =>
-  companionOffered() && (sideloaded() || (c.access && c.status !== 'missing'));
 
 /** The monitor the popup's window is on, from the background (null: unknown). */
 function queryDisplay(windowId: number | undefined): Promise<DisplayRef | null> {
@@ -368,7 +361,7 @@ function Popup({ loaded }: { loaded: Loaded }) {
 
   /** The Battery API is missing in Brave and Firefox; without it (and the companion app) Auto-detect cannot tell. */
   const powerNote = (): string => {
-    const app = companionShown(companion);
+    const app = companionOffered();
     if (settings.powerSource !== 'auto') return POWER_NOTES[settings.powerSource] ?? '';
     if (hasBatteryApi() || companion.state) return POWER_NOTES[app ? 'auto' : 'autoNoApp']!;
     return app
@@ -402,7 +395,7 @@ function Popup({ loaded }: { loaded: Loaded }) {
     tab,
     version: chrome.runtime.getManifest().version,
     platform: detectPlatform(),
-    companionOffered: companionShown(companion),
+    companionOffered: companionOffered(),
     companionStatus: COMPANION_TEXT[companion.access ? companion.status : 'off'],
     companionConnected: companion.access,
     companionDetail: !companion.access || companion.status === 'connected' ? '' : `${companion.detail}${idNote}`.trim(),

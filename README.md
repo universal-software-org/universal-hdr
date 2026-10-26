@@ -15,12 +15,12 @@ Chrome and Firefox MV3 extension: WebGPU SDR-to-HDR inverse tone mapping and FSR
 | Source clean-up (temporal denoise)                                           | ✅                      | ✅             | ⚠️                       | ✅                                                                                     |
 | Auto preset (picks a tier by scale and power)                                | ✅                      | ✅             | ⚠️                       | ✅                                                                                     |
 | Per-monitor profiles (`system.display`)                                      | ✅                      | ✅             | ⚠️                       | ❌                                                                                     |
-| [Companion app](docs/companion.md) (real peak / SDR white, plugged-in state) | ✅                      | ⚠️ best effort | ⚠️ best effort           | ❌                                                                                     |
+| [Companion app](docs/companion.md) (real peak / SDR white, plugged-in state) | 🚧 not ready yet        | 🚧             | 🚧                       | ❌                                                                                     |
 | Toolbar badge (HDR state + tier)                                             | ✅                      | ✅             | ⚠️                       | ✅ always amber                                                                        |
 | Open tabs keep working after an update                                       | ✅ re-injected          | ✅             | ⚠️                       | ✅ Firefox injects itself                                                              |
 | DRM-protected or cross-origin (no CORS) video                                | ❌                      | ❌             | ❌                       | ❌                                                                                     |
 
-✅ supported · ⚠️ unverified or best effort · ❌ not available
+✅ supported · ⚠️ unverified or best effort · 🚧 not released yet · ❌ not available
 
 ## Getting started
 
@@ -30,7 +30,7 @@ Chrome and Firefox MV3 extension: WebGPU SDR-to-HDR inverse tone mapping and FSR
 4. **Play any video** (YouTube, a streaming site, a local file in a tab). The picture is processed automatically; no reload needed.
 5. **Open the popup and check Status.** It shows whether HDR and the upscaler are active and why, if not. Chrome must be using the GPU (WebGPU) and the window must be on an HDR display.
    The toolbar badge says the same at a glance: green = HDR output, amber = SDR display, grey = off or the source is already HDR, red = failed; its text is the running upscaler (`LOW`, `LITE`, `MED`, `HIGH`, `MAX`, `OFF`), `HDR` when the source is already HDR, or `ERR` when a video could not be processed.
-6. **Match your display.** Pick the Display peak preset closest to your monitor (or Auto, if the companion app is connected: it reads your monitor's real peak and SDR white level), then set SDR white equal to your OS's SDR white level (Windows: 80 + the "SDR content brightness" slider x 4 nits; the popup's HDR help explains macOS). Raise or lower HDR strength to taste.
+6. **Match your display.** Pick the Display peak preset closest to your monitor, then set SDR white equal to your OS's SDR white level (Windows: 80 + the "SDR content brightness" slider x 4 nits; the popup's HDR help explains macOS). Raise or lower HDR strength to taste.
 7. **Washed out or too dark?** Under Advanced, adjust Black floor, Saturation or Output encoding. Use "Disable on this site" for pages where you don't want it, and "Reset to defaults" to start over.
 
 ## Comparison

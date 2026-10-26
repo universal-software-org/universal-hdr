@@ -18,6 +18,8 @@ let companionRes: Record<string, unknown>;
 let saveError: string | undefined;
 /** Whether chrome.permissions.request grants what it is asked for. */
 let grantRequests: boolean;
+/** The sideload build (its manifest has a key): the popup always offers the companion app there. */
+let sideload: boolean;
 type StorageListener = (changes: Record<string, { newValue?: unknown }>, area: string) => void;
 let storageListeners: StorageListener[];
 /** A change to local storage, as chrome.storage.onChanged reports it (to every listener, for our own writes too). */
@@ -31,6 +33,7 @@ beforeEach(() => {
   companionRes = { type: 'uhdr-companion', status: 'missing', state: null, detail: 'host not found' };
   saveError = undefined;
   grantRequests = false;
+  sideload = true;
   permissions = new Set(['nativeMessaging']);
   executeScript = vi.fn(async () => [{ result: null }]);
   listeners = [];
@@ -42,7 +45,11 @@ beforeEach(() => {
     },
     id: 'abcdefghijklmnopabcdefghijklmnop',
     lastError: undefined,
-    getManifest: () => ({ version: '1.2.3', optional_permissions: ['system.display', 'nativeMessaging'] }),
+    getManifest: () => ({
+      version: '1.2.3',
+      optional_permissions: ['system.display', 'nativeMessaging'],
+      ...(sideload ? { key: 'MIIB' } : {}),
+    }),
     sendMessage: vi.fn((msg: { type: string }, cb?: (res: unknown) => void) => {
       const res =
         msg.type === 'uhdr-get-companion'
@@ -203,6 +210,36 @@ describe('popup app', () => {
     await vi.waitFor(() => expect($(root, 'companionBtn').textContent).toBe('Connect'));
     expect($(root, 'companionStatus').textContent).toBe('off');
     expect($(root, 'companionDetail').textContent).toBe('');
+  });
+
+  it('outside the sideload build hides the companion app until it answers', async () => {
+    sideload = false;
+    const root = await mount();
+    // happy-dom has no Battery API: the note says so without pointing at the hidden app
+    await vi.waitFor(() => expect($(root, 'powerNote').textContent).toContain('Pick Plugged in if this computer'));
+    expect(root.querySelector('#companionBtn')).toBeNull(); // granted, but the app is not installed
+    expect(root.querySelector<HTMLOptionElement>('#peakPreset option[value="auto"]')!.hidden).toBe(true);
+    for (const l of listeners)
+      l({ type: 'uhdr-companion', status: 'connected', state: { ac: true, displays: [] }, detail: '' });
+    await vi.waitFor(() => expect($(root, 'companionStatus').textContent).toBe('connected'));
+    expect(root.querySelector<HTMLOptionElement>('#peakPreset option[value="auto"]')!.hidden).toBe(false);
+  });
+
+  it('outside the sideload build shows no Connect without the permission', async () => {
+    sideload = false;
+    permissions = new Set();
+    companionRes = { type: 'uhdr-companion', status: 'off', state: null, detail: '' };
+    const root = await mount();
+    await vi.waitFor(() => expect($(root, 'powerNote').textContent).not.toBe(''));
+    expect(root.querySelector('#companionBtn')).toBeNull();
+  });
+
+  it('keeps a chosen Auto peak in the dropdown while the companion app is hidden', async () => {
+    sideload = false;
+    stored = { [SETTINGS_KEY]: { peakAuto: true } };
+    const root = await mount();
+    await vi.waitFor(() => expect($(root, 'peakNote').textContent).toContain('no data from the companion app'));
+    expect(root.querySelector<HTMLOptionElement>('#peakPreset option[value="auto"]')!.hidden).toBe(false);
   });
 
   it('a Disconnect the browser refuses keeps the link', async () => {

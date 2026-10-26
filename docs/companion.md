@@ -1,5 +1,8 @@
 # Companion app
 
+> **Not ready yet.** The companion app is not released. Until it is, the popup hides its controls, except in the sideload build
+> (`npm run package:sideload`) or once the app already answers this extension.
+
 The optional companion app talks to the extension over native messaging and tells it what a browser cannot: whether the PC is plugged in, and each monitor's real peak brightness and SDR white level. It works with Chromium browsers (Chrome, Brave, Edge). It is never required: without it the Power setting uses the browser's own battery information and Peak brightness uses the sliders.
 
 ## Protocol
@@ -22,7 +25,7 @@ The extension asks for the optional `nativeMessaging` permission from the popup'
 
 ## Extension IDs
 
-The app only answers extension IDs it was registered for. The sideload build (`npm run package:sideload`, which carries a fixed key) has a fixed ID, and that is the one allowed by default. A plain `npm run build` loaded unpacked gets an ID derived from its folder, and a store build gets the store's ID: allow those with `uhdr-native --register <extension-id>` or the extra-ID field next to the Register button in the app. When the app refuses a connection, the popup's Companion app line shows the extension's own ID and this command.
+The app only answers extension IDs it was registered for. The sideload build (`npm run package:sideload`, which carries a fixed key) has a fixed ID, and that is the one allowed by default. A plain `npm run build` loaded unpacked gets an ID derived from its folder, and a store build gets the store's ID: allow those with `uhdr-native --register <extension-id>` or the extra-ID field next to the Register button in the app. When the app refuses a connection, the sideload build's Companion app line shows the extension's own ID and this command (other builds hide the line while the app is not ready, see above).
 
 ## Display peak: Auto
 

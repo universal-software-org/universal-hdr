@@ -43,6 +43,9 @@ const PRESET_NOTES: Record<string, string> = {
 };
 const POWER_NOTES: Record<string, string> = {
   auto: 'Detected for you: from the companion app if it is connected, otherwise from the browser. On battery the battery options apply (Run on battery below, and the ones in the HDR and Super Resolution sections).',
+  // the same while the companion app is hidden (see companionShown)
+  autoNoApp:
+    'Detected for you by the browser. On battery the battery options apply (Run on battery below, and the ones in the HDR and Super Resolution sections).',
   plugged: 'Always treated as plugged in: the battery options are not used.',
   battery: 'Always treated as on battery: the battery options apply.',
 };
@@ -74,6 +77,16 @@ interface Companion {
 /** Whether this build can offer the link at all (the Firefox build has no nativeMessaging permission to request). */
 const companionOffered = (): boolean =>
   chrome.runtime.getManifest().optional_permissions?.includes('nativeMessaging') ?? false;
+
+/** The sideload build (a fixed manifest key): the ID the companion app allows by default. */
+const sideloaded = (): boolean => 'key' in chrome.runtime.getManifest();
+
+/**
+ * Whether the popup shows the companion app at all. The app is not released yet, so its controls stay hidden unless it already answers this
+ * extension (the permission was granted and the app did not refuse), except in the sideload build, where Connect is how it is first linked.
+ */
+const companionShown = (c: Companion): boolean =>
+  companionOffered() && (sideloaded() || (c.access && c.status !== 'missing'));
 
 /** The monitor the popup's window is on, from the background (null: unknown). */
 function queryDisplay(windowId: number | undefined): Promise<DisplayRef | null> {
@@ -355,11 +368,12 @@ function Popup({ loaded }: { loaded: Loaded }) {
 
   /** The Battery API is missing in Brave and Firefox; without it (and the companion app) Auto-detect cannot tell. */
   const powerNote = (): string => {
-    const base = POWER_NOTES[settings.powerSource] ?? '';
-    if (settings.powerSource !== 'auto') return base;
-    return hasBatteryApi() || companion.state
-      ? base
-      : 'This browser has no battery information and the companion app is not connected, so the power state is treated as on battery and the battery options apply. Pick Plugged in, or connect the companion app.';
+    const app = companionShown(companion);
+    if (settings.powerSource !== 'auto') return POWER_NOTES[settings.powerSource] ?? '';
+    if (hasBatteryApi() || companion.state) return POWER_NOTES[app ? 'auto' : 'autoNoApp']!;
+    return app
+      ? 'This browser has no battery information and the companion app is not connected, so the power state is treated as on battery and the battery options apply. Pick Plugged in, or connect the companion app.'
+      : 'This browser has no battery information, so the power state is treated as on battery and the battery options apply. Pick Plugged in if this computer is not on battery.';
   };
 
   /** The note under the peak preset: where Auto's numbers come from, or why it uses the sliders. */
@@ -388,7 +402,7 @@ function Popup({ loaded }: { loaded: Loaded }) {
     tab,
     version: chrome.runtime.getManifest().version,
     platform: detectPlatform(),
-    companionOffered: companionOffered(),
+    companionOffered: companionShown(companion),
     companionStatus: COMPANION_TEXT[companion.access ? companion.status : 'off'],
     companionConnected: companion.access,
     companionDetail: !companion.access || companion.status === 'connected' ? '' : `${companion.detail}${idNote}`.trim(),

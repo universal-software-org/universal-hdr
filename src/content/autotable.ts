@@ -5,6 +5,7 @@
 // Adding a model: see "Adding a model" in shared/ai/README.md; the gains come from tiny-video-sr's run_scale_lite.sh.
 import modelList from '../../shared/ai/models.json';
 import type { PowerState } from '../shared/power';
+import type { GpuInfo } from '../shared/types';
 
 export type Tier = 'low' | 'lite' | 'medium' | 'high' | 'max';
 
@@ -89,6 +90,18 @@ export const POWER_GATES: Readonly<Record<PowerState, { min: Tier; max: Tier }>>
   plugged: { min: 'low', max: 'high' },
   unknown: { min: 'low', max: 'lite' },
 };
+
+/**
+ * Whether the WebGPU adapter is an integrated GPU (Apple silicon, Intel graphics other than Arc's HPG parts, Qualcomm, Arm). Auto treats one as on battery even
+ * when plugged in: such a GPU shares the laptop's heat budget, and a fanless MacBook gets as hot on AC as on battery. AMD APUs report the same architectures as
+ * AMD's discrete cards, so AMD counts as discrete; an empty adapter info (Firefox, older Chrome) does too.
+ */
+export function integratedGpu(info: GpuInfo | null): boolean {
+  if (!info) return false;
+  const vendor = info.vendor.toLowerCase();
+  if (vendor === 'apple' || vendor === 'qualcomm' || vendor === 'arm') return true;
+  return vendor === 'intel' && !/hp/.test(info.architecture.toLowerCase()); // Arc discrete: gen-12hp, xe-hpg, xe-2hpg
+}
 
 /**
  * The least dB gained per extra GMAC/s (over the next tier down) that is worth taking. Measured power is about 28 GMAC/s per W on an RTX 3090 and about 90 on an Arc

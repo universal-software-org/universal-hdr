@@ -6,9 +6,10 @@ import type { OverlayStatus } from '../shared/types';
 import type { AiGpu } from './ai';
 import { MICRO_MODEL, aiModel, aiShape, aiWanted, resolvePreset, upscalerNote, upscalerStatus } from './aimath';
 import type { AiModel, Resolved, Tier } from './aimath';
+import { integratedGpu } from './autotable';
 import { emptyLayout, fitLayout } from './fit';
 import { FramePump } from './framepump';
-import { aiBuildKey, ensureAi, ensureMicro, getGPU, microBuildKey } from './gpu';
+import { aiBuildKey, ensureAi, ensureMicro, getGPU, gpuStatus, microBuildKey } from './gpu';
 import type { GpuState } from './gpu';
 import type { GpuTimer } from './gputimer';
 import { microPass } from './micro';
@@ -861,6 +862,7 @@ export class Overlay {
       cropV,
       fps: video.paused ? 30 : this.fps,
       power: state.power,
+      integratedGpu: integratedGpu(gpuStatus.adapterInfo),
       prev: this.lastTier,
       prevScale: this.lastScale,
     });

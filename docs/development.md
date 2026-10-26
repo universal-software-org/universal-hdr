@@ -65,7 +65,9 @@ square of the scale; the other networks run on the source and do not. The gain i
 **Auto** (`resolvePreset` in `src/content/aimath.ts`) decides per video and never picks Max. It is plain EASU when the picture is barely scaled (1.3x or less); otherwise it picks the tier
 with the best dB gained per extra GPU work that the power state allows (`pickTier` in `src/content/autotable.ts`). The table there holds each tier's gain at 1.4x, 2x and 3x; the cost
 is computed from the model's shape in `models.json`. On battery, or when the power state cannot be read, the upscaler is plain EASU (Low), and upscaling is off there by default
-(see [`power.md`](power.md#knowing-whether-the-machine-is-on-battery)); plugged in, Auto picks Low to High, each with its own minimum efficiency (`LAMBDA`). In practice big or fast sources
+(see [`power.md`](power.md#knowing-whether-the-machine-is-on-battery)); plugged in, Auto picks Low to High, each with its own minimum efficiency (`LAMBDA`), except on an integrated GPU
+(Apple silicon, Intel other than Arc discrete, Qualcomm, Arm: `integratedGpu` in `autotable.ts`), which keeps to the battery limits because it shares a laptop's heat budget (a fanless MacBook
+gets as hot plugged in as on battery; pick a preset by hand for more). In practice big or fast sources
 and large upscales drop to Low or Lite, small and slow ones get Medium or High. A running tier is kept a little past
 its limit while the scale stays the same, and a resize or fullscreen change starts fresh. `node scripts/auto-map.mjs` prints what Auto picks for each source size, frame rate, scale and power state.
 The Overlay's Upscaler line in the popup status shows what Auto chose and why. The efficiencies are judgement calls informed by the power measurements in `power.md`. There is no automatic

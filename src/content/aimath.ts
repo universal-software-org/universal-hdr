@@ -106,6 +106,8 @@ export interface PresetInputs {
   /** Frame rate used for the pixel rate; 30 when unknown (paused). */
   fps: number;
   power: PowerState;
+  /** The page runs on an integrated GPU (`integratedGpu` in autotable.ts): Auto then keeps to the battery limits when plugged in. */
+  integratedGpu?: boolean;
   /** The tier Auto picked last time (hysteresis). */
   prev?: Tier;
   /** The upscale factor `prev` was chosen at; Auto only keeps `prev` while the scale is about the same. */
@@ -170,7 +172,7 @@ export const pixelRate = (srcW: number, srcH: number, fps: number): number =>
 /**
  * What the preset setting means right now. Fixed presets are fixed ('lite' / 'medium' / 'high' / 'max' still only run when the picture is scaled up by more than
  * AI_MIN_SCALE, see `aiWanted`; 'low' is plain EASU). 'auto' is plain EASU unless upscaling clearly, then `pickTier` (autotable.ts) chooses the tier with the best
- * dB per watt that the power state allows (never Max).
+ * dB per watt that the power state allows (never Max); an integrated GPU gets the battery limits even when plugged in.
  */
 export function resolvePreset(preset: Preset | string, i: PresetInputs): Resolved {
   if (preset === 'lite') return MICRO('');
@@ -183,14 +185,22 @@ export function resolvePreset(preset: Preset | string, i: PresetInputs): Resolve
   const scale = Math.min(i.dstW / vw, i.dstH / vh);
   if (!(scale > AI_MIN_SCALE)) return LOW('not upscaled enough');
   const mps = pixelRate(i.srcW, i.srcH, i.fps);
+  const igpu = i.power === 'plugged' && i.integratedGpu === true;
   const { row } = pickTier(AUTO_TIERS, {
     scale,
     srcPixelsPerSec: mps * 1e6,
-    power: i.power,
+    power: igpu ? 'battery' : i.power,
     prev: i.prev,
     prevScale: i.prevScale,
   });
-  const power = i.power === 'battery' ? 'on battery, ' : i.power === 'plugged' ? 'plugged in, ' : 'power unknown, ';
+  const power =
+    i.power === 'battery'
+      ? 'on battery, '
+      : igpu
+        ? 'plugged in, integrated GPU, '
+        : i.power === 'plugged'
+          ? 'plugged in, '
+          : 'power unknown, ';
   const detail = `${power}${scale.toFixed(1)}x, ${Math.round(mps)} MP/s`;
   if (row.kind === 'none') return LOW(`${detail}: AI not worth the power`);
   if (row.kind === 'micro') return MICRO(detail);

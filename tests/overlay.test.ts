@@ -25,6 +25,7 @@ vi.mock('../src/content/gpu', async (importOriginal) => {
     getGPU: gpu.getGPU,
     ensureAi: gpu.ensureAi,
     ensureMicro: gpu.ensureMicro,
+    gpuStatus: real.gpuStatus,
   };
 });
 

@@ -263,6 +263,27 @@ describe('presets', () => {
     );
   });
 
+  it('auto plugged in on an integrated GPU keeps to the battery limits (Lite at most)', () => {
+    for (const scale of [1.4, 2, 3]) {
+      for (const h of [480, 720, 1080]) {
+        const w = Math.round((h * 16) / 9);
+        const igpu = (fps: number) =>
+          resolvePreset('auto', {
+            ...inp({ srcW: w, srcH: h, dstW: Math.round(w * scale), dstH: Math.round(h * scale), fps }),
+            integratedGpu: true,
+          }).tier;
+        expect(`${igpu(30)}/${igpu(60)}`, `${h}p at ${scale}x`).toBe(row('battery', h, scale));
+      }
+    }
+    expect(resolvePreset('auto', { ...inp({ dstW: 2721, dstH: 1530 }), integratedGpu: true }).reason).toBe(
+      'plugged in, integrated GPU, 1.4x, 62 MP/s',
+    );
+    // on battery the reason stays the battery one
+    expect(
+      resolvePreset('auto', { ...inp({ power: 'battery', dstW: 2721, dstH: 1530 }), integratedGpu: true }).reason,
+    ).toBe('on battery, 1.4x, 62 MP/s');
+  });
+
   it('auto: whatever the power state, plain EASU at 1.3x or less, and a paused video (fps 0) counts as 30 fps', () => {
     for (const power of ['plugged', 'battery', 'unknown'] as const)
       expect(tier({ power, dstW: 2496, dstH: 1404 })).toBe('low');

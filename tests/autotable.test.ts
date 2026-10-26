@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import modelList from '../shared/ai/models.json';
-import { AUTO_TIERS, POWER_GATES, costPerSourcePx, gainAt, pickTier, type TierRow } from '../src/content/autotable';
+import {
+  AUTO_TIERS,
+  POWER_GATES,
+  costPerSourcePx,
+  gainAt,
+  integratedGpu,
+  pickTier,
+  type TierRow,
+} from '../src/content/autotable';
 import type { PowerState } from '../src/shared/power';
 
 describe('auto table', () => {
@@ -122,5 +130,32 @@ describe('pickTier', () => {
     expect(run(55, 'high')).toBe('lite');
     expect(run(46, 'high', 1.42)).toBe('lite'); // the scale changed (resize / fullscreen): starts fresh
     expect(run(46, 'high', 2.05)).toBe('high'); // about the same scale: kept
+  });
+});
+
+describe('integratedGpu', () => {
+  const gpu = (vendor: string, architecture = '') => ({ vendor, architecture, device: '', description: '' });
+  it('counts Apple, Intel integrated, Qualcomm and Arm as integrated', () => {
+    for (const g of [
+      gpu('apple', 'metal-3'),
+      gpu('intel', 'gen-12lp'),
+      gpu('intel', 'xe-lpg'),
+      gpu('intel', 'xe-2lpg'),
+      gpu('qualcomm'),
+      gpu('arm'),
+    ])
+      expect(integratedGpu(g), `${g.vendor} ${g.architecture}`).toBe(true);
+  });
+  it('counts NVIDIA, AMD, Intel Arc discrete and an unknown adapter as discrete', () => {
+    for (const g of [
+      gpu('nvidia', 'ampere'),
+      gpu('amd', 'rdna-3'),
+      gpu('intel', 'gen-12hp'),
+      gpu('intel', 'xe-hpg'),
+      gpu('intel', 'xe-2hpg'),
+      gpu(''),
+    ])
+      expect(integratedGpu(g), `${g.vendor} ${g.architecture}`).toBe(false);
+    expect(integratedGpu(null)).toBe(false);
   });
 });

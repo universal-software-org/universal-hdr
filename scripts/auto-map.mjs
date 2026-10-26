@@ -1,4 +1,4 @@
-// Prints what Auto picks per power state, source size, fps and scale (from src/content/aimath.ts), for reviewing the table and LAMBDA in autotable.ts.
+// Prints what Auto picks per power state (and for an integrated GPU plugged in), source size, fps and scale (from src/content/aimath.ts), for reviewing the table and LAMBDA in autotable.ts.
 // Usage: node scripts/auto-map.mjs
 import { build } from 'esbuild';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -25,8 +25,13 @@ try {
     '4K': [3840, 2160],
   };
   const scales = [1.4, 2, 3];
-  for (const power of ['plugged', 'battery', 'unknown']) {
-    console.log(`\n${power} (each cell: 30 fps / 60 fps)`);
+  for (const [label, power, integratedGpu] of [
+    ['plugged', 'plugged', false],
+    ['plugged, integrated GPU', 'plugged', true],
+    ['battery', 'battery', false],
+    ['unknown', 'unknown', false],
+  ]) {
+    console.log(`\n${label} (each cell: 30 fps / 60 fps)`);
     console.log('source  ' + scales.map((s) => `${s}x`.padEnd(16)).join(''));
     for (const [name, [w, h]] of Object.entries(sources)) {
       const cells = scales.map((s) => {
@@ -40,6 +45,7 @@ try {
             dstH: Math.round(h * s),
             fps,
             power,
+            integratedGpu,
           }).tier;
         return `${pick(30)} / ${pick(60)}`.padEnd(16);
       });

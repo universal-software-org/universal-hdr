@@ -1,7 +1,26 @@
 # Universal HDR + VSR
 
 Chrome MV3 extension: WebGPU SDR-to-HDR inverse tone mapping and FSR1-style super resolution for any HTML5 video
-(needs an HDR-enabled display; tested on Windows and macOS; Linux/ChromeOS are unverified). Written in TypeScript.
+(needs an HDR-enabled display). Written in TypeScript.
+
+## Features
+
+| Feature                                                                      | Chrome / Edge (Windows) | Chrome (macOS) | Chrome (Linux, ChromeOS) | Firefox 141+                                                                           |
+| ---------------------------------------------------------------------------- | ----------------------- | -------------- | ------------------------ | -------------------------------------------------------------------------------------- |
+| SDR → HDR (inverse tone mapping)                                             | ✅                      | ✅             | ⚠️ unverified            | ❌ no HDR canvas ([bug 1834395](https://bugzilla.mozilla.org/show_bug.cgi?id=1834395)) |
+| Adaptive HDR (scene analysis)                                                | ✅                      | ✅             | ⚠️                       | ❌                                                                                     |
+| SDR tone controls (saturation, black floor, shadow gamma)                    | ✅                      | ✅             | ⚠️                       | ✅                                                                                     |
+| Super Resolution: EASU + RCAS (Low)                                          | ✅                      | ✅             | ⚠️                       | ✅                                                                                     |
+| [AI upscaler](#ai-upscaler) (Lite / Medium / High / Max)                     | ✅                      | ✅             | ⚠️                       | ✅                                                                                     |
+| Source clean-up (temporal denoise)                                           | ✅                      | ✅             | ⚠️                       | ✅                                                                                     |
+| Auto preset (picks a tier by scale and power)                                | ✅                      | ✅             | ⚠️                       | ✅                                                                                     |
+| Per-monitor profiles (`system.display`)                                      | ✅                      | ✅             | ⚠️                       | ❌                                                                                     |
+| [Companion app](docs/companion.md) (real peak / SDR white, plugged-in state) | ✅                      | ⚠️ best effort | ⚠️ best effort           | ❌                                                                                     |
+| Toolbar badge (HDR state + tier)                                             | ✅                      | ✅             | ⚠️                       | ✅ always amber                                                                        |
+| Open tabs keep working after an update                                       | ✅ re-injected          | ✅             | ⚠️                       | ✅ Firefox injects itself                                                              |
+| DRM-protected or cross-origin (no CORS) video                                | ❌                      | ❌             | ❌                       | ❌                                                                                     |
+
+✅ supported · ⚠️ unverified or best effort · ❌ not available
 
 ## Getting started
 
@@ -10,7 +29,7 @@ Chrome MV3 extension: WebGPU SDR-to-HDR inverse tone mapping and FSR1-style supe
 3. **Pin it.** Click the puzzle-piece icon in Chrome's toolbar and pin Universal HDR + VSR so its popup is one click away.
 4. **Play any video** (YouTube, a streaming site, a local file in a tab). The picture is processed automatically; no reload needed.
 5. **Open the popup and check Status.** It shows whether HDR and the upscaler are active and why, if not. Chrome must be using the GPU (WebGPU) and the window must be on an HDR display.
-   The toolbar icon also carries a badge on pages with a video: its colour is the HDR state (green = HDR output active, amber = running on an SDR display, grey = the extension, the HDR switch or the site is off, or the source is already HDR; red = failed) and its text is the upscaler that is running (`LOW` is plain EASU, `LITE`, `MED`, `HIGH`, `MAX`; `OFF` when Super Resolution is off). It updates every couple of seconds. The Firefox build has no HDR output, so it shows amber.
+   The toolbar badge says the same at a glance: green = HDR output, amber = SDR display, grey = off or the source is already HDR, red = failed; its text is the running upscaler (`LOW`, `LITE`, `MED`, `HIGH`, `MAX`, `OFF`).
 6. **Match your display.** Pick the Display peak preset closest to your monitor (or Auto, if the companion app is connected: it reads your monitor's real peak and SDR white level), then set SDR white equal to your OS's SDR white level (Windows: 80 + the "SDR content brightness" slider x 4 nits; the popup's HDR help explains macOS). Raise or lower HDR strength to taste.
 7. **Washed out or too dark?** Under Advanced, adjust Black floor, Saturation or Output encoding. Use "Disable on this site" for pages where you don't want it, and "Reset to defaults" to start over.
 
@@ -61,9 +80,7 @@ Frames: _Sintel_, _Big Buck Bunny_ and _Tears of Steel_ are (c) Blender Foundati
 
 ## Firefox (upscaler only)
 
-**HDR is not supported on Firefox**: it has no float canvas or extended tone mapping ([bug 1834395](https://bugzilla.mozilla.org/show_bug.cgi?id=1834395)), so the overlay falls back to 8-bit sRGB output. Only the upscaler (FSR/AI) and the SDR tone and cleanup adjustments apply. Use Chrome or Edge for HDR.
-
-To try it: `npm run build:firefox` writes `.output/firefox-mv3/`. In Firefox 141+ open `about:debugging#/runtime/this-firefox`, choose **Load Temporary Add-on**, pick `.output/firefox-mv3/manifest.json`, and grant the extension access to all sites (about:addons, Permissions). WebGPU is required (Windows/macOS; on Linux set `dom.webgpu.enabled`). Temporary add-ons are removed on restart; `npm run package:firefox` zips it for AMO unlisted signing.
+What works on Firefox is in [Features](#features): no HDR output (8-bit sRGB), the upscalers and the SDR adjustments do. To try it: `npm run build:firefox` writes `.output/firefox-mv3/`. In Firefox 141+ open `about:debugging#/runtime/this-firefox`, choose **Load Temporary Add-on**, pick `.output/firefox-mv3/manifest.json`, and grant the extension access to all sites (about:addons, Permissions). WebGPU is required (Windows/macOS; on Linux set `dom.webgpu.enabled`). Temporary add-ons are removed on restart; `npm run package:firefox` zips it for AMO unlisted signing.
 
 ## Shader editing workflow
 

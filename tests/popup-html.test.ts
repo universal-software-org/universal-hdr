@@ -51,6 +51,7 @@ function model(over: Partial<PopupModel> = {}): PopupModel {
     preset: 'auto',
     presetNote: '',
     onBattery: false,
+    support: { hdr: null, vsr: null },
     status: [],
     power: [],
     saveMsg: '',
@@ -218,6 +219,23 @@ describe('popup markup', () => {
       'disabled off',
     );
     expect(byId(draw(), 'vsrBatteryNote')?.textContent).toMatch(/plain EASU/);
+  });
+
+  it('a part the browser cannot run fades its whole section, switches included, and says why', () => {
+    const fine = draw();
+    expect(byId(fine, 'hdrUnsupported')).toBeNull();
+    expect(byId(fine, 'vsrUnsupported')).toBeNull();
+    const firefox = draw({ support: { hdr: 'no HDR canvas', vsr: null } });
+    const hdr = byId(firefox, 'hdrSection')!;
+    expect(hdr.classList.contains('unsupported')).toBe(true);
+    expect(hdr.hasAttribute('inert')).toBe(true);
+    expect(byId(firefox, 'hdrUnsupported')?.textContent).toBe('no HDR canvas');
+    expect(byId(firefox, 'vsrSection')?.hasAttribute('class')).toBe(false);
+    expect(byId(firefox, 'vsrSection')?.hasAttribute('inert')).toBe(false);
+    const none = draw({ support: { hdr: 'no WebGPU', vsr: 'no WebGPU' } });
+    expect(byId(none, 'vsrSection')?.className).toBe('unsupported disabled');
+    expect(byId(none, 'vsrUnsupported')?.textContent).toBe('no WebGPU');
+    expect(html).toMatch(/section\.unsupported > :not\(#hdrUnsupported, #vsrUnsupported\)/);
   });
 
   it('shows the help text of the current platform only', () => {

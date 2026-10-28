@@ -9,6 +9,7 @@ import type { PowerSource } from '../shared/power';
 import { PEAK_PRESETS } from '../shared/presets';
 import { RANGES } from '../shared/settings';
 import { SLIDERS } from './status';
+import type { BrowserSupport } from './support';
 import type { SliderKey, StatusBlock, StatusLine } from './status';
 
 export type Tab = 'Settings' | 'About';
@@ -47,6 +48,8 @@ export interface PopupModel {
   presetNote: string;
   /** The page runs on battery (or the power state is unknown), so the battery switches apply. */
   onBattery: boolean;
+  /** What this browser can run at all (src/popup/support.ts). */
+  support: BrowserSupport;
   status: StatusBlock[];
   power: StatusLine[];
   saveMsg: string;
@@ -164,11 +167,25 @@ const PRESET_OPTIONS: [string, string][] = [
 const offOnBattery = (m: PopupModel, main: 'hdr' | 'vsr', battery: 'batteryHdr' | 'batteryVsr'): boolean =>
   m.onBattery && m.checks[main] && !m.checks[battery];
 
-/** The HDR and Super Resolution sections dim when their part is off, by its own switch or, on battery, by its battery switch. */
+/**
+ * The HDR and Super Resolution sections dim when their part is off, by its own switch or, on battery, by its battery switch. A part this
+ * browser cannot run fades the whole section, switches included, with a note saying why.
+ */
 function sectionState(m: PopupModel, main: 'hdr' | 'vsr', battery: 'batteryHdr' | 'batteryVsr') {
-  const disabled = !m.checks.enabled || (m.onBattery && !m.checks.batteryEnabled);
+  const unsupported = m.support[main];
+  const disabled = !m.checks.enabled || (m.onBattery && !m.checks.batteryEnabled) || !!unsupported;
   const off = !m.checks[main] || offOnBattery(m, main, battery);
-  return { disabled, off, class: [disabled && 'disabled', off && 'off'].filter(Boolean).join(' ') || undefined };
+  const cls = [unsupported && 'unsupported', disabled && 'disabled', off && 'off'].filter(Boolean).join(' ');
+  return { disabled, off, unsupported, class: cls || undefined };
+}
+
+/** Why the section's part cannot run in this browser, under its heading. */
+function UnsupportedNote({ id, why }: { id: string; why: string | null }) {
+  return why ? (
+    <p class="hint warn" id={id}>
+      {why}
+    </p>
+  ) : null;
 }
 
 function SettingsTab({ m, on }: { m: PopupModel; on: PopupActions }) {
@@ -297,6 +314,7 @@ function SettingsTab({ m, on }: { m: PopupModel; on: PopupActions }) {
 
       <section id="hdrSection" class={hdr.class} inert={hdr.disabled}>
         <h2>HDR</h2>
+        <UnsupportedNote id="hdrUnsupported" why={hdr.unsupported} />
         <div class="row switch">
           <Checkbox id="hdr" label="Enable SDR to HDR" m={m} on={on} />
         </div>
@@ -394,6 +412,7 @@ function SettingsTab({ m, on }: { m: PopupModel; on: PopupActions }) {
 
       <section id="vsrSection" class={vsr.class} inert={vsr.disabled}>
         <h2>Super Resolution</h2>
+        <UnsupportedNote id="vsrUnsupported" why={vsr.unsupported} />
         <div class="row switch">
           <Checkbox id="vsr" label="Enable Upscale" m={m} on={on} />
         </div>

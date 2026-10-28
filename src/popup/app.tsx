@@ -29,6 +29,8 @@ import type { CompanionDisplay, CompanionState, CompanionStatus } from '../share
 import type { DisplayRef, ProfileKey, RuntimeMessage, RuntimeReplies, Settings, StatusFrame } from '../shared/types';
 import { SLIDERS, powerLines, statusBlocks } from './status';
 import type { SliderKey, StatusBlock } from './status';
+import { ASSUME_SUPPORTED, probeSupport } from './support';
+import type { BrowserSupport } from './support';
 import { PopupView } from './view';
 import type { PopupActions, PopupModel, Tab } from './view';
 
@@ -63,6 +65,8 @@ const SLIDER_IDS = Object.keys(SLIDERS) as SliderKey[];
 const THROTTLE_MS = 80;
 /** How long the first draw waits for the companion's answer, so a stalled background does not hold the popup up. */
 const COMPANION_FIRST_ANSWER_MS = 400;
+/** How long the first draw waits for the browser-support probe; a slower answer fades the sections in later. */
+const SUPPORT_FIRST_ANSWER_MS = 300;
 
 /** The optional companion-app link as the popup sees it. */
 interface Companion {
@@ -172,6 +176,7 @@ function Popup({ loaded }: { loaded: Loaded }) {
   const [pagePower, setPagePower] = useState<PagePower | null>(null); // what the page itself uses (its Battery API differs from the popup's on http pages)
   const [batteryPower, setBatteryPower] = useState<PowerState>('unknown'); // the popup's own Battery API answer (missing in Brave and Firefox)
   const [status, setStatus] = useState<StatusBlock[]>([]);
+  const [support, setSupport] = useState<BrowserSupport>(ASSUME_SUPPORTED);
   const [saveMsg, setSaveMsg] = useState('');
   const [ready, setReady] = useState(false); // the first draw waits for the monitor and the companion's first answer
   // A checkbox the change handler refused stays as the user left it unless the component draws again.
@@ -312,10 +317,19 @@ function Popup({ loaded }: { loaded: Loaded }) {
     let timer: ReturnType<typeof setInterval> | undefined;
     let unmounted = false;
     void (async () => {
+      const probed = probeSupport().then(
+        (s) => {
+          if (!unmounted) setSupport(unlessSame(s));
+        },
+        () => undefined, // unknown: keep assuming it works, the Status section reports what fails
+      );
       // The companion's numbers decide what Auto shows, so have them before the first draw (a stalled background must not hold the popup up).
       if (loaded.companionAccess)
         await Promise.race([askCompanion(), new Promise((r) => setTimeout(r, COMPANION_FIRST_ANSWER_MS))]);
-      await updateDisplay();
+      await Promise.all([
+        updateDisplay(),
+        Promise.race([probed, new Promise((r) => setTimeout(r, SUPPORT_FIRST_ANSWER_MS))]),
+      ]);
       if (unmounted) return;
       setReady(true);
       void pollStatus();
@@ -433,6 +447,7 @@ function Popup({ loaded }: { loaded: Loaded }) {
     preset,
     presetNote: PRESET_NOTES[preset] ?? '',
     onBattery: onBattery(power.state),
+    support,
     status,
     power: powerLines(power, settings),
     saveMsg,

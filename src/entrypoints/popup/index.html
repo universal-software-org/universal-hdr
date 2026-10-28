@@ -221,6 +221,14 @@
       .dim[inert] > :not(.hint) {
         opacity: 0.45;
       }
+      /* A part this browser cannot run: the whole section fades further, all but the note saying why. */
+      section.unsupported > :not(#hdrUnsupported, #vsrUnsupported) {
+        opacity: 0.3;
+      }
+      section > *,
+      .dim > * {
+        transition: opacity 0.2s;
+      }
       .tabs {
         display: flex;
         gap: 4px;

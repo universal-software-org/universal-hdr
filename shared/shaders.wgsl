@@ -1540,21 +1540,21 @@ fn fs_ai_c12m2ra_l3(@builtin(position) pos: vec4<f32>) -> AiOut3 { return ai_hid
 @fragment
 fn fs_ai_c12m2ra_l4(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> { return ai_last_12(pos, 1011u, true, false); }
 
-// ---- shape c16m4: 16 channels, 4 ReLU layers; 3085 vec4 of weights ----
+// ---- shape c16m4ra: 16 channels, 4 ReLU layers, residual, all-ReLU, no skip; 3085 vec4 of weights ----
 @fragment
-fn fs_ai_c16m4_l0(@builtin(position) pos: vec4<f32>) -> AiOut4 { return ai_l0_16(pos, false); }
+fn fs_ai_c16m4ra_l0(@builtin(position) pos: vec4<f32>) -> AiOut4 { return ai_l0_16(pos, true); }
 @fragment
-fn fs_ai_c16m4_l1(@builtin(position) pos: vec4<f32>) -> AiOut4 { return ai_hidden_16(pos, 40u, true); }
+fn fs_ai_c16m4ra_l1(@builtin(position) pos: vec4<f32>) -> AiOut4 { return ai_hidden_16(pos, 40u, true); }
 @fragment
-fn fs_ai_c16m4_l2(@builtin(position) pos: vec4<f32>) -> AiOut4 { return ai_hidden_16(pos, 620u, true); }
+fn fs_ai_c16m4ra_l2(@builtin(position) pos: vec4<f32>) -> AiOut4 { return ai_hidden_16(pos, 620u, true); }
 @fragment
-fn fs_ai_c16m4_l3(@builtin(position) pos: vec4<f32>) -> AiOut4 { return ai_hidden_16(pos, 1200u, true); }
+fn fs_ai_c16m4ra_l3(@builtin(position) pos: vec4<f32>) -> AiOut4 { return ai_hidden_16(pos, 1200u, true); }
 @fragment
-fn fs_ai_c16m4_l4(@builtin(position) pos: vec4<f32>) -> AiOut4 { return ai_hidden_16(pos, 1780u, true); }
+fn fs_ai_c16m4ra_l4(@builtin(position) pos: vec4<f32>) -> AiOut4 { return ai_hidden_16(pos, 1780u, true); }
 @fragment
-fn fs_ai_c16m4_l5(@builtin(position) pos: vec4<f32>) -> AiOut4 { return ai_hidden_16(pos, 2360u, false); }
+fn fs_ai_c16m4ra_l5(@builtin(position) pos: vec4<f32>) -> AiOut4 { return ai_hidden_16(pos, 2360u, true); }
 @fragment
-fn fs_ai_c16m4_l6(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> { return ai_last_16(pos, 2940u, false, true); }
+fn fs_ai_c16m4ra_l6(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> { return ai_last_16(pos, 2940u, true, false); }
 
 // ---- MicroSR-1Pass: a kernel-predicting network in the upscale pass itself (entry point fs_easu_micro_<hid>) ----
 // 4x4 taps around EASU's base texel (row-major from base - 1): luma minus the mean of the 4 nearest, plus (phase - 0.5) = 18 inputs; hid -> hid ReLU;

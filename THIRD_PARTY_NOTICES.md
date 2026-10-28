@@ -2,35 +2,11 @@
 
 Universal HDR itself is under the Mozilla Public License 2.0 (`LICENSE`). It includes or derives from the following work, all under the MIT licence (Oklab: public domain or MIT).
 
-## ArtCNN (Artoriuz/ArtCNN)
+## Training data of the upscaler networks
 
-`shared/ai/artcnn-ds.bin` is ArtCNN C4F16 DS, converted from `ArtCNN_C4F16_DS.onnx` into the shader blob layout by
-`scripts/onnx-to-blob.py` (https://github.com/Artoriuz/ArtCNN). The shader sources of that repository also carry the header
-"Copyright (c) 2024 Joao Chrisostomo, Kacper Michajłow"; see `shared/ai/LICENSE-ArtCNN` for both notices.
-
-```
-MIT License
-
-Copyright (c) 2024 João Chrisóstomo
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-```
+`shared/ai/c1f8.bin`, `c2f12.bin`, `c4f16.bin` and `micro12.bin` were trained on frames of openly licensed works (public domain, CC0, CC BY) from
+Wikimedia Commons and on text set in openly licensed fonts (OFL, Bitstream Vera, Ubuntu Font Licence). The works, fonts, their authors and licences are
+listed in `shared/ai/TRAINING_DATA.md`. None of them is distributed with Universal HDR; only the trained weights are.
 
 ## AMD FidelityFX FSR 1
 

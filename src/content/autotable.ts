@@ -2,7 +2,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 // What Auto knows about each upscaler tier, in one table, and the rule that picks one (quality per watt). Pure, so it is unit-testable.
-// Adding a model: see "Adding a model" in shared/ai/README.md; the gains come from tiny-video-sr's run_scale_lite.sh.
+// Adding a model: see "Adding a model" in shared/ai/README.md; the gains come from tiny-video-sr's run_open_bench.sh.
 import modelList from '../../shared/ai/models.json';
 import type { PowerState } from '../shared/power';
 import type { GpuInfo } from '../shared/types';
@@ -22,7 +22,8 @@ export interface TierRow {
 }
 
 /**
- * Cheapest to dearest. Gains: tiny-video-sr run_scale_lite.sh (14 held-out clips plus text pages, mean over content types, compressed), see tiny-video-sr README.
+ * Cheapest to dearest. Gains: tiny-video-sr run_open_bench.sh (19 openly licensed held-out clips plus text pages, mean over content types, compressed),
+ * see shared/ai/TRAINING_DATA.md for the clips.
  */
 export const AUTO_TIERS: readonly TierRow[] = [
   {
@@ -41,9 +42,9 @@ export const AUTO_TIERS: readonly TierRow[] = [
     model: 'micro12',
     auto: true,
     gains: [
-      [1.4, 0.45],
-      [2, 0.24],
-      [3, 0.21],
+      [1.4, 0.69],
+      [2, 0.45],
+      [3, 0.31],
     ],
   },
   {
@@ -52,9 +53,9 @@ export const AUTO_TIERS: readonly TierRow[] = [
     model: 'c1f8',
     auto: true,
     gains: [
-      [1.4, 0.59],
-      [2, 0.23],
-      [3, 0.24],
+      [1.4, 0.91],
+      [2, 0.59],
+      [3, 0.41],
     ],
   },
   {
@@ -63,20 +64,20 @@ export const AUTO_TIERS: readonly TierRow[] = [
     model: 'c2f12',
     auto: true,
     gains: [
-      [1.4, 0.8],
-      [2, 0.41],
-      [3, 0.42],
+      [1.4, 1.15],
+      [2, 0.74],
+      [3, 0.53],
     ],
   },
   {
     tier: 'max',
     kind: 'ai',
-    model: 'artcnn-ds',
+    model: 'c4f16',
     auto: false,
     gains: [
-      [1.4, 0.94],
-      [2, 0.4],
-      [3, 0.58],
+      [1.4, 1.29],
+      [2, 0.79],
+      [3, 0.63],
     ],
   },
 ];

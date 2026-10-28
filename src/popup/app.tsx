@@ -39,7 +39,7 @@ const PRESET_NOTES: Record<string, string> = {
   medium:
     'A very small neural network. Light on the GPU and the battery; helps most on text, screen content and news at modest upscales.',
   high: 'About three times the work of Medium: a clear step up on text, screen content and clean footage.',
-  max: 'The largest network (ArtCNN, the sharpening version). Best quality on text, screen content and modest upscales, but the heaviest: it may stutter on weaker GPUs.',
+  max: 'The largest network. Best quality on text, screen content and modest upscales, but the heaviest: it may stutter on weaker GPUs.',
 };
 const POWER_NOTES: Record<string, string> = {
   auto: 'Detected for you: from the companion app if it is connected, otherwise from the browser. On battery the battery options apply (Run on battery below, and the ones in the HDR and Super Resolution sections).',

@@ -47,22 +47,23 @@ from before this existed cannot be taken over, so already-open pages that still 
 
 The popup's "Upscaler" dropdown is a preset: **Auto** (default), **Low**, **Lite**, **Medium**, **High**, **Max**. Low is plain EASU (no AI). Lite is a tiny one-pass network that replaces EASU itself
 (`fs_easu_micro_12`). Medium, High and Max run a small neural net on the luma channel before the normal upscale (`src/content/ai.ts`, passes `fs_ai_*` / `fs_easu_ai` in `shared/shaders.wgsl`).
-The AI presets only run when the picture is scaled up by more than 1.3x and fall back to EASU while their pipelines build. Preset -> model is `presets` and `micro` in `shared/ai/models.json`:
+The AI presets only run when the picture is scaled up by more than 1.3x and fall back to EASU while their pipelines build. Preset -> model is `presets` and `micro` in `shared/ai/models.json`; the architectures are described in [`shared/ai/README.md`](../shared/ai/README.md):
 
-| Preset | Model       | Cost vs Max                      | Passes            | Expected gain over Low at 1.4x | at 2x         | at 3x         |
-| ------ | ----------- | -------------------------------- | ----------------- | ------------------------------ | ------------- | ------------- |
-| Low    | none (EASU) | about 0                          | 1                 | 0                              | 0             | 0             |
-| Lite   | MicroSR-12  | 9% at 1.4x, 18% at 2x, 41% at 3x | 1 (replaces EASU) | +0.45 / +1.07                  | +0.24 / +0.65 | +0.21 / +0.58 |
-| Medium | R-C1F8      | 12%                              | 4                 | +0.59 / +1.25                  | +0.23 / +0.62 | +0.24 / +0.66 |
-| High   | R-C2F12     | 36%                              | 5                 | +0.80 / +1.65                  | +0.41 / +0.99 | +0.42 / +1.09 |
-| Max    | ArtCNN DS   | 100%                             | 7                 | +0.94 / +1.87                  | +0.40 / +0.75 | +0.58 / +1.50 |
+| Preset | Model                     | Cost vs Max                      | Passes            | Expected gain over Low at 1.4x | at 2x         | at 3x         |
+| ------ | ------------------------- | -------------------------------- | ----------------- | ------------------------------ | ------------- | ------------- |
+| Low    | none (EASU)               | about 0                          | 1                 | 0                              | 0             | 0             |
+| Lite   | TVSR-Lite (MicroSR-1Pass) | 9% at 1.4x, 18% at 2x, 41% at 3x | 1 (replaces EASU) | +0.69 / +1.48                  | +0.45 / +0.97 | +0.31 / +0.69 |
+| Medium | TVSR-Medium (R-C1F8)      | 12%                              | 4                 | +0.91 / +2.01                  | +0.59 / +1.25 | +0.41 / +0.93 |
+| High   | TVSR-High (R-C2F12)       | 36%                              | 5                 | +1.15 / +2.33                  | +0.74 / +1.44 | +0.53 / +1.11 |
+| Max    | TVSR-Max (R-C4F16)        | 100%                             | 7                 | +1.29 / +2.57                  | +0.79 / +1.51 | +0.63 / +1.31 |
 
-Gain is luma PSNR in dB after a real x264 encode, mean over 14 held-out clips plus text pages, as _compressed (CRF 28; text CRF 23) / clean (CRF 14)_; under about 0.2 dB
-is noise. It is much larger on text and screen recordings and about zero on compressed live action. Lite's cost grows with the square of the scale; the networks run on the source.
+Gain is luma PSNR in dB after a real x264 encode, mean over content types of 19 openly licensed held-out clips plus text pages (the Wikimedia Commons clips under "Benchmark only" in
+[`shared/ai/TRAINING_DATA.md`](../shared/ai/TRAINING_DATA.md)), as _compressed (CRF 28; text CRF 23) / clean (CRF 14)_; under about 0.2 dB
+is noise. It is much larger on text and screen recordings and 0 to 0.4 dB on compressed animation, anime and live action. Lite's cost grows with the square of the scale; the networks run on the source.
 
 **Auto** (`resolvePreset` in `src/content/aimath.ts`, `pickTier` in `src/content/autotable.ts`) runs plain EASU at 1.3x or less and otherwise picks the tier with the best dB per extra
-GPU work: up to High plugged in, up to Lite on an integrated GPU (it shares a laptop's heat budget), never Max. On battery or unknown power the upscaler is plain EASU
-(see [`power.md`](power.md#knowing-whether-the-machine-is-on-battery)). The popup's Upscaler line says what Auto chose and why; `node scripts/auto-map.mjs` prints its picks. It does not
+GPU work: up to High plugged in, never Max. On battery, with unknown power or on an integrated GPU (it shares a laptop's heat budget) it goes up to Lite and asks five times as much gain per
+watt: Lite for most videos up to 1080p30, plain EASU at 3x and for 60 fps at 2x or more (see [`power.md`](power.md#knowing-whether-the-machine-is-on-battery)). The popup's Upscaler line says what Auto chose and why; `node scripts/auto-map.mjs` prints its picks. It does not
 yet step down for a GPU that cannot keep up.
 
 To add a model, follow "Adding a model" in `shared/ai/README.md` (naming and layer layout are there too); the EASU and RCAS passes are ports of AMD FidelityFX FSR 1.

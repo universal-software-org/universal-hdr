@@ -3,12 +3,12 @@
   "presets": {
     "medium": "c1f8",
     "high": "c2f12",
-    "max": "artcnn-ds"
+    "max": "c4f16"
   },
   "models": [
     {
       "id": "c1f8",
-      "name": "R-C1F8",
+      "name": "TVSR-Medium",
       "file": "c1f8.bin",
       "ch": 8,
       "mid": 1,
@@ -17,7 +17,7 @@
     },
     {
       "id": "c2f12",
-      "name": "R-C2F12",
+      "name": "TVSR-High",
       "file": "c2f12.bin",
       "ch": 12,
       "mid": 2,
@@ -25,18 +25,19 @@
       "allRelu": true
     },
     {
-      "id": "artcnn-ds",
-      "name": "ArtCNN DS",
-      "file": "artcnn-ds.bin",
+      "id": "c4f16",
+      "name": "TVSR-Max",
+      "file": "c4f16.bin",
       "ch": 16,
       "mid": 4,
-      "residual": false
+      "residual": true,
+      "allRelu": true
     }
   ],
   "micro": [
     {
       "id": "micro12",
-      "name": "MicroSR-12",
+      "name": "TVSR-Lite",
       "file": "micro12.bin",
       "hid": 12
     }

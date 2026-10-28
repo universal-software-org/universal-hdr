@@ -494,8 +494,7 @@ function AboutTab({ m }: { m: PopupModel }) {
           </a>
         </p>
         <p class="hint" style={{ marginTop: 0 }}>
-          Mozilla Public License 2.0. Includes AMD FidelityFX FSR 1 (MIT) and ArtCNN by Artoriuz (MIT); see
-          THIRD_PARTY_NOTICES in the source.
+          Mozilla Public License 2.0. Includes AMD FidelityFX FSR 1 (MIT); see THIRD_PARTY_NOTICES in the source.
         </p>
       </section>
     </div>

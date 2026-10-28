@@ -44,7 +44,7 @@ export const PRESET_MODELS: Readonly<Record<'medium' | 'high' | 'max', string>> 
 export const MICRO_MODEL: MicroModel = modelList.micro[0]!;
 /** Size of the weights uniform array in the shader (the largest blob); smaller blobs are padded. Must match shared/shaders.wgsl. */
 export const AI_MAX_VEC4S = 3085;
-/** The network doubles the luma, so it only runs when the picture is scaled up clearly (same 1.3x as mpv's ArtCNN shaders). */
+/** The network doubles the luma, so it only runs when the picture is scaled up clearly (the same 1.3x mpv's upscaler shaders use). */
 export const AI_MIN_SCALE = 1.3;
 
 /** The model with this id, or the default one for an unknown id (e.g. a setting saved by a newer version). */
@@ -91,7 +91,8 @@ function decodeFloats(b64: string, vec4s: number, what: string): Float32Array {
 }
 
 // --- Auto preset ----------------------------------------------------------------------------------------------------------------
-// Tiers: Low = plain EASU (no AI), Lite = MicroSR in the upscale pass, Medium = R-C1F8 (4 passes), High = R-C2F12 (5 passes), Max = ArtCNN (7 passes).
+// Tiers: Low = plain EASU (no AI), Lite = TVSR-Lite (MicroSR-1Pass) in the upscale pass, Medium = TVSR-Medium (R-C1F8, 4 passes), High = TVSR-High (R-C2F12, 5 passes),
+// Max = TVSR-Max (R-C4F16, 7 passes).
 // Auto never picks Max. Which one it picks is decided by the table and the rule in autotable.ts (quality per watt, gated by power state).
 
 export interface PresetInputs {

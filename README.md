@@ -52,8 +52,8 @@ Frames: _Sintel_, _Big Buck Bunny_ and _Tears of Steel_ are (c) Blender Foundati
 
 The Upscaler preset in the popup: **Auto** (default) picks a level per video by upscale factor, video size and power; **Low** is plain EASU (FSR 1, no AI);
 **Lite**, **Medium**, **High** and **Max** are small neural networks of increasing quality and GPU cost. They help most on text, screen recordings and news-like
-footage, and run only when the picture is scaled up by more than 1.3x. On battery the upscaler is plain EASU. Side-by-side crops are in the
-[tiny-video-sr comparison](https://github.com/ke-d/tiny-video-sr#comparison); models, measured gains and how Auto decides are in
+footage, and run only when the picture is scaled up by more than 1.3x. On battery Auto uses Lite or plain EASU. The networks (TVSR-Lite, -Medium, -High
+and -Max) were trained only on openly licensed works ([`shared/ai/TRAINING_DATA.md`](shared/ai/TRAINING_DATA.md)); models, measured gains and how Auto decides are in
 [`docs/development.md`](docs/development.md#ai-upscaler).
 
 ## Firefox (upscaler only)
@@ -71,8 +71,8 @@ Layout, the shader workflow, the upscaler internals, the measurement tools and p
 ## License
 
 Universal HDR is licensed under the [Mozilla Public License 2.0](LICENSE). That covers the extension source, the shaders in
-`shared/` and the AI upscaler weights `shared/ai/c1f8.bin`, `shared/ai/c2f12.bin` and `shared/ai/micro12.bin`. Third-party components keep their own
-licenses, see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) (ArtCNN, AMD FidelityFX FSR 1, Preact, WXT and others).
+`shared/` and the AI upscaler weights in `shared/ai/` (`c1f8.bin`, `c2f12.bin`, `c4f16.bin`, `micro12.bin`). Third-party components keep their own
+licenses, see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) (AMD FidelityFX FSR 1, Preact, WXT and others).
 
 ## Trademarks
 

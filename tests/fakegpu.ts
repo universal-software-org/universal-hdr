@@ -50,6 +50,9 @@ export interface FakeDevice {
   /** importExternalTexture calls; set `importError` to make the next ones throw. */
   imports: number;
   importError: Error | null;
+  /** While set, submitted work stays unfinished (onSubmittedWorkDone pends); `finishWork` completes all of it. */
+  holdWork: boolean;
+  finishWork: () => void;
   /** Makes `device.lost` resolve. */
   lose: (message?: string) => void;
   /** Makes the next create* of this kind throw. */
@@ -69,6 +72,9 @@ const hasEntryPoint = (code: string, name: string): boolean => new RegExp(`\\bfn
 export function fakeDevice(): FakeDevice {
   let lose!: (info: GPUDeviceLostInfo) => void;
   const lost = new Promise<GPUDeviceLostInfo>((r) => (lose = r));
+  const held: (() => void)[] = [];
+  // oxlint-disable-next-line unicorn/no-thenable -- a promise-like that calls back at once
+  const syncDone = { then: (done: () => void) => (done(), undefined) };
   const fd: FakeDevice = {
     device: null as unknown as GPUDevice,
     objects: [],
@@ -76,6 +82,8 @@ export function fakeDevice(): FakeDevice {
     writes: [],
     imports: 0,
     importError: null,
+    holdWork: false,
+    finishWork: () => held.splice(0).forEach((resolve) => resolve()),
     lose: (message = 'lost') => lose({ reason: 'unknown', message } as GPUDeviceLostInfo),
     failNext: {},
     live: () => fd.objects.filter((o) => !o.destroyed),
@@ -201,6 +209,8 @@ export function fakeDevice(): FakeDevice {
       submit: (cmds: EncodedPass[][]) => {
         for (const c of cmds) fd.frames.push(c);
       },
+      // Finished work is reported at once (a thenable that calls back synchronously), so tests that draw frame after frame are never throttled.
+      onSubmittedWorkDone: () => (fd.holdWork ? new Promise<void>((resolve) => held.push(resolve)) : syncDone),
     },
   };
   fd.device = device as unknown as GPUDevice;

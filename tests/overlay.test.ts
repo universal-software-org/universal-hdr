@@ -313,6 +313,19 @@ describe('frames', () => {
     expect(lastFrame()).toEqual(['easu', 'final']); // the tone LUT is built once
   });
 
+  it('drops frames while the GPU has two unfinished, and draws again once it catches up', async () => {
+    const { ov, v } = await startOverlay();
+    fd.holdWork = true;
+    const before = fd.frames.length;
+    for (let i = 0; i < 5; i++) v.frame();
+    expect(fd.frames.length).toBe(before + 2);
+    fd.finishWork();
+    await Promise.resolve();
+    v.frame();
+    expect(fd.frames.length).toBe(before + 3);
+    expect(ov.destroyed).toBe(false);
+  });
+
   it('runs clean-up into alternating textures, and frees them when it is turned off', async () => {
     setStoredSettings({ preset: 'low', powerSource: 'plugged', cleanup: 0.5, adaptive: 0 });
     const { ov, v } = await startOverlay();

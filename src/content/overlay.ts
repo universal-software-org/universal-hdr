@@ -36,6 +36,8 @@ import type { Layout } from './uniforms';
 const CLEAR_BLACK = { r: 0, g: 0, b: 0, a: 1 };
 /** Frames in a row whose video frame could not be imported (Chromium's player had none to hand out) before giving up. */
 const MAX_MISSED_IMPORTS = 120;
+/** Frames submitted and not yet finished by the GPU that hold the next one back: a GPU slower than the video drops frames instead of queueing them. */
+const MAX_FRAMES_IN_FLIGHT = 2;
 /** A second device loss within this long destroys the overlay (a GPU that keeps failing); a later one is recovered from like the first. */
 export const DEVICE_LOSS_WINDOW_MS = 60_000;
 
@@ -87,6 +89,8 @@ export class Overlay {
   private ctx: GPUCanvasContext | null = null;
   /** The GPU objects of this overlay on the current device (null before the first init and after a device loss or destroy). */
   private res: FrameResources | null = null;
+  /** Submitted frames the GPU has not finished (see MAX_FRAMES_IN_FLIGHT); zeroed when the device is replaced. */
+  private inFlight = 0;
   private readonly uniforms = new Float32Array(UNIFORM_FLOATS);
   private readonly hist = new FrameHistory();
   private lastScale = 0;
@@ -443,6 +447,7 @@ export class Overlay {
     }
     this.res?.destroy(); // a no-op on the lost device, but it leaves nothing behind that refers to it
     this.res = null;
+    this.inFlight = 0;
     this.initGPU().then(
       () => {
         if (this.destroyed) return;
@@ -675,6 +680,9 @@ export class Overlay {
       return;
     }
 
+    // The GPU is behind: this frame is dropped, and what the last drawn frame left behind (previous frame, network output) still holds.
+    if (this.inFlight >= MAX_FRAMES_IN_FLIGHT) return;
+
     const g = res.g;
     const device = g.device;
     const L = this.layout;
@@ -753,6 +761,7 @@ export class Overlay {
     timer?.resolve(encoder);
     const probed = res.probe?.copy(encoder, canvasTexture, L) ?? false;
     device.queue.submit([encoder.finish()]);
+    this.trackSubmitted(device);
     timer?.read(cleanActive);
     if (probed) res.probe?.read();
 
@@ -769,6 +778,14 @@ export class Overlay {
     this.hist.statsRan = adaptActive;
     this.hist.aiRan = up.kind === 'ai';
     this.hist.microRan = up.kind === 'micro';
+  }
+
+  private trackSubmitted(device: GPUDevice): void {
+    this.inFlight += 1;
+    const done = (): void => {
+      if (this.res?.g.device === device) this.inFlight = Math.max(0, this.inFlight - 1);
+    };
+    device.queue.onSubmittedWorkDone().then(done, done);
   }
 
   /**

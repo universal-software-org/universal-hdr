@@ -32,7 +32,7 @@ Enhance HTML5 video playback with SDR-to-HDR tone mapping and super resolution.
 ## Data usage disclosures
 
 Collects no user data of any category. Certify: not sold, not used for unrelated purposes, not used for creditworthiness.
-Privacy policy URL: https://github.com/ke-d/universal-hdr/blob/main/PRIVACY.md
+Privacy policy URL: https://github.com/universal-software-org/universal-hdr/blob/main/PRIVACY.md
 
 ## Assets
 

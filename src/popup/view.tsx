@@ -496,12 +496,12 @@ function AboutTab({ m }: { m: PopupModel }) {
       <section>
         <h2>Links and licences</h2>
         <p style={{ margin: '0 0 6px' }}>
-          <a href="https://github.com/ke-d/universal-hdr" target="_blank" rel="noopener noreferrer">
+          <a href="https://github.com/universal-software-org/universal-hdr" target="_blank" rel="noopener noreferrer">
             Source code and issues
           </a>
           {' · '}
           <a
-            href="https://github.com/ke-d/universal-hdr/blob/main/PRIVACY.md"
+            href="https://github.com/universal-software-org/universal-hdr/blob/main/PRIVACY.md"
             target="_blank"
             rel="noopener noreferrer"
           >

@@ -1,0 +1,51 @@
+name: Release
+
+# On a v* tag: builds the store packages (Chrome, Firefox and the Firefox sources
+# zip) and the sideload package, and attaches them to a GitHub release for the tag
+# (a prerelease when the tag has a `-`, e.g. v1.1.0-rc.1).
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      # The tag must name the version in package.json (which WXT puts in the manifest).
+      - name: Version
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          version=$(node -p "require('./package.json').version")
+          echo "tag $tag, package.json $version"
+          if [ "$version" != "${tag%%-*}" ]; then
+            echo "::error::tag $GITHUB_REF_NAME doesn't match the version in package.json ($version)"
+            exit 1
+          fi
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      # The sideload build zips under the same name as the store one, so it is renamed before that is built.
+      - name: Package
+        run: |
+          npm run package:sideload
+          for f in .output/*-chrome.zip; do mv "$f" "${f%-chrome.zip}-chrome-sideload.zip"; done
+          npm run package
+          npm run package:firefox
+          ls -l .output/*.zip
+      - run: cd .output && sha256sum *.zip > SHA256SUMS && cat SHA256SUMS
+      - uses: softprops/action-gh-release@v3
+        with:
+          files: |
+            .output/*.zip
+            .output/SHA256SUMS
+          generate_release_notes: true
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          fail_on_unmatched_files: true

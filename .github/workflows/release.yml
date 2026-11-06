@@ -1,7 +1,7 @@
 name: Release
 
-# On a v* tag: builds the store packages (Chrome, Firefox and the Firefox sources
-# zip) and the sideload package, and attaches them to a GitHub release for the tag
+# On a v* tag: builds the store packages (Chrome, the Firefox .xpi and the Firefox
+# sources zip) and the sideload package, and attaches them to a GitHub release for the tag
 # (a prerelease when the tag has a `-`, e.g. v1.1.0-rc.1).
 on:
   push:
@@ -39,12 +39,15 @@ jobs:
           for f in .output/*-chrome.zip; do mv "$f" "${f%-chrome.zip}-chrome-sideload.zip"; done
           npm run package
           npm run package:firefox
-          ls -l .output/*.zip
-      - run: cd .output && sha256sum *.zip > SHA256SUMS && cat SHA256SUMS
+          # The Firefox package is an .xpi (a zip by another name).
+          for f in .output/*-firefox.zip; do mv "$f" "${f%.zip}.xpi"; done
+          ls -l .output/*.zip .output/*.xpi
+      - run: cd .output && sha256sum *.zip *.xpi > SHA256SUMS && cat SHA256SUMS
       - uses: softprops/action-gh-release@v3
         with:
           files: |
             .output/*.zip
+            .output/*.xpi
             .output/SHA256SUMS
           generate_release_notes: true
           prerelease: ${{ contains(github.ref_name, '-') }}

@@ -186,7 +186,7 @@ function Popup({ loaded }: { loaded: Loaded }) {
   const latest = useRef({ settings, display });
   latest.current = { settings, display };
 
-  // --- persistence ---------------------------------------------------------------
+  // persistence
   // `written`: the settings as last written (or loaded), to tell which keys this popup has changed since.
   const save = useRef({
     last: 0,
@@ -219,7 +219,7 @@ function Popup({ loaded }: { loaded: Loaded }) {
   const setValue = (key: ProfileKey | 'enabled', v: unknown): void =>
     update((s) => setV(s, latest.current.display, key, v));
 
-  // --- browser side ----------------------------------------------------------------
+  // browser side
   const updateDisplay = async (): Promise<DisplayRef | null> => {
     let next: DisplayRef | null = null;
     try {
@@ -362,7 +362,7 @@ function Popup({ loaded }: { loaded: Loaded }) {
     if (d) update((s) => setProfileEnabled(s, d, true));
   };
 
-  // --- what is shown -------------------------------------------------------------
+  // what is shown
   const getValue = <K extends keyof Settings>(key: K): Settings[K] => getV(settings, display, key);
   /** Peak and SDR white from the companion app while 'Auto' is chosen and the monitor reports HDR, else null. */
   const autoValues = (): { peakNits: number; paperWhite: number } | null => {

@@ -22,7 +22,6 @@ export class FramePump {
     private readonly wanted: () => boolean,
   ) {}
 
-  /** Whether a callback is currently registered. */
   get pending(): boolean {
     return this.id !== 0;
   }

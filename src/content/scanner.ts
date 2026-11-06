@@ -4,7 +4,7 @@
 import { Overlay } from './overlay';
 import { MIN_H, MIN_W, failedVideos, isActive, overlayByVideo, overlays } from './state';
 
-// --- Video detection ---------------------------------------------------------------
+// Video detection
 
 function eligible(video: HTMLVideoElement): boolean {
   if (!video.isConnected) return false;
@@ -195,7 +195,7 @@ function within(pane: Element, node: Node): boolean {
   return false;
 }
 
-// --- Settings sync -----------------------------------------------------------------
+// Settings sync
 
 /** Whether the extension was on for this page at the last applyAllSettings. */
 let wasActive = false;

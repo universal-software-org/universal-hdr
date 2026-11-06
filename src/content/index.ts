@@ -45,7 +45,7 @@ declare global {
   var __uhdrRunning: (() => boolean) | undefined;
 }
 
-// --- Lifecycle ------------------------------------------------------------------------------------------------------------------
+// Lifecycle
 // After the extension is updated or reloaded, the copy already running in a page is orphaned (its chrome.* calls throw) and Chrome does not inject
 // the new one into open pages; the background worker does that (src/background/reinject.ts). Such a re-injected copy announces itself with an event
 // on the window (the DOM is shared between copies even if their JS worlds are not), and every older copy whose extension is gone then removes its

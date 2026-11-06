@@ -86,7 +86,7 @@ export class CanvasPlacement {
       for (const [name, value] of props) s.setProperty(name, value, 'important');
     }
     // the video's own transform: compared rects would be transformed
-    if ((!unchanged || remeasure) && (!cs.transform || cs.transform === 'none')) this.correctOffset(insetX, insetY); // the video's own transform: compared rects would be transformed
+    if ((!unchanged || remeasure) && (!cs.transform || cs.transform === 'none')) this.correctOffset(insetX, insetY);
   }
 
   /**

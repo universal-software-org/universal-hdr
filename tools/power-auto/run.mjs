@@ -72,13 +72,13 @@ const profile = `${winTemp}\\uhdr-power-profile`;
 const extWin = `${winTemp}\\uhdr-power-ext`;
 const extWsl = path.join(wslTemp, 'uhdr-power-ext');
 
-// 1. The extension, copied somewhere Windows Chrome can read.
+// The extension, copied somewhere Windows Chrome can read.
 const extSrc = arg('ext', '') ? path.resolve(arg('ext', '')) : path.join(root, '.output/chrome-mv3'); // --ext: an already built extension folder (e.g. an older build to compare)
 if (!arg('ext', '')) execFileSync('npx', ['wxt', 'build'], { cwd: root, stdio: 'inherit' });
 fs.rmSync(extWsl, { recursive: true, force: true });
 fs.cpSync(extSrc, extWsl, { recursive: true });
 
-// 2. The clip (served over http: content scripts do not run on file:// without a switch the user has not set).
+// The clip (served over http: content scripts do not run on file:// without a switch the user has not set).
 let clip = arg('clip', '');
 if (!clip) {
   clip = path.join(os.tmpdir(), 'uhdr-power-clip-1080p30.mp4');
@@ -132,7 +132,7 @@ const server = http
   })
   .listen(HTTP_PORT, '0.0.0.0');
 
-// 3. One Chrome, throwaway profile, extension loaded, DevTools port open (WSL mirrored networking: localhost is shared).
+// One Chrome, throwaway profile, extension loaded, DevTools port open (WSL mirrored networking: localhost is shared).
 const child = spawn(
   chrome,
   [

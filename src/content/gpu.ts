@@ -47,9 +47,8 @@ export interface GpuState {
   toneLutPipeline: GPUComputePipeline;
 }
 
-// GPU singleton (one per frame)
 let gpuPromise: Promise<GpuState> | null = null;
-let gpuState: GpuState | null = null; // resolved singleton
+let gpuState: GpuState | null = null;
 let generation = 0; // bumped by releaseGPU: a device still being set up then is not kept
 /** Devices whose `lost` has resolved: one lost while the pipelines were still being built must not become the singleton. */
 const lostDevices = new WeakSet<GPUDevice>();

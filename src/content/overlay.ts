@@ -160,7 +160,7 @@ export class Overlay {
     this.placement = new CanvasPlacement(video, this.canvas, this.hider);
   }
 
-  // --- lifecycle ---------------------------------------------------------
+  // lifecycle
 
   async start(): Promise<void> {
     const video = this.video;
@@ -485,7 +485,7 @@ export class Overlay {
     }
   }
 
-  // --- layout ------------------------------------------------------------
+  // layout
 
   updateLayout(): void {
     const cs = getComputedStyle(this.video);
@@ -534,7 +534,7 @@ export class Overlay {
     this.renderOnce();
   }
 
-  // --- rendering ---------------------------------------------------------
+  // rendering
 
   /**
    * (Re-)registers the per-frame callback. A site that swaps the video's source (YouTube moving to the next video in the same tab) can leave the
@@ -545,7 +545,6 @@ export class Overlay {
     this.pump.arm();
   }
 
-  /** The source changed (a new video loads into this element): start from clean per-video state and make sure frames keep coming. */
   /**
    * Playback (re)started: after a pause or a stall only the frame callback needs re-arming (the history and the adaptive stats carry on), but
    * a stream switched inside the element without a load (MSE: an ad, then the programme) is a new source.
@@ -566,6 +565,7 @@ export class Overlay {
     return `${v.currentSrc}|${v.videoWidth}x${v.videoHeight}`;
   }
 
+  /** The source changed (a new video loads into this element): start from clean per-video state and make sure frames keep coming. */
   onSourceChange = (): void => {
     if (this.destroyed || this.starting) return;
     this.source.reset(); // look at the new source's colour space on its first frame

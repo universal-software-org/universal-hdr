@@ -139,7 +139,7 @@ export function viaLut(S, t, n, col) {
   return S.hdr ? out : out.map((v) => Math.min(v, 1));
 }
 
-// ---- report -------------------------------------------------------------------------------------------------------------------------
+// report
 if (import.meta.url === `file://${process.argv[1]}`) {
   let seed = 12345;
   const rnd = () => (seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296;

@@ -17,14 +17,12 @@ const CLEAR_BLACK = { r: 0, g: 0, b: 0, a: 1 };
 /** Device-wide AI resources for one network shape, created lazily the first time a model of that shape is wanted. */
 export interface AiGpu {
   shape: string;
-  /** Vec4 groups per feature map (2 or 4). */
   groups: number;
   layoutL0: GPUBindGroupLayout;
   layoutHidden: GPUBindGroupLayout;
   layoutLast: GPUBindGroupLayout;
   layoutResample: GPUBindGroupLayout;
   weights: GPUBuffer;
-  /** Id of the model whose weights are in `weights`. */
   loaded: string;
   l0: GPURenderPipeline;
   hidden: GPURenderPipeline[]; // L1 .. L(mid + 1)

@@ -102,7 +102,7 @@ type Id = string | number | null | undefined;
 export function mergeSettings(raw: unknown): Settings {
   const stored = (raw && typeof raw === 'object' ? raw : {}) as Partial<Record<keyof Settings, unknown>>;
   const s: Settings = { ...DEFAULTS, disabledSites: [], profiles: {} }; // only known keys: anything else stored is dropped
-  const fields = s as unknown as Record<string, unknown>; // keyed writes across heterogeneous fields
+  const fields = s as unknown as Record<string, unknown>;
   for (const k of Object.keys(DEFAULTS) as (keyof Settings)[]) {
     if (k === 'disabledSites' || k === 'profiles') continue;
     const v = validValue(k, stored[k]);
@@ -145,7 +145,7 @@ export function resolveSettings(raw: unknown, displayId: Id): { settings: Settin
   return { settings: out, profileActive: true };
 }
 
-// --- popup-side profile editing (operates on the stored settings object) -----------------
+// popup-side profile editing (operates on the stored settings object)
 
 /** UI label for a monitor: its name (or 'Display <id>') plus 'primary' when known. */
 export function displayLabel(d: DisplayRef): string {
@@ -153,7 +153,6 @@ export function displayLabel(d: DisplayRef): string {
   return d.detail ? `${name} (${d.detail})` : name;
 }
 
-/** Saved profiles as [id, profile] pairs, ordered by id. */
 export function listProfiles(s: Settings): [string, Profile][] {
   return Object.entries(s.profiles)
     .filter((e): e is [string, Profile] => !!e[1] && typeof e[1] === 'object')
@@ -190,7 +189,7 @@ export function setValue(s: Settings, display: DisplayRef | null, key: ProfileKe
   if (key === 'enabled') s.enabled = v as boolean;
   else {
     const target = isProfileActive(s, display) ? (currentProfile(s, display) as Profile).values : s;
-    (target as unknown as Record<string, unknown>)[key] = v; // keyed write across heterogeneous fields
+    (target as unknown as Record<string, unknown>)[key] = v;
   }
 }
 

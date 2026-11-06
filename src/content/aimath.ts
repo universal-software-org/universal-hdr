@@ -90,7 +90,7 @@ function decodeFloats(b64: string, vec4s: number, what: string): Float32Array {
   return out;
 }
 
-// --- Auto preset ----------------------------------------------------------------------------------------------------------------
+// Auto preset
 // Tiers: Low = plain EASU (no AI), Lite = TVSR-Lite (MicroSR-1Pass) in the upscale pass, Medium = TVSR-Medium (R-C1F8, 4 passes), High = TVSR-High (R-C2F12, 5 passes),
 // Max = TVSR-Max (R-C4F16, 7 passes).
 // Auto never picks Max. Which one it picks is decided by the table and the rule in autotable.ts (quality per watt, gated by power state).

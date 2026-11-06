@@ -42,7 +42,6 @@ export type ProfileKey = (typeof PROFILE_KEYS)[number];
 
 export type ProfileValues = Partial<Pick<Settings, ProfileKey>>;
 
-/** Per-monitor override: { name, enabled, values }. */
 export interface Profile {
   name: string;
   enabled: boolean;

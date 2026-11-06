@@ -6,15 +6,13 @@
 // clean-up pass, the span between it and the final pass (upscale + analysis) and the final pass is logged. Chrome rounds timestamps to 100 us
 // unless it runs with --enable-webgpu-developer-features, so use that flag for sub-millisecond stages.
 
+import { localFlag } from './flags';
+
 const SLOTS = 4; // clean begin / end, final begin / end
 const REPORT_EVERY = 120;
 
 export function timingRequested(): boolean {
-  try {
-    return localStorage.getItem('uhdr-timing') !== null;
-  } catch {
-    return false;
-  }
+  return localFlag('uhdr-timing');
 }
 
 export class GpuTimer {

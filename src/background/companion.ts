@@ -48,10 +48,14 @@ export class Companion {
   /** When the first message of the current connection arrived. */
   private upSince: number | null = null;
 
-  constructor(private io: CompanionIo) {}
+  private readonly schedule: (fn: () => void, ms: number) => Timer;
+  private readonly cancel: (t: Timer) => void;
+  private readonly clock: () => number;
 
-  private clock(): number {
-    return this.io.now ? this.io.now() : Date.now();
+  constructor(private io: CompanionIo) {
+    this.schedule = io.schedule?.bind(io) ?? ((fn, ms) => setTimeout(fn, ms));
+    this.cancel = io.cancel?.bind(io) ?? ((t) => clearTimeout(t));
+    this.clock = io.now?.bind(io) ?? (() => Date.now());
   }
 
   start(): void {
@@ -60,10 +64,7 @@ export class Companion {
   }
 
   stop(): void {
-    if (this.timer !== undefined) {
-      if (this.io.cancel) this.io.cancel(this.timer);
-      else clearTimeout(this.timer);
-    }
+    if (this.timer !== undefined) this.cancel(this.timer);
     this.timer = undefined;
     const port = this.port;
     this.port = null;
@@ -113,9 +114,7 @@ export class Companion {
 
   private retry(status: CompanionStatus): void {
     this.set(status, null); // a dead host's last answer is stale
-    this.timer = this.io.schedule
-      ? this.io.schedule(() => this.open(), this.delay)
-      : setTimeout(() => this.open(), this.delay);
+    this.timer = this.schedule(() => this.open(), this.delay);
     this.delay = Math.min(this.delay * 2, RETRY_MAX_MS);
   }
 

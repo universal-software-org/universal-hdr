@@ -3,6 +3,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 // The GPU objects one overlay owns on one device. They are created together and freed together (`destroy`), so a new buffer or
 // texture only has to be added here, and a lost device is handled by dropping the whole object.
+import { B } from './bindings';
 import { AiTextures } from './ai';
 import type { GpuState } from './gpu';
 import { PixelProbe } from './probe';
@@ -117,8 +118,8 @@ export class FrameResources {
         label: 'uhdr-tonelut-bg',
         layout: this.g.layoutToneLut,
         entries: [
-          { binding: 0, resource: { buffer: this.uniformBuffer } },
-          { binding: 11, resource: view },
+          { binding: B.UNIFORMS, resource: { buffer: this.uniformBuffer } },
+          { binding: B.AI_IN, resource: view },
         ],
       });
       this.toneLut = { texture, view, bindGroup };
@@ -148,21 +149,21 @@ export class FrameResources {
         label: 'uhdr-final-bg',
         layout: this.g.layoutFinal,
         entries: [
-          { binding: 0, resource: { buffer: this.uniformBuffer } },
-          { binding: 1, resource: this.g.sampler },
-          { binding: 3, resource: view },
-          { binding: 4, resource: { buffer: this.statsBuffer } },
-          { binding: 10, resource: this.ensureToneLut().view },
+          { binding: B.UNIFORMS, resource: { buffer: this.uniformBuffer } },
+          { binding: B.SAMPLER, resource: this.g.sampler },
+          { binding: B.MID, resource: view },
+          { binding: B.STATS, resource: { buffer: this.statsBuffer } },
+          { binding: B.TONE_LUT, resource: this.ensureToneLut().view },
         ],
       });
       const bindGroupCompute = device.createBindGroup({
         label: 'uhdr-compute-bg',
         layout: this.g.layoutCompute,
         entries: [
-          { binding: 0, resource: { buffer: this.uniformBuffer } },
-          { binding: 3, resource: view },
-          { binding: 7, resource: { buffer: this.histBuffer } },
-          { binding: 8, resource: { buffer: this.statsBuffer } },
+          { binding: B.UNIFORMS, resource: { buffer: this.uniformBuffer } },
+          { binding: B.MID, resource: view },
+          { binding: B.HIST, resource: { buffer: this.histBuffer } },
+          { binding: B.STATS_RW, resource: { buffer: this.statsBuffer } },
         ],
       });
       this.mid = { w, h, texture, view, bindGroupFinal, bindGroupCompute };

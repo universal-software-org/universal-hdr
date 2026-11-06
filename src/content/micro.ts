@@ -8,6 +8,8 @@ import { loadedAssets } from './assets';
 import { AI_MAX_VEC4S, decodeMicroWeights } from './aimath';
 import type { MicroModel } from './aimath';
 import type { GpuState } from './gpu';
+import { B } from './bindings';
+import { fullscreenPass } from './pass';
 
 /** Device-wide resources of one MicroSR width, created lazily the first time Lite is wanted. */
 export interface MicroGpu {
@@ -24,11 +26,11 @@ export async function createMicroGpu(device: GPUDevice, module: GPUShaderModule,
   const layout = device.createBindGroupLayout({
     label: 'uhdr-micro-layout',
     entries: [
-      { binding: 0, visibility: F, buffer: { type: 'uniform' } },
-      { binding: 1, visibility: F, sampler: { type: 'filtering' } },
-      { binding: 2, visibility: F, externalTexture: {} },
-      { binding: 5, visibility: F, texture: { sampleType: 'float', viewDimension: '2d' } },
-      { binding: 9, visibility: F, buffer: { type: 'uniform' } },
+      { binding: B.UNIFORMS, visibility: F, buffer: { type: 'uniform' } },
+      { binding: B.SAMPLER, visibility: F, sampler: { type: 'filtering' } },
+      { binding: B.EXTERNAL, visibility: F, externalTexture: {} },
+      { binding: B.CLEAN, visibility: F, texture: { sampleType: 'float', viewDimension: '2d' } },
+      { binding: B.WEIGHTS, visibility: F, buffer: { type: 'uniform' } },
     ],
   });
   const weights = device.createBuffer({
@@ -62,18 +64,12 @@ export function microPass(
     label: 'uhdr-micro-bg',
     layout: micro.layout,
     entries: [
-      { binding: 0, resource: { buffer: uniformBuffer } },
-      { binding: 1, resource: g.sampler },
-      { binding: 2, resource: external },
-      { binding: 5, resource: clean },
-      { binding: 9, resource: { buffer: micro.weights } },
+      { binding: B.UNIFORMS, resource: { buffer: uniformBuffer } },
+      { binding: B.SAMPLER, resource: g.sampler },
+      { binding: B.EXTERNAL, resource: external },
+      { binding: B.CLEAN, resource: clean },
+      { binding: B.WEIGHTS, resource: { buffer: micro.weights } },
     ],
   });
-  const p = encoder.beginRenderPass({
-    colorAttachments: [{ view: target, loadOp: 'clear', storeOp: 'store', clearValue: { r: 0, g: 0, b: 0, a: 1 } }],
-  });
-  p.setPipeline(micro.pipeline);
-  p.setBindGroup(0, bindGroup);
-  p.draw(3);
-  p.end();
+  fullscreenPass(encoder, { targets: [target], pipeline: micro.pipeline, bindGroup });
 }

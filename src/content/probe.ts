@@ -4,6 +4,7 @@
 // Opt-in read-back of a few output pixels, so a test (e2e/render.spec.ts) or a bug report can see what the overlay drew without a
 // screenshot (a headless browser on software WebGPU does not composite the canvas). Off unless the page has localStorage['uhdr-probe']
 // set; the canvas is then configured with COPY_SRC and the popup status of each overlay carries `probe`.
+import { localFlag } from './flags';
 import type { Layout } from './uniforms';
 
 /** Where the probe reads, as fractions of the destination rectangle: left and right of center, below the middle. */
@@ -15,11 +16,7 @@ export const PROBE_POINTS: readonly (readonly [number, number])[] = [
 const STRIDE = 256;
 
 export function probeRequested(): boolean {
-  try {
-    return localStorage.getItem('uhdr-probe') !== null;
-  } catch {
-    return false;
-  }
+  return localFlag('uhdr-probe');
 }
 
 /** IEEE half float to number. */

@@ -1,6 +1,7 @@
 // This Source Code Form is subject to the terms of the Mozilla Public
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
+import { B } from './bindings';
 import { loadAssets } from './assets';
 import { errMessage } from '../shared/errors';
 import { onBattery } from '../shared/power';
@@ -133,46 +134,46 @@ async function createGPU(): Promise<GpuState> {
   const layoutEasu = device.createBindGroupLayout({
     label: 'uhdr-easu-layout',
     entries: [
-      { binding: 0, visibility: FRAGMENT, buffer: { type: 'uniform' } },
-      { binding: 1, visibility: FRAGMENT, sampler: { type: 'filtering' } },
-      { binding: 2, visibility: FRAGMENT, externalTexture: {} },
-      { binding: 5, visibility: FRAGMENT, texture: { sampleType: 'float', viewDimension: '2d' } },
+      { binding: B.UNIFORMS, visibility: FRAGMENT, buffer: { type: 'uniform' } },
+      { binding: B.SAMPLER, visibility: FRAGMENT, sampler: { type: 'filtering' } },
+      { binding: B.EXTERNAL, visibility: FRAGMENT, externalTexture: {} },
+      { binding: B.CLEAN, visibility: FRAGMENT, texture: { sampleType: 'float', viewDimension: '2d' } },
     ],
   });
   const layoutClean = device.createBindGroupLayout({
     label: 'uhdr-clean-layout',
     entries: [
-      { binding: 0, visibility: FRAGMENT, buffer: { type: 'uniform' } },
-      { binding: 2, visibility: FRAGMENT, externalTexture: {} },
-      { binding: 6, visibility: FRAGMENT, texture: { sampleType: 'unfilterable-float', viewDimension: '2d' } },
+      { binding: B.UNIFORMS, visibility: FRAGMENT, buffer: { type: 'uniform' } },
+      { binding: B.EXTERNAL, visibility: FRAGMENT, externalTexture: {} },
+      { binding: B.PREV, visibility: FRAGMENT, texture: { sampleType: 'unfilterable-float', viewDimension: '2d' } },
     ],
   });
   const COMPUTE = GPUShaderStage.COMPUTE;
   const layoutCompute = device.createBindGroupLayout({
     label: 'uhdr-compute-layout',
     entries: [
-      { binding: 0, visibility: COMPUTE, buffer: { type: 'uniform' } },
-      { binding: 3, visibility: COMPUTE, texture: { sampleType: 'unfilterable-float', viewDimension: '2d' } },
-      { binding: 7, visibility: COMPUTE, buffer: { type: 'storage' } },
-      { binding: 8, visibility: COMPUTE, buffer: { type: 'storage' } },
+      { binding: B.UNIFORMS, visibility: COMPUTE, buffer: { type: 'uniform' } },
+      { binding: B.MID, visibility: COMPUTE, texture: { sampleType: 'unfilterable-float', viewDimension: '2d' } },
+      { binding: B.HIST, visibility: COMPUTE, buffer: { type: 'storage' } },
+      { binding: B.STATS_RW, visibility: COMPUTE, buffer: { type: 'storage' } },
     ],
   });
   const layoutFinal = device.createBindGroupLayout({
     label: 'uhdr-final-layout',
     entries: [
-      { binding: 0, visibility: FRAGMENT, buffer: { type: 'uniform' } },
-      { binding: 1, visibility: FRAGMENT, sampler: { type: 'filtering' } },
-      { binding: 3, visibility: FRAGMENT, texture: { sampleType: 'unfilterable-float', viewDimension: '2d' } },
-      { binding: 4, visibility: FRAGMENT, buffer: { type: 'read-only-storage' } },
-      { binding: 10, visibility: FRAGMENT, texture: { sampleType: 'float', viewDimension: '3d' } },
+      { binding: B.UNIFORMS, visibility: FRAGMENT, buffer: { type: 'uniform' } },
+      { binding: B.SAMPLER, visibility: FRAGMENT, sampler: { type: 'filtering' } },
+      { binding: B.MID, visibility: FRAGMENT, texture: { sampleType: 'unfilterable-float', viewDimension: '2d' } },
+      { binding: B.STATS, visibility: FRAGMENT, buffer: { type: 'read-only-storage' } },
+      { binding: B.TONE_LUT, visibility: FRAGMENT, texture: { sampleType: 'float', viewDimension: '3d' } },
     ],
   });
   const layoutToneLut = device.createBindGroupLayout({
     label: 'uhdr-tonelut-layout',
     entries: [
-      { binding: 0, visibility: COMPUTE, buffer: { type: 'uniform' } },
+      { binding: B.UNIFORMS, visibility: COMPUTE, buffer: { type: 'uniform' } },
       {
-        binding: 11,
+        binding: B.AI_IN,
         visibility: COMPUTE,
         storageTexture: { access: 'write-only', format: 'rgba16float', viewDimension: '3d' },
       },

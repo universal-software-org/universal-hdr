@@ -13,6 +13,8 @@ import { aiBuildKey, ensureAi, ensureMicro, getGPU, gpuStatus, microBuildKey } f
 import type { GpuState } from './gpu';
 import type { GpuTimer } from './gputimer';
 import { microPass } from './micro';
+import { B } from './bindings';
+import { fullscreenPass, CLEAR_BLACK } from './pass';
 import { probeRequested } from './probe';
 import type { MicroGpu } from './micro';
 import { CanvasPlacement, VideoHider, removeStaleCanvases } from './placement';
@@ -33,7 +35,6 @@ import {
 import { UNIFORM_FLOATS, U, packUniforms, resolveSrgbEncoding } from './uniforms';
 import type { Layout } from './uniforms';
 
-const CLEAR_BLACK = { r: 0, g: 0, b: 0, a: 1 };
 /** Frames in a row whose video frame could not be imported (Chromium's player had none to hand out) before giving up. */
 const MAX_MISSED_IMPORTS = 120;
 /** Frames submitted and not yet finished by the GPU that hold the next one back: a GPU slower than the video drops frames instead of queueing them. */
@@ -749,14 +750,12 @@ export class Overlay {
       cp.dispatchWorkgroups(1);
       cp.end();
     }
-    const passB = encoder.beginRenderPass({
-      colorAttachments: [{ view: canvasView, loadOp: 'clear', storeOp: 'store', clearValue: CLEAR_BLACK }],
-      ...(timer ? { timestampWrites: timer.writes('final') } : {}),
+    fullscreenPass(encoder, {
+      targets: [canvasView],
+      pipeline: g.finalPipeline,
+      bindGroup: mid.bindGroupFinal,
+      timestampWrites: timer ? timer.writes('final') : undefined,
     });
-    passB.setPipeline(g.finalPipeline);
-    passB.setBindGroup(0, mid.bindGroupFinal);
-    passB.draw(3);
-    passB.end();
 
     timer?.resolve(encoder);
     const probed = res.probe?.copy(encoder, canvasTexture, L) ?? false;
@@ -837,19 +836,17 @@ export class Overlay {
       label: 'uhdr-clean-bg',
       layout: g.layoutClean,
       entries: [
-        { binding: 0, resource: { buffer: res.uniformBuffer } },
-        { binding: 2, resource: external },
-        { binding: 6, resource: prev },
+        { binding: B.UNIFORMS, resource: { buffer: res.uniformBuffer } },
+        { binding: B.EXTERNAL, resource: external },
+        { binding: B.PREV, resource: prev },
       ],
     });
-    const pass = encoder.beginRenderPass({
-      colorAttachments: [{ view: cur, loadOp: 'clear', storeOp: 'store', clearValue: CLEAR_BLACK }],
-      ...(timer ? { timestampWrites: timer.writes('clean') } : {}),
+    fullscreenPass(encoder, {
+      targets: [cur],
+      pipeline: g.cleanPipeline,
+      bindGroup,
+      timestampWrites: timer ? timer.writes('clean') : undefined,
     });
-    pass.setPipeline(g.cleanPipeline);
-    pass.setBindGroup(0, bindGroup);
-    pass.draw(3);
-    pass.end();
     return cur;
   }
 
@@ -965,19 +962,13 @@ export class Overlay {
       label: 'uhdr-easu-bg',
       layout: g.layoutEasu,
       entries: [
-        { binding: 0, resource: { buffer: res.uniformBuffer } },
-        { binding: 1, resource: g.sampler },
-        { binding: 2, resource: external },
-        { binding: 5, resource: source },
+        { binding: B.UNIFORMS, resource: { buffer: res.uniformBuffer } },
+        { binding: B.SAMPLER, resource: g.sampler },
+        { binding: B.EXTERNAL, resource: external },
+        { binding: B.CLEAN, resource: source },
       ],
     });
-    const pass = encoder.beginRenderPass({
-      colorAttachments: [{ view: target, loadOp: 'clear', storeOp: 'store', clearValue: CLEAR_BLACK }],
-    });
-    pass.setPipeline(g.easuPipeline);
-    pass.setBindGroup(0, bindGroup);
-    pass.draw(3);
-    pass.end();
+    fullscreenPass(encoder, { targets: [target], pipeline: g.easuPipeline, bindGroup });
   }
 
   /** Tone-map LUT: rebuilt only when what it depends on changes (saturation, strength, HDR flag), not with the per-frame scene adaptation. */

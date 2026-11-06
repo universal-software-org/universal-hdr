@@ -19,6 +19,9 @@ import { Companion } from './companion';
 import { safeResolve } from './display';
 import { reinjectContentScript } from './reinject';
 
+/** A tab or the popup may have no listener: that rejection is expected, so it is dropped. */
+const quietly = (sent: Promise<unknown>): void => void sent.catch(() => {});
+
 const DEBOUNCE_MS = 250;
 
 const lastDisplayByWindow = new Map<number, string>(); // windowId -> display id
@@ -42,8 +45,8 @@ async function pushToWindow(windowId: number, force: boolean): Promise<void> {
   }
   for (const tab of tabs) {
     if (tab.id === undefined) continue;
-    // Sent to all frames of the tab; "no receiver" rejections are expected and ignored.
-    chrome.tabs.sendMessage(tab.id, { type: 'uhdr-display', display } satisfies RuntimeMessage).catch(() => {});
+    // Sent to all frames of the tab.
+    quietly(chrome.tabs.sendMessage(tab.id, { type: 'uhdr-display', display } satisfies RuntimeMessage));
   }
 }
 
@@ -64,7 +67,7 @@ const badges = new TabBadges(chrome.action);
 chrome.tabs.onRemoved.addListener((tabId) => badges.forget(tabId));
 /** Asks every frame of a tab to report its badge again: they otherwise report only changes. */
 function collectBadges(tabId: number): void {
-  chrome.tabs.sendMessage(tabId, { type: 'uhdr-report-badge' } satisfies RuntimeMessage).catch(() => {});
+  quietly(chrome.tabs.sendMessage(tabId, { type: 'uhdr-report-badge' } satisfies RuntimeMessage));
 }
 chrome.tabs.onUpdated.addListener((tabId, change) => {
   // A navigation: the old frames are gone and the new ones report on their own. An in-page navigation can report 'loading' too, and its
@@ -106,12 +109,12 @@ function broadcastCompanion(): void {
   void chrome.tabs.query({}).then(
     (tabs) => {
       for (const tab of tabs) {
-        if (tab.id !== undefined) chrome.tabs.sendMessage(tab.id, companionMessage()).catch(() => {});
+        if (tab.id !== undefined) quietly(chrome.tabs.sendMessage(tab.id, companionMessage()));
       }
     },
     () => {},
   );
-  chrome.runtime.sendMessage(companionMessage()).catch(() => {});
+  quietly(chrome.runtime.sendMessage(companionMessage()));
 }
 const companion = new Companion({
   connect: (host) => chrome.runtime.connectNative(host),
@@ -202,7 +205,7 @@ chrome.windows.onRemoved.addListener((windowId) => {
 chrome.tabs.onAttached.addListener((tabId, info) => {
   void resolveFor(info.newWindowId).then((display) => {
     if (!display) return;
-    chrome.tabs.sendMessage(tabId, { type: 'uhdr-display', display } satisfies RuntimeMessage).catch(() => {});
+    quietly(chrome.tabs.sendMessage(tabId, { type: 'uhdr-display', display } satisfies RuntimeMessage));
   });
 });
 

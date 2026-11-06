@@ -10,9 +10,10 @@ import { loadedAssets } from './assets';
 import { AI_MAX_VEC4S, aiGroups, aiShape, decodeWeights } from './aimath';
 import type { AiModel } from './aimath';
 import type { GpuState } from './gpu';
+import { B } from './bindings';
+import { fullscreenPass } from './pass';
 
 const FEATURE: GPUTextureFormat = 'rgba16float';
-const CLEAR_BLACK = { r: 0, g: 0, b: 0, a: 1 };
 
 /** Device-wide AI resources for one network shape, created lazily the first time a model of that shape is wanted. */
 export interface AiGpu {
@@ -61,31 +62,36 @@ export async function createAiGpu(device: GPUDevice, module: GPUShaderModule, mo
 
   const layoutL0 = device.createBindGroupLayout({
     label: 'uhdr-ai-l0-layout',
-    entries: [uniform(0), { binding: 2, visibility: F, externalTexture: {} }, tex(5, 'float'), uniform(9)],
+    entries: [
+      uniform(B.UNIFORMS),
+      { binding: B.EXTERNAL, visibility: F, externalTexture: {} },
+      tex(B.CLEAN, 'float'),
+      uniform(B.WEIGHTS),
+    ],
   });
   const layoutHidden = device.createBindGroupLayout({
     label: 'uhdr-ai-hidden-layout',
-    entries: [uniform(9), ...range(11).map((b) => tex(b, 'unfilterable-float'))],
+    entries: [uniform(B.WEIGHTS), ...range(11).map((b) => tex(b, 'unfilterable-float'))],
   });
   // The last layer also reads the source luma (for the bicubic base), so it has the L0 bindings as well.
   const layoutLast = device.createBindGroupLayout({
     label: 'uhdr-ai-last-layout',
     entries: [
-      uniform(0),
-      { binding: 2, visibility: F, externalTexture: {} },
-      tex(5, 'float'),
-      uniform(9),
+      uniform(B.UNIFORMS),
+      { binding: B.EXTERNAL, visibility: F, externalTexture: {} },
+      tex(B.CLEAN, 'float'),
+      uniform(B.WEIGHTS),
       ...[...range(11), ...range(15)].map((b) => tex(b, 'unfilterable-float')),
     ],
   });
   const layoutResample = device.createBindGroupLayout({
     label: 'uhdr-ai-resample-layout',
     entries: [
-      uniform(0),
-      { binding: 1, visibility: F, sampler: { type: 'filtering' } },
-      { binding: 2, visibility: F, externalTexture: {} },
-      tex(5, 'float'),
-      tex(19, 'unfilterable-float'),
+      uniform(B.UNIFORMS),
+      { binding: B.SAMPLER, visibility: F, sampler: { type: 'filtering' } },
+      { binding: B.EXTERNAL, visibility: F, externalTexture: {} },
+      tex(B.CLEAN, 'float'),
+      tex(B.AI_OUT, 'unfilterable-float'),
     ],
   });
 
@@ -135,18 +141,7 @@ function pass(
   pipeline: GPURenderPipeline,
   bindGroup: GPUBindGroup,
 ): void {
-  const p = encoder.beginRenderPass({
-    colorAttachments: targets.map((view) => ({
-      view,
-      loadOp: 'clear' as const,
-      storeOp: 'store' as const,
-      clearValue: CLEAR_BLACK,
-    })),
-  });
-  p.setPipeline(pipeline);
-  p.setBindGroup(0, bindGroup);
-  p.draw(3);
-  p.end();
+  fullscreenPass(encoder, { targets, pipeline, bindGroup });
 }
 
 /** Per-overlay feature maps (sized like the video) and the bind groups that read them. */
@@ -210,8 +205,8 @@ export class AiTextures {
         label: 'uhdr-ai-hidden-bg',
         layout: ai.layoutHidden,
         entries: [
-          { binding: 9, resource: { buffer: ai.weights } },
-          ...views.map((v, i) => ({ binding: 11 + i, resource: v })),
+          { binding: B.WEIGHTS, resource: { buffer: ai.weights } },
+          ...views.map((v, i) => ({ binding: B.AI_IN + i, resource: v })),
         ],
       });
     this.bgF0 = hidden(this.f0);
@@ -246,10 +241,10 @@ export class AiTextures {
       label: 'uhdr-ai-l0-bg',
       layout: ai.layoutL0,
       entries: [
-        { binding: 0, resource: { buffer: uniformBuffer } },
-        { binding: 2, resource: external },
-        { binding: 5, resource: clean },
-        { binding: 9, resource: { buffer: ai.weights } },
+        { binding: B.UNIFORMS, resource: { buffer: uniformBuffer } },
+        { binding: B.EXTERNAL, resource: external },
+        { binding: B.CLEAN, resource: clean },
+        { binding: B.WEIGHTS, resource: { buffer: ai.weights } },
       ],
     });
     // Hidden layer k (1-based) reads F0 (k = 1) or the previous layer's map and writes A (odd k) / B (even k); the last layer reads the
@@ -260,12 +255,12 @@ export class AiTextures {
       label: 'uhdr-ai-last-bg',
       layout: ai.layoutLast,
       entries: [
-        { binding: 0, resource: { buffer: uniformBuffer } },
-        { binding: 2, resource: external },
-        { binding: 5, resource: clean },
-        { binding: 9, resource: { buffer: ai.weights } },
-        ...map(model.mid + 1).map((v, i) => ({ binding: 11 + i, resource: v })),
-        ...this.f0.map((v, i) => ({ binding: 15 + i, resource: v })),
+        { binding: B.UNIFORMS, resource: { buffer: uniformBuffer } },
+        { binding: B.EXTERNAL, resource: external },
+        { binding: B.CLEAN, resource: clean },
+        { binding: B.WEIGHTS, resource: { buffer: ai.weights } },
+        ...map(model.mid + 1).map((v, i) => ({ binding: B.AI_IN + i, resource: v })),
+        ...this.f0.map((v, i) => ({ binding: B.AI_SKIP + i, resource: v })),
       ],
     });
     pass(encoder, this.f0, ai.l0, bgL0);
@@ -290,11 +285,11 @@ export class AiTextures {
       label: 'uhdr-ai-resample-bg',
       layout: ai.layoutResample,
       entries: [
-        { binding: 0, resource: { buffer: uniformBuffer } },
-        { binding: 1, resource: g.sampler },
-        { binding: 2, resource: external },
-        { binding: 5, resource: clean },
-        { binding: 19, resource: this.out },
+        { binding: B.UNIFORMS, resource: { buffer: uniformBuffer } },
+        { binding: B.SAMPLER, resource: g.sampler },
+        { binding: B.EXTERNAL, resource: external },
+        { binding: B.CLEAN, resource: clean },
+        { binding: B.AI_OUT, resource: this.out },
       ],
     });
     pass(encoder, [target], ai.resample, bg);

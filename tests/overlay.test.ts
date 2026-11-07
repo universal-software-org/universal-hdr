@@ -624,13 +624,13 @@ describe('AI upscaler', () => {
     expect(gpu.ensureAi).toHaveBeenCalledOnce();
     expect(warn).toHaveBeenCalledOnce();
     expect(lastFrame()[0]).toBe('easu');
-    expect(ov.status().upscalerNote).toBe('AI unavailable, using EASU: pipeline failed');
+    expect(ov.status().upscalerNote?.text).toBe('AI unavailable, using EASU: pipeline failed');
     for (let i = 0; i < 5; i++) {
       setStoredSettings({ preset: 'high', powerSource: 'plugged', cleanup: 0, adaptive: 0, saturation: 1 + i / 20 });
       ov.applySettings(); // a slider drag
     }
     expect(gpu.ensureAi).toHaveBeenCalledOnce();
-    expect(ov.status().upscalerNote).toBe('AI unavailable, using EASU: pipeline failed');
+    expect(ov.status().upscalerNote?.text).toBe('AI unavailable, using EASU: pipeline failed');
     setStoredSettings({ preset: 'max', powerSource: 'plugged', cleanup: 0, adaptive: 0 });
     ov.applySettings(); // another model: built
     expect(gpu.ensureAi).toHaveBeenCalledTimes(2);
@@ -651,7 +651,7 @@ describe('AI upscaler', () => {
     second.v.frame();
     expect(gpu.ensureAi).toHaveBeenCalledOnce();
     expect(warn).toHaveBeenCalledOnce();
-    expect(second.ov.status().upscalerNote).toBe('AI unavailable, using EASU: pipeline failed');
+    expect(second.ov.status().upscalerNote?.text).toBe('AI unavailable, using EASU: pipeline failed');
   });
 
   it('Lite replaces the EASU pass with the MicroSR pass', async () => {
@@ -678,7 +678,9 @@ describe('AI upscaler', () => {
     Object.defineProperty(v, 'videoHeight', { configurable: true, get: () => 540 });
     const { ov } = await startOverlay(v);
     expect(gpu.ensureAi).not.toHaveBeenCalled();
-    expect(ov.status().upscalerNote).toBe('AI only runs when the video is upscaled by more than 1.3x (using EASU now)');
+    expect(ov.status().upscalerNote?.text).toBe(
+      'AI only runs when the video is upscaled by more than 1.3x (using EASU now)',
+    );
   });
 });
 
@@ -722,7 +724,7 @@ describe('device loss', () => {
     gpu.ensureAi.mockClear();
     ov.renderOnce();
     expect(gpu.ensureAi).toHaveBeenCalledOnce(); // still built on the new device, not skipped as failed
-    expect(ov.status().upscalerNote).not.toMatch(/AI unavailable/);
+    expect(ov.status().upscalerNote?.text ?? '').not.toMatch(/AI unavailable/);
   });
 
   it('ends the overlay when no new device can be had', async () => {
@@ -805,12 +807,12 @@ describe('status', () => {
   it('explains a fixed AI preset that does not run', async () => {
     setStoredSettings({ preset: 'high', powerSource: 'plugged', cleanup: 0, adaptive: 0, vsr: false });
     const { ov } = await startOverlay();
-    expect(ov.status().upscalerNote).toBe('AI needs upscaling turned on');
+    expect(ov.status().upscalerNote?.text).toBe('AI needs upscaling turned on');
     const v = makeVideo();
     v.set({ videoWidth: 960, videoHeight: 540 }); // shown at its own size: nothing to upscale
     setStoredSettings({ preset: 'high', powerSource: 'plugged', cleanup: 0, adaptive: 0 });
     const second = await startOverlay(v);
-    expect(second.ov.status().upscalerNote).toBe(
+    expect(second.ov.status().upscalerNote?.text).toBe(
       'AI only runs when the video is upscaled by more than 1.3x (using EASU now)',
     );
     setStoredSettings({ preset: 'auto', powerSource: 'plugged', cleanup: 0, adaptive: 0 });

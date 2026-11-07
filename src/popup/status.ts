@@ -96,7 +96,8 @@ export function statusBlocks(frames: StatusFrame[]): StatusBlock[] {
         ln('State', o.state),
       ];
       if (o.upscaler) item.push(ln('Upscaler', o.upscaler));
-      if (o.upscalerNote) item.push(ln('Upscaler note', o.upscalerNote, o.upscalerNoteFailed ? 'bad' : 'warn'));
+      if (o.upscalerNote)
+        item.push(ln('Upscaler note', o.upscalerNote.text, o.upscalerNote.severity === 'error' ? 'bad' : 'warn'));
       if (o.sourceHdr)
         item.push(
           ln(

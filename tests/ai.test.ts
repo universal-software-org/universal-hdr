@@ -355,15 +355,15 @@ describe('upscalerNote', () => {
   it('gives the build error first, then why a fixed preset waits; Auto only reports a failure', () => {
     expect(upscalerNote(high, 'high', true, false, 'out of memory')).toEqual({
       text: 'AI unavailable, using EASU: out of memory',
-      failed: true,
+      severity: 'error',
     });
     expect(upscalerNote(high, 'high', false, false, null)).toEqual({
       text: 'AI needs upscaling turned on',
-      failed: false,
+      severity: 'warn',
     });
     expect(upscalerNote(high, 'high', true, false, null)).toEqual({
       text: 'AI only runs when the video is upscaled by more than 1.3x (using EASU now)',
-      failed: false,
+      severity: 'warn',
     });
     const auto = resolvePreset('auto', inp);
     expect(upscalerNote(auto, 'auto', true, false, null)).toBeNull();

@@ -2,7 +2,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 // The popup's text about which upscaler runs and why: pure, so unit-testable.
-import type { Preset } from '../shared/types';
+import type { Preset, UpscalerNote } from '../shared/types';
 import { AI_MIN_SCALE } from './aimodels';
 import type { Resolved } from './aimath';
 
@@ -29,14 +29,14 @@ export function upscalerNote(
   vsr: boolean,
   ran: boolean,
   buildError: string | null,
-): { text: string; failed: boolean } | null {
+): UpscalerNote | null {
   const auto = preset === 'auto';
   if (ran || !r || (r.upscaler === 'easu' && (auto || preset === 'low'))) return null;
-  if (buildError) return { text: `AI unavailable, using EASU: ${buildError}`, failed: true };
+  if (buildError) return { text: `AI unavailable, using EASU: ${buildError}`, severity: 'error' };
   if (auto) return null;
-  if (!vsr) return { text: 'AI needs upscaling turned on', failed: false };
+  if (!vsr) return { text: 'AI needs upscaling turned on', severity: 'warn' };
   return {
     text: `AI only runs when the video is upscaled by more than ${AI_MIN_SCALE}x (using EASU now)`,
-    failed: false,
+    severity: 'warn',
   };
 }

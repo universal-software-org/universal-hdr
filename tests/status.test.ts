@@ -26,7 +26,6 @@ function overlay(over: Partial<OverlayStatus> = {}): OverlayStatus {
     hdrOn: true,
     vsrOn: true,
     upscalerNote: null,
-    upscalerNoteFailed: false,
     adaptive: 0.6,
     cleanup: 0.4,
     ...over,
@@ -279,10 +278,14 @@ describe('statusBlocks', () => {
     });
     it('Upscaler note shows why AI is not running', () => {
       show([
-        frame({ overlays: [overlay({ upscalerNote: 'AI unavailable, using EASU: boom', upscalerNoteFailed: true })] }),
+        frame({
+          overlays: [overlay({ upscalerNote: { text: 'AI unavailable, using EASU: boom', severity: 'error' } })],
+        }),
       ]);
       expect(find('Upscaler note')).toMatchObject({ value: 'AI unavailable, using EASU: boom', cls: 'bad' });
-      show([frame({ overlays: [overlay({ upscalerNote: 'AI only runs when upscaled' })] })]);
+      show([
+        frame({ overlays: [overlay({ upscalerNote: { text: 'AI only runs when upscaled', severity: 'warn' } })] }),
+      ]);
       expect(find('Upscaler note')?.cls).toBe('warn');
     });
     it('Upscaler line omitted when empty', () => {

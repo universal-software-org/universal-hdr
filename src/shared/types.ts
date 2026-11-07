@@ -94,6 +94,12 @@ export interface GpuInfo {
 }
 
 /** Per-video status line data (content Overlay.status() -> popup). */
+/** Why the AI upscaler is not running, and how the popup shows it: an `error` when the AI build failed, otherwise a `warn`. */
+export interface UpscalerNote {
+  text: string;
+  severity: 'error' | 'warn';
+}
+
 export interface OverlayStatus {
   w: number;
   h: number;
@@ -114,9 +120,7 @@ export interface OverlayStatus {
   hdrOn: boolean;
   vsrOn: boolean;
   /** Why the selected upscaler is not the one running (AI pipeline build failed / video not upscaled enough), else null. */
-  upscalerNote: string | null;
-  /** The note says the AI build failed: the popup shows it as an error, other notes as a warning. */
-  upscalerNoteFailed: boolean;
+  upscalerNote: UpscalerNote | null;
   adaptive: number;
   cleanup: number;
   /** Output pixels at PROBE_POINTS (RGBA), only when the page opted in (src/content/probe.ts); null until the first read-back. */

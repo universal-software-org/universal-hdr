@@ -2,6 +2,8 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 import { Overlay } from './overlay';
+import { ScrollPlacer } from './scrollplacer';
+import { ShadowRoots } from './shadowroots';
 import { MIN_H, MIN_W, failedVideos, forgetActivity, isActive, noteActivity, overlayByVideo, overlays } from './state';
 
 // Video detection
@@ -51,47 +53,15 @@ export function consider(video: Element): void {
   void ov.start();
 }
 
-// Videos inside open shadow roots are invisible to document.querySelectorAll and to a MutationObserver on the document. Finding the roots
-// takes a walk over every element, which is the expensive part of a scan on a big page, so it runs only every SHADOW_WALK_EVERY scans; a
-// root once found is searched on every scan and watched for added videos (`watchShadowRoots`), so only a new root waits for the next walk.
-const SHADOW_WALK_EVERY = 5;
-// A page that has shown no video for IDLE_AFTER scans (most pages, and every frame of them) walks only every IDLE_WALK_EVERY scans.
-const IDLE_AFTER = 15;
-const IDLE_WALK_EVERY = 30;
-const MAX_SHADOW_DEPTH = 8;
-const shadowRoots = new Set<ShadowRoot>();
-let scans = 0;
-let emptyScans = 0; // scans in a row that found no video
-let observeRoot: ((root: ShadowRoot) => void) | null = null;
+const shadowRoots = new ShadowRoots();
+const scrolls = new ScrollPlacer();
 
 /** Makes newly found shadow roots observed (the content script hands in its MutationObserver). */
-export function watchShadowRoots(observe: (root: ShadowRoot) => void): void {
-  observeRoot = observe;
-  for (const root of shadowRoots) observe(root);
-}
+export const watchShadowRoots = (observe: (root: ShadowRoot) => void): void => shadowRoots.watch(observe);
 
-function findShadowRoots(root: ParentNode, depth: number): void {
-  if (depth > MAX_SHADOW_DEPTH) return;
-  const all = root.querySelectorAll('*');
-  for (let i = 0; i < all.length; i++) {
-    const sr = all[i]?.shadowRoot;
-    if (!sr) continue;
-    if (!shadowRoots.has(sr)) {
-      shadowRoots.add(sr);
-      observeRoot?.(sr);
-    }
-    findShadowRoots(sr, depth + 1);
-  }
-}
-
-/** Every video in the document and in the known shadow roots; walks for new roots every SHADOW_WALK_EVERY calls (IDLE_WALK_EVERY when idle). */
-function collectVideos(): HTMLVideoElement[] {
-  for (const sr of shadowRoots) if (!sr.host.isConnected) shadowRoots.delete(sr);
-  if (scans++ % (emptyScans >= IDLE_AFTER ? IDLE_WALK_EVERY : SHADOW_WALK_EVERY) === 0) findShadowRoots(document, 0);
-  const out = Array.from(document.querySelectorAll('video'));
-  for (const sr of shadowRoots) sr.querySelectorAll('video').forEach((v) => out.push(v));
-  emptyScans = out.length ? 0 : emptyScans + 1;
-  return out;
+/** A scroll event; see ScrollPlacer. */
+export function onScroll(e: Event): void {
+  if (phase === 'running') scrolls.onScroll(e);
 }
 
 /** Destroys the overlays whose video has left the page. */
@@ -109,7 +79,7 @@ export function scan(): void {
     ov.watchdog();
   }
   if (!isActive()) return;
-  for (const v of collectVideos()) consider(v);
+  for (const v of shadowRoots.collectVideos()) consider(v);
 }
 
 /** Allows looking for videos from now on (the content script calls this once WebGPU is known to exist, then scans). */
@@ -130,10 +100,7 @@ export function resetScanner(): void {
   stopScanner();
   phase = 'idle';
   forgetActivity();
-  shadowRoots.clear();
-  scans = 0;
-  emptyScans = 0;
-  observeRoot = null;
+  shadowRoots.reset();
 }
 
 export function destroyAll(reason: string): void {
@@ -153,43 +120,4 @@ export function onMutations(records: MutationRecord[]): void {
     }
   }
   if (removed) destroyDisconnected();
-}
-
-let scrolledPanes = new Set<Element>();
-let placeRequested = false;
-
-/**
- * A scroll event (listened to in the capture phase, so it covers every element). A pane that scrolls moves its videos, but not a canvas whose
- * containing block is outside the pane: those overlays are placed again on the next frame instead of at the next periodic check. A scroll
- * of the document moves both, except a sticky video (its canvas cannot stick the same way: it is placed absolutely).
- */
-export function onScroll(e: Event): void {
-  if (phase !== 'running' || !overlays.size) return;
-  const pane = e.target instanceof Element ? e.target : document.documentElement;
-  if (!placeRequested) requestAnimationFrame(placeScrolled);
-  placeRequested = true;
-  scrolledPanes.add(pane);
-}
-
-function placeScrolled(): void {
-  const root = document.documentElement;
-  const page = scrolledPanes.delete(root);
-  const panes = Array.from(scrolledPanes);
-  scrolledPanes = new Set();
-  placeRequested = false;
-  for (const ov of overlays) {
-    const inPane = panes.some((p) => within(p, ov.video));
-    if (inPane || (page && getComputedStyle(ov.video).position === 'sticky')) ov.ensurePlaced();
-  }
-}
-
-/** Whether `node` is inside `pane`, also through shadow roots (a scroll in a shadow root reaches the document with its host as the target). */
-function within(pane: Element, node: Node): boolean {
-  for (
-    let n: Node | null = node;
-    n;
-    n = n.getRootNode() instanceof ShadowRoot ? (n.getRootNode() as ShadowRoot).host : null
-  )
-    if (pane.contains(n)) return true;
-  return false;
 }

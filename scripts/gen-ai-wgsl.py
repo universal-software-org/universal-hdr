@@ -17,7 +17,7 @@ import re
 import struct
 import sys
 sys.path.insert(0, __file__.rsplit("/", 1)[0])
-from ai_ref import BIC, MICRO, MODELS
+from ai_ref import BIC, MICRO, MODELS, blob_size
 
 TAPS = [(dx, dy) for dy in (-1, 0, 1) for dx in (-1, 0, 1)]  # tap t = (dy + 1) * 3 + dx + 1
 
@@ -37,10 +37,6 @@ def archs():
         ar = bool(m.get("allRelu", False))
         seen.setdefault(key(m["ch"], m["mid"], m["residual"], ar), (m["ch"], m["mid"], m["residual"], ar))
     return [(k, *v) for k, v in seen.items()]
-
-
-def blob_size(g, mid):
-    return 10 * g + (mid + 1) * (36 * g * g + g) + 36 * g + 1
 
 
 def gen_micro(w):
@@ -63,22 +59,13 @@ def gen_micro(w):
         o2 = 21 * g
         o3 = o2 + 4 * g * g + g
         w(f"fn micro_core_{hid}(pos: vec4<f32>) -> vec4<f32> {{")
-        w("  let sdim = src_dims();")
-        w("  let rectSize = P.srcRect.zw - P.srcRect.xy;")
-        w("  let dstSize = P.dstRect.zw;")
-        w("  let uv = P.srcRect.xy + (pos.xy / dstSize) * rectSize;")
-        w("  let upscale = (dstSize.x > rectSize.x * sdim.x * 1.001) || (dstSize.y > rectSize.y * sdim.y * 1.001);")
-        w("  if (!(P.flags.x > 0.5 && upscale)) {")
-        w("    if (use_clean()) {")
-        w("      return vec4<f32>(textureSampleBaseClampToEdge(cleanTex, samp, uv).rgb, 1.0);")
-        w("    }")
-        w("    return vec4<f32>(ext_sample(uv), 1.0);")
+        w("  let sf = src_fetch(pos);")
+        w("  if (!sf.upscaled) {")
+        w("    return src_passthrough(sf.uv);")
         w("  }")
-        w("  let sp = uv * sdim - vec2<f32>(0.5);")
-        w("  let base = floor(sp);")
-        w("  let pp = sp - base;")
-        w("  let fp = vec2<i32>(base);")
-        w("  let mx = vec2<i32>(sdim) - vec2<i32>(1);")
+        w("  let pp = sf.pp;")
+        w("  let fp = sf.fp;")
+        w("  let mx = sf.mx;")
         for k in range(16):
             w(f"  let c{k} = src_load(fp, vec2<i32>({k % 4 - 1}, {k // 4 - 1}), mx);")
         for k in range(16):

@@ -98,6 +98,45 @@ fn deblock_axis(m: i32, sm2: vec3<f32>, sm1: vec3<f32>, sp1: vec3<f32>, sp2: vec
   return sgn * delta * strength;
 }
 
+// Edge-preserving 3x3 bilateral: range threshold scales with the clean-up strength.
+fn clean_bilateral(c0: vec3<f32>, cn: vec3<f32>, cs: vec3<f32>, cw: vec3<f32>, ce: vec3<f32>,
+                   cnw: vec3<f32>, cne: vec3<f32>, csw: vec3<f32>, cse: vec3<f32>, cleanup: f32) -> vec3<f32> {
+  let l0 = luma709(c0);
+  let thr = max(8.0 / 255.0 * cleanup, 1e-5);
+  let wn = bil_w(cn, l0, 1.0, thr);
+  let ws = bil_w(cs, l0, 1.0, thr);
+  let ww = bil_w(cw, l0, 1.0, thr);
+  let we = bil_w(ce, l0, 1.0, thr);
+  let wnw = bil_w(cnw, l0, 0.6, thr);
+  let wne = bil_w(cne, l0, 0.6, thr);
+  let wsw = bil_w(csw, l0, 0.6, thr);
+  let wse = bil_w(cse, l0, 0.6, thr);
+  let wsum = 1.0 + wn + ws + ww + we + wnw + wne + wsw + wse;
+  return (c0 + cn * wn + cs * ws + cw * ww + ce * we + cnw * wnw + cne * wne + csw * wsw + cse * wse) / wsum;
+}
+
+// Deblock on the 8-pixel source grid, vertical and horizontal edges.
+fn clean_deblock(col_in: vec3<f32>, ip: vec2<i32>, mx: vec2<i32>, c0: vec3<f32>, cn: vec3<f32>, cs: vec3<f32>,
+                 cw: vec3<f32>, ce: vec3<f32>, cleanup: f32) -> vec3<f32> {
+  let ds = min(1.0, cleanup * 1.5);
+  let cw2 = ext_load(ip + vec2<i32>(-2, 0), mx);
+  let ce2 = ext_load(ip + vec2<i32>(2, 0), mx);
+  let cn2 = ext_load(ip + vec2<i32>(0, -2), mx);
+  let cs2 = ext_load(ip + vec2<i32>(0, 2), mx);
+  var col = col_in;
+  col = col + deblock_axis(ip.x & 7, cw2, cw, ce, ce2, c0, ds);
+  col = col + deblock_axis(ip.y & 7, cn2, cn, cs, cs2, c0, ds);
+  return clamp(col, vec3<f32>(0.0), vec3<f32>(1.0));
+}
+
+// Temporal denoise: blend toward the previous cleaned frame where luma barely changed.
+fn clean_temporal(col: vec3<f32>, op: vec2<i32>, cleanup: f32) -> vec3<f32> {
+  let prev = textureLoad(prevTex, op, 0).rgb;
+  let dl = abs(luma709(col) - luma709(prev));
+  let w = cleanup * 0.6 * (1.0 - smoothstep(2.0 / 255.0, 8.0 / 255.0, dl));
+  return mix(col, prev, w);
+}
+
 @fragment
 fn fs_clean(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
   // cleanTex is sized from videoWidth/videoHeight (prevTex has the same size). If the external
@@ -120,36 +159,10 @@ fn fs_clean(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
   let csw = ext_load(ip + vec2<i32>(-1, 1), mx);
   let cse = ext_load(ip + vec2<i32>(1, 1), mx);
 
-  // Edge-preserving 3x3 bilateral: range threshold scales with the clean-up strength.
-  let l0 = luma709(c0);
-  let thr = max(8.0 / 255.0 * cleanup, 1e-5);
-  let wn = bil_w(cn, l0, 1.0, thr);
-  let ws = bil_w(cs, l0, 1.0, thr);
-  let ww = bil_w(cw, l0, 1.0, thr);
-  let we = bil_w(ce, l0, 1.0, thr);
-  let wnw = bil_w(cnw, l0, 0.6, thr);
-  let wne = bil_w(cne, l0, 0.6, thr);
-  let wsw = bil_w(csw, l0, 0.6, thr);
-  let wse = bil_w(cse, l0, 0.6, thr);
-  let wsum = 1.0 + wn + ws + ww + we + wnw + wne + wsw + wse;
-  var col = (c0 + cn * wn + cs * ws + cw * ww + ce * we + cnw * wnw + cne * wne + csw * wsw + cse * wse) / wsum;
-
-  // Deblock on the 8-pixel source grid, vertical and horizontal edges.
-  let ds = min(1.0, cleanup * 1.5);
-  let cw2 = ext_load(ip + vec2<i32>(-2, 0), mx);
-  let ce2 = ext_load(ip + vec2<i32>(2, 0), mx);
-  let cn2 = ext_load(ip + vec2<i32>(0, -2), mx);
-  let cs2 = ext_load(ip + vec2<i32>(0, 2), mx);
-  col = col + deblock_axis(ip.x & 7, cw2, cw, ce, ce2, c0, ds);
-  col = col + deblock_axis(ip.y & 7, cn2, cn, cs, cs2, c0, ds);
-  col = clamp(col, vec3<f32>(0.0), vec3<f32>(1.0));
-
-  // Temporal denoise: blend toward the previous cleaned frame where luma barely changed.
+  var col = clean_bilateral(c0, cn, cs, cw, ce, cnw, cne, csw, cse, cleanup);
+  col = clean_deblock(col, ip, mx, c0, cn, cs, cw, ce, cleanup);
   if (P.adapt.z < 0.5) {
-    let prev = textureLoad(prevTex, op, 0).rgb;
-    let dl = abs(luma709(col) - luma709(prev));
-    let w = cleanup * 0.6 * (1.0 - smoothstep(2.0 / 255.0, 8.0 / 255.0, dl));
-    col = mix(col, prev, w);
+    col = clean_temporal(col, op, cleanup);
   }
   return vec4<f32>(col, 1.0);
 }
@@ -218,27 +231,46 @@ fn easu_tap(off: vec2<f32>, dir: vec2<f32>, len2: vec2<f32>, lob: f32, clp: f32,
   return vec4<f32>(c * w, w);
 }
 
-fn easu_core(pos: vec4<f32>) -> vec4<f32> {
+// Where an output pixel reads the source, for the upscalers that take a 4x4 (or 3x4) neighbourhood of it.
+struct SrcFetch {
+  uv: vec2<f32>,
+  // Fraction within the texel, and the texel's integer position and the last valid one, for src_load.
+  pp: vec2<f32>,
+  fp: vec2<i32>,
+  mx: vec2<i32>,
+  // The output is larger than the source, so the upscaler runs; otherwise the source passes through.
+  upscaled: bool,
+}
+
+fn src_fetch(pos: vec4<f32>) -> SrcFetch {
   let sdim = src_dims();
   let rectSize = P.srcRect.zw - P.srcRect.xy;
   let dstSize = P.dstRect.zw;
   // pos.xy is the pixel center in the intermediate texture (which is dstSize pixels).
   let uv = P.srcRect.xy + (pos.xy / dstSize) * rectSize;
   let upscale = (dstSize.x > rectSize.x * sdim.x * 1.001) || (dstSize.y > rectSize.y * sdim.y * 1.001);
-
-  if (!(P.flags.x > 0.5 && upscale)) {
-    if (use_clean()) {
-      return vec4<f32>(textureSampleBaseClampToEdge(cleanTex, samp, uv).rgb, 1.0);
-    }
-    return vec4<f32>(ext_sample(uv), 1.0);
-  }
-
   // Source position in texel-center space.
   let sp = uv * sdim - vec2<f32>(0.5);
   let base = floor(sp);
-  let pp = sp - base;
-  let fp = vec2<i32>(base);
-  let mx = vec2<i32>(sdim) - vec2<i32>(1);
+  return SrcFetch(uv, sp - base, vec2<i32>(base), vec2<i32>(sdim) - vec2<i32>(1), P.flags.x > 0.5 && upscale);
+}
+
+// The source unscaled: the cleaned frame when clean-up ran, else the video.
+fn src_passthrough(uv: vec2<f32>) -> vec4<f32> {
+  if (use_clean()) {
+    return vec4<f32>(textureSampleBaseClampToEdge(cleanTex, samp, uv).rgb, 1.0);
+  }
+  return vec4<f32>(ext_sample(uv), 1.0);
+}
+
+fn easu_core(pos: vec4<f32>) -> vec4<f32> {
+  let sf = src_fetch(pos);
+  if (!sf.upscaled) {
+    return src_passthrough(sf.uv);
+  }
+  let pp = sf.pp;
+  let fp = sf.fp;
+  let mx = sf.mx;
 
   //    b c
   //  e f g h
@@ -1528,22 +1560,13 @@ fn micro_cub(x: f32) -> f32 {
 }
 
 fn micro_core_12(pos: vec4<f32>) -> vec4<f32> {
-  let sdim = src_dims();
-  let rectSize = P.srcRect.zw - P.srcRect.xy;
-  let dstSize = P.dstRect.zw;
-  let uv = P.srcRect.xy + (pos.xy / dstSize) * rectSize;
-  let upscale = (dstSize.x > rectSize.x * sdim.x * 1.001) || (dstSize.y > rectSize.y * sdim.y * 1.001);
-  if (!(P.flags.x > 0.5 && upscale)) {
-    if (use_clean()) {
-      return vec4<f32>(textureSampleBaseClampToEdge(cleanTex, samp, uv).rgb, 1.0);
-    }
-    return vec4<f32>(ext_sample(uv), 1.0);
+  let sf = src_fetch(pos);
+  if (!sf.upscaled) {
+    return src_passthrough(sf.uv);
   }
-  let sp = uv * sdim - vec2<f32>(0.5);
-  let base = floor(sp);
-  let pp = sp - base;
-  let fp = vec2<i32>(base);
-  let mx = vec2<i32>(sdim) - vec2<i32>(1);
+  let pp = sf.pp;
+  let fp = sf.fp;
+  let mx = sf.mx;
   let c0 = src_load(fp, vec2<i32>(-1, -1), mx);
   let c1 = src_load(fp, vec2<i32>(0, -1), mx);
   let c2 = src_load(fp, vec2<i32>(1, -1), mx);
@@ -1808,6 +1831,54 @@ fn tone_color(lin: vec3<f32>, hdrActive: bool) -> vec3<f32> {
   return gamut_fit(vec3<f32>(lab.x, lab.y * chroma, lab.z * chroma));
 }
 
+// De-band tuning: the luma-similarity threshold in 8-bit codes, how far bright pixels widen it, and the span over which the
+// wide ring and the sharpen back-off fade in.
+const DEBAND_BASE_CODES = 2.5;
+const DEBAND_HI_SPAN = 12.5;
+
+// The de-band threshold in 8-bit codes for a pixel of luma `eL`. The highlight expansion is steepest near white, so codec
+// block steps there are amplified many times over: widen the threshold (up to ~4x) on bright pixels while HDR is active.
+// Real edges are far above even the widened threshold.
+fn deband_threshold_codes(eL: f32) -> f32 {
+  var thrCodes = DEBAND_BASE_CODES;
+  if (P.flags.y > 0.5 && P.flags.z > 0.5) {
+    thrCodes = thrCodes * (1.0 + 5.0 * smoothstep(1.3, 1.8, eL) * clamp(P.tone.z + 0.25, 0.0, 1.0));
+  }
+  return thrCodes;
+}
+
+// Codec mosquito noise on flat bright areas forms blobs several pixels wide, which the 5-tap kernel cannot average
+// out. On bright pixels, also gather a wider ring (radius 2, 4 and 6) with the same luma-similarity weights, and blend
+// it in by `hiW`.
+fn deband_wide(ip: vec2<i32>, mx: vec2<i32>, e: vec3<f32>, eL: f32, invThr: f32, hiW: f32) -> vec3<f32> {
+  var wide = vec3<f32>(0.0);
+  var wws = 0.0;
+  var offs = array<vec2<i32>, 20>(
+    vec2<i32>(2, 0), vec2<i32>(-2, 0), vec2<i32>(0, 2), vec2<i32>(0, -2),
+    vec2<i32>(2, 2), vec2<i32>(-2, 2), vec2<i32>(2, -2), vec2<i32>(-2, -2),
+    vec2<i32>(4, 0), vec2<i32>(-4, 0), vec2<i32>(0, 4), vec2<i32>(0, -4),
+    vec2<i32>(4, 4), vec2<i32>(-4, 4), vec2<i32>(4, -4), vec2<i32>(-4, -4),
+    vec2<i32>(6, 0), vec2<i32>(-6, 0), vec2<i32>(0, 6), vec2<i32>(0, -6)
+  );
+  for (var oi = 0; oi < 20; oi = oi + 1) {
+    let c = mid_load(ip, offs[oi], mx);
+    let w = clamp(1.0 - abs(easu_luma(c) - eL) * invThr, 0.0, 1.0);
+    wide += c * w;
+    wws += w;
+  }
+  let ew = (e * 3.0 + wide) / (3.0 + wws);
+  return mix(e, ew, min(1.0, hiW * 1.5));
+}
+
+// How strongly to dither a pixel (1 = full). The highlight expansion that follows is steepest near white and would amplify the
+// noise there, so it fades out on bright pixels while HDR is active.
+fn dither_amplitude(col: vec3<f32>) -> f32 {
+  if (P.flags.y > 0.5 && P.flags.z > 0.5) {
+    return 1.0 - 0.8 * smoothstep(0.55, 0.9, luma709(col));
+  }
+  return 1.0;
+}
+
 @fragment
 fn fs_final(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
   let local = pos.xy - P.dstRect.xy;
@@ -1827,39 +1898,16 @@ fn fs_final(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
   // at ~2.5/255 (8-bit codes), so 1-2 code band steps are smoothed while real edges stay intact.
   // easu_luma spans 0..2, hence the 0.5 to normalize the difference to 0..1.
   let eL = easu_luma(e0);
-  // The highlight expansion is steepest near white, so codec block steps there are amplified many times over: widen
-  // the threshold (up to ~4x) on bright pixels while HDR is active. Real edges are far above even the widened threshold.
-  var thrCodes = 2.5;
-  if (P.flags.y > 0.5 && P.flags.z > 0.5) {
-    thrCodes = thrCodes * (1.0 + 5.0 * smoothstep(1.3, 1.8, eL) * clamp(P.tone.z + 0.25, 0.0, 1.0));
-  }
+  let thrCodes = deband_threshold_codes(eL);
   let invThr = 0.5 * 255.0 / thrCodes;
   let wb = clamp(1.0 - abs(easu_luma(b) - eL) * invThr, 0.0, 1.0);
   let wd = clamp(1.0 - abs(easu_luma(d) - eL) * invThr, 0.0, 1.0);
   let wf = clamp(1.0 - abs(easu_luma(f) - eL) * invThr, 0.0, 1.0);
   let wh = clamp(1.0 - abs(easu_luma(h) - eL) * invThr, 0.0, 1.0);
   var e = (e0 + b * wb + d * wd + f * wf + h * wh) / (1.0 + wb + wd + wf + wh);
-  // Codec mosquito noise on flat bright areas forms blobs several pixels wide, which the 5-tap kernel cannot average
-  // out. On bright pixels, also gather a wider ring (radius 2, 4 and 6) with the same luma-similarity weights.
-  let hiW = clamp((thrCodes - 2.5) / 12.5, 0.0, 1.0);
-  if (thrCodes > 2.6) {
-    var wide = vec3<f32>(0.0);
-    var wws = 0.0;
-    var offs = array<vec2<i32>, 20>(
-      vec2<i32>(2, 0), vec2<i32>(-2, 0), vec2<i32>(0, 2), vec2<i32>(0, -2),
-      vec2<i32>(2, 2), vec2<i32>(-2, 2), vec2<i32>(2, -2), vec2<i32>(-2, -2),
-      vec2<i32>(4, 0), vec2<i32>(-4, 0), vec2<i32>(0, 4), vec2<i32>(0, -4),
-      vec2<i32>(4, 4), vec2<i32>(-4, 4), vec2<i32>(4, -4), vec2<i32>(-4, -4),
-      vec2<i32>(6, 0), vec2<i32>(-6, 0), vec2<i32>(0, 6), vec2<i32>(0, -6)
-    );
-    for (var oi = 0; oi < 20; oi = oi + 1) {
-      let c = mid_load(ip, offs[oi], mx);
-      let w = clamp(1.0 - abs(easu_luma(c) - eL) * invThr, 0.0, 1.0);
-      wide += c * w;
-      wws += w;
-    }
-    let ew = (e * 3.0 + wide) / (3.0 + wws);
-    e = mix(e, ew, min(1.0, hiW * 1.5));
+  let hiW = clamp((thrCodes - DEBAND_BASE_CODES) / DEBAND_HI_SPAN, 0.0, 1.0);
+  if (thrCodes > DEBAND_BASE_CODES + 0.1) {
+    e = deband_wide(ip, mx, e, eL, invThr, hiW);
   }
   var col = e;
 
@@ -1876,11 +1924,7 @@ fn fs_final(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
   // Triangular-PDF dither, +-1 LSB of 8-bit, in gamma space.
   let n1 = hash12(pos.xy);
   let n2 = hash12(pos.xy + vec2<f32>(17.0, 59.0));
-  // The highlight expansion that follows is steepest near white and would amplify the noise there, so fade it out on bright pixels while HDR is active.
-  var ditherAmp = 1.0;
-  if (P.flags.y > 0.5 && P.flags.z > 0.5) {
-    ditherAmp = 1.0 - 0.8 * smoothstep(0.55, 0.9, luma709(col));
-  }
+  let ditherAmp = dither_amplitude(col);
   col = clamp(col + vec3<f32>(ditherAmp * (n1 + n2 - 1.0) / 255.0), vec3<f32>(0.0), vec3<f32>(1.0));
 
   // Black floor: remove the video pedestal.

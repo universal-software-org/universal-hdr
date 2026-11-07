@@ -4,6 +4,50 @@
 // Where the overlay's canvas sits and what happens to the video under it: the canvas covers the video's content box, and the video is made
 // transparent while the canvas shows the picture (and given its own opacity back afterwards).
 
+type StyleSource = Pick<
+  CSSStyleDeclaration,
+  'position' | 'zIndex' | 'transform' | 'borderRadius' | 'filter' | 'display' | 'visibility'
+>;
+
+/**
+ * The properties the canvas gets (all `!important`) for a video with computed style `cs`: the list is the contract with every site's CSS.
+ * Pure, so it is tested without a DOM. `box` is the canvas's CSS box in its containing block; `extra` what the caller works out: the opacity
+ * the picture shows, the transform origin (shifted by the video's inset), whether the canvas is hidden, and how much to clip off its bottom.
+ */
+export function canvasStyleFor(
+  cs: StyleSource,
+  box: { left: number; top: number; width: number; height: number },
+  extra: { opacity: string; origin: string; hidden: boolean; clipBottom: number },
+): [string, string][] {
+  return [
+    ['position', cs.position === 'fixed' ? 'fixed' : 'absolute'],
+    ['pointer-events', 'none'],
+    ['margin', '0'],
+    ['border', '0'],
+    ['padding', '0'],
+    ['max-width', 'none'],
+    ['max-height', 'none'],
+    ['min-width', '0'],
+    ['min-height', '0'],
+    ['box-sizing', 'content-box'],
+    ['left', box.left + 'px'],
+    ['top', box.top + 'px'],
+    ['right', 'auto'],
+    ['bottom', 'auto'],
+    ['width', box.width + 'px'],
+    ['height', box.height + 'px'],
+    ['z-index', cs.zIndex],
+    ['transform', cs.transform],
+    ['transform-origin', extra.origin],
+    ['border-radius', cs.borderRadius],
+    ['opacity', extra.opacity],
+    ['filter', cs.filter || 'none'],
+    ['display', cs.display === 'none' || extra.hidden ? 'none' : 'block'],
+    ['visibility', cs.visibility === 'hidden' ? 'hidden' : 'visible'],
+    ['clip-path', extra.clipBottom > 0 ? `inset(0px 0px ${extra.clipBottom}px 0px)` : 'none'],
+  ];
+}
+
 /** Puts a canvas exactly over a video's content box (where the video paints), in the same containing block. */
 export class CanvasPlacement {
   /** The video's content box in CSS pixels, as of the last apply(). */
@@ -49,33 +93,11 @@ export class CanvasPlacement {
 
     // The site's own opacity (a hover preview kept at 0, a crossfade between players) applies to the picture, and so does its filter.
     const opacity = this.hider?.hidden ? this.hider.siteOpacity : cs.opacity;
-    const props: [string, string][] = [
-      ['position', cs.position === 'fixed' ? 'fixed' : 'absolute'],
-      ['pointer-events', 'none'],
-      ['margin', '0'],
-      ['border', '0'],
-      ['padding', '0'],
-      ['max-width', 'none'],
-      ['max-height', 'none'],
-      ['min-width', '0'],
-      ['min-height', '0'],
-      ['box-sizing', 'content-box'],
-      ['left', video.offsetLeft + insetX + 'px'],
-      ['top', video.offsetTop + insetY + 'px'],
-      ['right', 'auto'],
-      ['bottom', 'auto'],
-      ['width', this.cssW + 'px'],
-      ['height', this.cssH + 'px'],
-      ['z-index', cs.zIndex],
-      ['transform', cs.transform],
-      ['transform-origin', origin],
-      ['border-radius', cs.borderRadius],
-      ['opacity', opacity],
-      ['filter', cs.filter || 'none'],
-      ['display', cs.display === 'none' || !showPicture ? 'none' : 'block'],
-      ['visibility', cs.visibility === 'hidden' ? 'hidden' : 'visible'],
-      ['clip-path', this.clipBottom > 0 ? `inset(0px 0px ${this.clipBottom}px 0px)` : 'none'],
-    ];
+    const props = canvasStyleFor(
+      cs,
+      { left: video.offsetLeft + insetX, top: video.offsetTop + insetY, width: this.cssW, height: this.cssH },
+      { opacity, origin, hidden: !showPicture, clipBottom: this.clipBottom },
+    );
     if (this.canvas.slot !== video.slot) this.canvas.slot = video.slot; // a slotted video (in a web component) needs its sibling in the same slot
     const s = this.canvas.style;
     // Skip redundant writes (this runs periodically); re-apply if the site wiped our style.

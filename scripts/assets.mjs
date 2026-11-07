@@ -2,7 +2,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 // The build-time assets embedded in the background worker (wxt.config.ts) and in tools/ai-browser-check.
-// The WGSL is shared/prelude_web.wgsl followed by shared/shaders.wgsl (web prelude first).
+// The WGSL is shared/prelude_web.wgsl, shared/shaders.wgsl and the generated shared/shaders_ai.wgsl, in that order.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -12,7 +12,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const rd = (p) => fs.readFileSync(path.join(root, p), 'utf8');
 
 export function readWgsl() {
-  return rd('shared/prelude_web.wgsl') + rd('shared/shaders.wgsl');
+  return rd('shared/prelude_web.wgsl') + rd('shared/shaders.wgsl') + rd('shared/shaders_ai.wgsl');
 }
 
 /** { model id: base64 of its weight blob } for every network (and MicroSR kernel predictor) in shared/ai/models.json. */

@@ -51,7 +51,7 @@ describe('AI models', () => {
   });
 
   it('shader array size, shader entry points agree with the models', () => {
-    const wgsl = readFileSync(new URL('../shared/shaders.wgsl', import.meta.url), 'utf8');
+    const wgsl = readFileSync(new URL('../shared/shaders_ai.wgsl', import.meta.url), 'utf8');
     expect(Math.max(...AI_MODELS.map(aiVec4s))).toBe(AI_MAX_VEC4S);
     expect(wgsl).toContain(`var<uniform> aiw: array<vec4<f32>, ${AI_MAX_VEC4S}>`);
     for (const m of AI_MODELS) {
@@ -103,7 +103,7 @@ describe('MicroSR-1Pass', () => {
   });
 
   it('the shader has the upscale entry point of every width', () => {
-    const wgsl = readFileSync(new URL('../shared/shaders.wgsl', import.meta.url), 'utf8');
+    const wgsl = readFileSync(new URL('../shared/shaders_ai.wgsl', import.meta.url), 'utf8');
     for (const m of list.micro) expect(wgsl, m.id).toContain(`fn fs_easu_micro_${m.hid}(`);
   });
 });

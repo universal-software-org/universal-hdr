@@ -46,7 +46,7 @@ from before this existed cannot be taken over, so already-open pages that still 
 ## AI upscaler
 
 The popup's "Upscaler" dropdown is a preset: **Auto** (default), **Low**, **Lite**, **Medium**, **High**, **Max**. Low is plain EASU (no AI). Lite is a tiny one-pass network that replaces EASU itself
-(`fs_easu_micro_12`). Medium, High and Max run a small neural net on the luma channel before the normal upscale (`src/content/ai.ts`, passes `fs_ai_*` / `fs_easu_ai` in `shared/shaders.wgsl`).
+(`fs_easu_micro_12`). Medium, High and Max run a small neural net on the luma channel before the normal upscale (`src/content/ai.ts`, passes `fs_ai_*` / `fs_easu_ai` in `shared/shaders_ai.wgsl`).
 The AI presets only run when the picture is scaled up by more than 1.3x and fall back to EASU while their pipelines build. Preset -> model is `presets` and `micro` in `shared/ai/models.json`; the architectures are described in [`shared/ai/README.md`](../shared/ai/README.md):
 
 | Preset | Model                     | Cost vs Max                      | Passes            | Expected gain over Low at 1.4x | at 2x         | at 3x         |

@@ -2,10 +2,10 @@
 # This Source Code Form is subject to the terms of the Mozilla Public
 # License, v. 2.0. If a copy of the MPL was not distributed with this
 # file, You can obtain one at https://mozilla.org/MPL/2.0/.
-"""Generates the AI upscaler section of shared/shaders.wgsl (straight-line code with constant indices: loops over local arrays compile
-to slow indexed temporaries with FXC) and splices it in between the AI_BEGIN / AI_END marker comments.
+"""Generates shared/shaders_ai.wgsl, the AI upscaler passes (straight-line code with constant indices: loops over local arrays compile
+to slow indexed temporaries with FXC).
 
-    python3 scripts/gen-ai-wgsl.py [--check]      (--check fails if shaders.wgsl is not up to date)
+    python3 scripts/gen-ai-wgsl.py [--check]      (--check fails if shaders_ai.wgsl is not up to date)
 
 One set of passes is generated for every network shape in shared/ai/models.json (channels, ReLU layers, residual or not); all models
 of a shape share its entry points and only differ in the weights uploaded to `aiw`. Blob layout (vec4 units),
@@ -240,11 +240,6 @@ def gen():
     return "\n".join(o) + "\n"
 
 
-def splice(src, new):
-    a, b = src.index("// AI_BEGIN"), src.index("// AI_END") + len("// AI_END\n")
-    return src[:a] + new + src[b:]
-
-
 def same_f32(text):
     """Float literals reduced to f32 precision, so --check ignores digits beyond what the shader can represent."""
     def r(m):
@@ -253,9 +248,9 @@ def same_f32(text):
 
 
 if __name__ == "__main__":
-    path = __file__.replace("scripts/gen-ai-wgsl.py", "shared/shaders.wgsl")
-    src = open(path).read()
-    out = splice(src, gen())
+    path = __file__.replace("scripts/gen-ai-wgsl.py", "shared/shaders_ai.wgsl")
+    out = gen()
     if "--check" in sys.argv:
-        sys.exit(0 if same_f32(out) == same_f32(src) else "shared/shaders.wgsl is not up to date: run scripts/gen-ai-wgsl.py")
+        src = open(path).read()
+        sys.exit(0 if same_f32(out) == same_f32(src) else "shared/shaders_ai.wgsl is not up to date: run scripts/gen-ai-wgsl.py")
     open(path, "w").write(out)

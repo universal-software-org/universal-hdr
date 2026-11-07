@@ -23,10 +23,11 @@ describe('.output/chrome-mv3/', () => {
     }
   });
 
-  it('background.js embeds the exact WGSL (web prelude first, then shared shaders), and content.js does not', () => {
+  it('background.js embeds the exact WGSL (web prelude first, then the shared shaders and the generated AI passes), and content.js does not', () => {
     const wgsl =
       fs.readFileSync(path.join(root, 'shared/prelude_web.wgsl'), 'utf8') +
-      fs.readFileSync(path.join(root, 'shared/shaders.wgsl'), 'utf8');
+      fs.readFileSync(path.join(root, 'shared/shaders.wgsl'), 'utf8') +
+      fs.readFileSync(path.join(root, 'shared/shaders_ai.wgsl'), 'utf8');
     // The plugin emits the string as a JSON literal and the build is not minified, so it is in background.js verbatim.
     expect(read('background.js').includes(JSON.stringify(wgsl)), 'exact WGSL string literal not found').toBe(true);
     // The content script runs in every frame of every page: the shaders and weights stay out of it (src/content/assets.ts).

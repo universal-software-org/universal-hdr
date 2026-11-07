@@ -37,7 +37,7 @@ export const DEFAULT_AI_MODEL: string = modelList.default;
 export const PRESET_MODELS: Readonly<Record<'medium' | 'high' | 'max', string>> = modelList.presets;
 /** The MicroSR net the Lite preset runs. */
 export const MICRO_MODEL: MicroModel = modelList.micro[0]!;
-/** Size of the weights uniform array in the shader (the largest blob); smaller blobs are padded. Must match shared/shaders.wgsl. */
+/** Size of the weights uniform array in the shader (the largest blob); smaller blobs are padded. Must match shared/shaders_ai.wgsl. */
 export const AI_MAX_VEC4S = 3085;
 /** The network doubles the luma, so it only runs when the picture is scaled up clearly (the same 1.3x mpv's upscaler shaders use). */
 export const AI_MIN_SCALE = 1.3;

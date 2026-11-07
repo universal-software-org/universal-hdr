@@ -4,7 +4,7 @@
 // AI upscaler (small luma doublers, see shared/ai/models.json), `mid + 3` fragment passes write 8- or
 // 16-channel feature maps as 2 or 4 rgba16float textures each (MRT), the last one the 2x2 depth-to-space samples of the doubled luma (plus the
 // bicubic base for residual networks); `fs_easu_ai` then resamples that and swaps it into the normal upscale (chroma is kept).
-// See shared/shaders.wgsl (fs_ai_*) for the networks. Pipelines are per network shape; switching between models of one shape only
+// See shared/shaders_ai.wgsl (fs_ai_*) for the networks. Pipelines are per network shape; switching between models of one shape only
 // rewrites the weights buffer.
 import { loadedAssets } from './assets';
 import { AI_MAX_VEC4S, aiGroups, aiShape, decodeWeights } from './aimodels';

@@ -1,4 +1,4 @@
-/** Bind-group slots, as declared by `@group(0) @binding(n)` in shared/shaders.wgsl: one table so a renumbering there is a one-place change here. */
+/** Bind-group slots, as declared by `@group(0) @binding(n)` in shared/shaders.wgsl and shaders_ai.wgsl: one table so a renumbering there is a one-place change here. */
 export const B = {
   UNIFORMS: 0,
   SAMPLER: 1,

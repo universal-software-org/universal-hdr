@@ -5,8 +5,8 @@
 // scripts/gen-ai-wgsl.py) reads the 4x4 source window per output pixel, runs a tiny network on it and applies the predicted kernel to the RGB taps, so
 // there are no feature-map textures and no separate resample. Same bindings as the EASU pass plus the weights uniform (binding 9).
 import { loadedAssets } from './assets';
-import { AI_MAX_VEC4S, decodeMicroWeights } from './aimath';
-import type { MicroModel } from './aimath';
+import { AI_MAX_VEC4S, decodeMicroWeights } from './aimodels';
+import type { MicroModel } from './aimodels';
 import type { GpuState } from './gpu';
 import { B } from './bindings';
 import { fullscreenPass } from './pass';

@@ -4,7 +4,7 @@
 import { parsePlatform, platformNote } from '../shared/platform';
 import { onBattery } from '../shared/power';
 import type { PagePower } from '../shared/power';
-import type { Settings, StatusFrame } from '../shared/types';
+import { AI_UNAVAILABLE_NOTE, type Settings, type StatusFrame } from '../shared/types';
 
 function percent(v: number | string): string {
   return `${Math.round(Number(v) * 100)}%`;
@@ -97,7 +97,7 @@ export function statusBlocks(frames: StatusFrame[]): StatusBlock[] {
       ];
       if (o.upscaler) item.push(ln('Upscaler', o.upscaler));
       if (o.upscalerNote)
-        item.push(ln('Upscaler note', o.upscalerNote, o.upscalerNote.startsWith('AI unavailable') ? 'bad' : 'warn'));
+        item.push(ln('Upscaler note', o.upscalerNote, o.upscalerNote.startsWith(AI_UNAVAILABLE_NOTE) ? 'bad' : 'warn'));
       if (o.sourceHdr)
         item.push(
           ln(

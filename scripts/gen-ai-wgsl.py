@@ -122,7 +122,7 @@ def gen():
     w("//   L0 1->C | L1..Lmid C->C + ReLU | L(mid+1) C->C | L(mid+2) (L(mid+1) + L0) C->4 | depth-to-space(2) [+ bicubic(luma)] | clamp.")
     w("//   'All-ReLU' shapes (suffix a): ReLU after L0 and after every hidden layer, no long skip (same layers and cost).")
     w("// C = 8, 12 or 16 channels = 2, 3 or 4 rgba16float textures (MRT). Entry points are fs_ai_<shape>_l<k>, k = 0 .. mid + 2.")
-    w("// Weights: shared/ai/*.bin (see shared/ai/README.md). AI_MAX_VEC4S in src/content/aimath.ts must")
+    w("// Weights: shared/ai/*.bin (see shared/ai/README.md). AI_MAX_VEC4S in src/content/aimodels.ts must")
     w("// match the array size; a smaller blob is padded.")
     w("")
     w(f"@group(0) @binding(9) var<uniform> aiw: array<vec4<f32>, {max_vec4s}>;")

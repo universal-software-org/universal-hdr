@@ -6,7 +6,7 @@ import WGSL from 'virtual:wgsl';
 import WEIGHTS from 'virtual:ai-weights';
 import { fakeDevice } from './fakegpu';
 import type { FakeDevice } from './fakegpu';
-import { AI_MAX_VEC4S, AI_MODELS, MICRO_MODEL, aiShape } from '../src/content/aimath';
+import { AI_MAX_VEC4S, AI_MODELS, MICRO_MODEL, aiShape } from '../src/content/aimodels';
 
 type GpuModule = typeof import('../src/content/gpu');
 type StateModule = typeof import('../src/content/state');

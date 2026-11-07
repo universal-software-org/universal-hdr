@@ -7,8 +7,8 @@
 // See shared/shaders.wgsl (fs_ai_*) for the networks. Pipelines are per network shape; switching between models of one shape only
 // rewrites the weights buffer.
 import { loadedAssets } from './assets';
-import { AI_MAX_VEC4S, aiGroups, aiShape, decodeWeights } from './aimath';
-import type { AiModel } from './aimath';
+import { AI_MAX_VEC4S, aiGroups, aiShape, decodeWeights } from './aimodels';
+import type { AiModel } from './aimodels';
 import type { GpuState } from './gpu';
 import { B } from './bindings';
 import { fullscreenPass } from './pass';

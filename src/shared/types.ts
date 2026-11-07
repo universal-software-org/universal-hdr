@@ -94,6 +94,9 @@ export interface GpuInfo {
 }
 
 /** Per-video status line data (content Overlay.status() -> popup). */
+/** What an `upscalerNote` starts with when the AI build failed: the popup shows that one as an error, the others as a warning. */
+export const AI_UNAVAILABLE_NOTE = 'AI unavailable, using EASU';
+
 export interface OverlayStatus {
   w: number;
   h: number;

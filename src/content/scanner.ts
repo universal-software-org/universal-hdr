@@ -94,16 +94,19 @@ function collectVideos(): HTMLVideoElement[] {
   return out;
 }
 
+/** Destroys the overlays whose video has left the page. */
+function destroyDisconnected(): void {
+  for (const ov of Array.from(overlays)) if (!ov.video.isConnected) ov.destroy('video removed', false);
+}
+
 export function scan(): void {
   if (phase !== 'running') return;
   // A video removed before it became eligible is let go (it is looked at afresh if it comes back).
   for (const v of Array.from(waiting.keys())) if (!v.isConnected) stopWaiting(v);
+  destroyDisconnected();
   for (const ov of Array.from(overlays)) {
-    if (!ov.video.isConnected) ov.destroy('video removed', false);
-    else {
-      ov.ensurePlaced();
-      ov.watchdog();
-    }
+    ov.ensurePlaced();
+    ov.watchdog();
   }
   if (!isActive()) return;
   for (const v of collectVideos()) consider(v);
@@ -149,11 +152,7 @@ export function onMutations(records: MutationRecord[]): void {
       else if (el.querySelectorAll) el.querySelectorAll('video').forEach(consider);
     }
   }
-  if (removed) {
-    for (const ov of Array.from(overlays)) {
-      if (!ov.video.isConnected) ov.destroy('video removed', false);
-    }
-  }
+  if (removed) destroyDisconnected();
 }
 
 let scrolledPanes = new Set<Element>();

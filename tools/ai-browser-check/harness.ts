@@ -7,8 +7,8 @@ import golden from '../../shared/ai/golden.json';
 import { AiTextures, createAiGpu } from '../../src/content/ai';
 import { provideAssets } from '../../src/content/assets';
 import type { AiGpu } from '../../src/content/ai';
-import { AI_MODELS, aiShape } from '../../src/content/aimath';
-import type { AiModel } from '../../src/content/aimath';
+import { AI_MODELS, aiShape } from '../../src/content/aimodels';
+import type { AiModel } from '../../src/content/aimodels';
 
 provideAssets({ wgsl: WGSL, weights: WEIGHTS }); // no background worker here
 

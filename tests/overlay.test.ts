@@ -5,11 +5,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fakeDevice, fakeGpu, pipelineName } from './fakegpu';
 import type { FakeDevice } from './fakegpu';
 import type { GpuState } from '../src/content/gpu';
-import { MICRO_MODEL, aiShape } from '../src/content/aimath';
+import { MICRO_MODEL, aiShape } from '../src/content/aimodels';
 import { U } from '../src/content/uniforms';
 import { provideAssets } from '../src/content/assets';
 import WEIGHTS from 'virtual:ai-weights';
-import type { AiModel } from '../src/content/aimath';
+import type { AiModel } from '../src/content/aimodels';
 
 const gpu = vi.hoisted(() => ({
   current: null as unknown as GpuState,

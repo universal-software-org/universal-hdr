@@ -13,12 +13,10 @@ import {
   aiPasses,
   aiShape,
   aiVec4s,
-  aiWanted,
   decodeWeights,
-  resolvePreset,
-  upscalerNote,
-  upscalerStatus,
-} from '../src/content/aimath';
+} from '../src/content/aimodels';
+import { aiWanted, resolvePreset } from '../src/content/aimath';
+import { upscalerNote, upscalerStatus } from '../src/content/upscalerstatus';
 
 const blobOf = (file: string) => readFileSync(new URL(`../shared/ai/${file}`, import.meta.url));
 

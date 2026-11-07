@@ -159,6 +159,10 @@ export function listProfiles(s: Settings): [string, Profile][] {
     .sort((a, b) => a[0].localeCompare(b[0], undefined, { numeric: true }));
 }
 
+// Convention for the helpers below: the `void` ones (deleteProfile, setValue, setProfileEnabled, setSiteDisabled) edit the draft they are
+// given, which the popup's `update()` clones for them first; `resetToDefaults` returns the Settings to use because it may replace the whole
+// object. `mergeSettings`/`resolveSettings` never touch their input.
+
 /** Removes a saved profile entirely (its values are gone, unlike turning it off). */
 export function deleteProfile(s: Settings, id: string): void {
   delete s.profiles[id];

@@ -4,8 +4,11 @@
 import { errMessage } from '../shared/errors';
 import type { OverlayStatus } from '../shared/types';
 import type { AiGpu } from './ai';
-import { MICRO_MODEL, aiModel, aiShape, aiWanted, resolvePreset, upscalerNote, upscalerStatus } from './aimath';
-import type { AiModel, Resolved, Tier } from './aimath';
+import { MICRO_MODEL, aiModel, aiShape } from './aimodels';
+import { aiWanted, resolvePreset } from './aimath';
+import { upscalerNote, upscalerStatus } from './upscalerstatus';
+import type { AiModel } from './aimodels';
+import type { Resolved, Tier } from './aimath';
 import { integratedGpu } from './autotable';
 import { emptyLayout, fitLayout } from './fit';
 import { FramePump } from './framepump';

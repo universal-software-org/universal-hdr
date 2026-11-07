@@ -26,12 +26,18 @@ export function resolvePower(source: PowerSource, fromApp: PowerState, fromBatte
 /** Battery settings apply on battery and when nothing detected the state (a laptop that cannot be told from a desktop counts as one on battery). */
 export const onBattery = (state: PowerState): boolean => state !== 'plugged';
 
+/**
+ * The upscaler preset forced on battery. What runs on battery is decided here (this preset and the battery switches), in `autotable.ts`
+ * `POWER_GATES` (the tiers Auto may pick) and described in `popup/status.ts` `batteryEffect`; change them together.
+ */
+export const BATTERY_PRESET = 'low' as const satisfies Settings['preset'];
+
 /** The settings in effect for a power state: on battery the battery switches can turn parts off, and the upscaler is plain EASU. */
 export function applyPower(s: Settings, state: PowerState): Settings {
   if (!onBattery(state)) return s;
   return {
     ...s,
-    preset: 'low',
+    preset: BATTERY_PRESET,
     vsr: s.vsr && s.batteryVsr,
     hdr: s.hdr && s.batteryHdr,
     enabled: s.enabled && s.batteryEnabled,

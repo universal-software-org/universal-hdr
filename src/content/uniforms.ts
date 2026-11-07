@@ -28,8 +28,8 @@ export const U = {
   SHADOW_GAMMA: 21,
   STATS_DT: 22,
   ADAPTIVE: 24,
-  CLEANUP: 25,
-  RESET_PREV: 26,
+  // [25] and [26] are unused: they were the source clean-up strength and its reset flag. The slots stay so the layout, which the desktop host
+  // shares, does not move.
   RESET_STATS: 27,
 } as const;
 
@@ -53,11 +53,9 @@ export type UniformSettings = Pick<
   | 'vsr'
   | 'hdr'
   | 'sharpness'
-  | 'encoding'
   | 'blackFloor'
   | 'shadowGamma'
   | 'adaptive'
-  | 'cleanup'
 >;
 
 export interface UniformInputs {
@@ -67,17 +65,9 @@ export interface UniformInputs {
   hdrAvailable: boolean;
   /** True when the canvas had to fall back to the 'srgb' color space (shader must sRGB-encode). */
   canvasSrgbFallback: boolean;
-  resetPrev: boolean;
   resetStats: boolean;
   /** Seconds since the previous scene analysis (0 / omitted = unknown, the shader assumes 60 fps). */
   statsDt?: number;
-}
-
-/** 'srgb' / 'linear' force the output transfer; anything else ('auto') follows the canvas color-space fallback. */
-export function resolveSrgbEncoding(encoding: string, canvasSrgbFallback: boolean): boolean {
-  if (encoding === 'srgb') return true;
-  if (encoding === 'linear') return false;
-  return canvasSrgbFallback;
 }
 
 function clampOrDefault(v: unknown, lo: number, hi: number, fallback: number): number {
@@ -95,7 +85,7 @@ function clampOrDefault(v: unknown, lo: number, hi: number, fallback: number): n
  *   [12..15] flags   : vsr, hdr, hdrAvailable, sharpness
  *   [16..19] misc    : encodeSrgb, 0 (was the Lanczos3 flag), 0, 0
  *   [20..23] grade   : blackFloor, shadowGamma, statsDt, 0
- *   [24..27] adapt   : adaptive, cleanup (0 when off), resetPrev, resetStats
+ *   [24..27] adapt   : adaptive, 0, 0, resetStats
  */
 export function packUniforms(
   inputs: UniformInputs,
@@ -120,16 +110,12 @@ export function packUniforms(
   u[U.HDR] = st.hdr && !inputs.sourceHdr ? 1 : 0;
   u[U.HDR_AVAILABLE] = inputs.hdrAvailable ? 1 : 0;
   u[U.SHARPNESS] = st.sharpness;
-  u[U.ENCODE_SRGB] = resolveSrgbEncoding(st.encoding, inputs.canvasSrgbFallback) ? 1 : 0;
+  u[U.ENCODE_SRGB] = inputs.canvasSrgbFallback ? 1 : 0;
   // Clamped: the shader divides by (1 - blackFloor) and needs shadowGamma > 0 for pow().
   u[U.BLACK_FLOOR] = clampOrDefault(st.blackFloor, 0, 0.2, DEFAULTS.blackFloor);
   u[U.SHADOW_GAMMA] = clampOrDefault(st.shadowGamma, 0.5, 2, DEFAULTS.shadowGamma);
   u[U.STATS_DT] = clampOrDefault(inputs.statsDt ?? 0, 0, 0.25, 0);
   u[U.ADAPTIVE] = clampOrDefault(st.adaptive, 0, 1, DEFAULTS.adaptive);
-  let c = clampOrDefault(st.cleanup, 0, 1, DEFAULTS.cleanup);
-  if (c <= 0.001) c = 0; // matches the shader's use_clean() threshold: pass 0 is skipped iff 0
-  u[U.CLEANUP] = c;
-  u[U.RESET_PREV] = inputs.resetPrev ? 1 : 0;
   u[U.RESET_STATS] = inputs.resetStats ? 1 : 0;
   return u;
 }

@@ -264,7 +264,7 @@ describe('popup app', () => {
 });
 
 describe('popup settings', () => {
-  it('saves the peak preset, the upscaling preset, the encoding and the power source', async () => {
+  it('saves the peak preset, the upscaling preset and the power source', async () => {
     const root = await mount();
     choose(root, 'peakPreset', '600');
     await vi.waitFor(() => expect(lastSaved()).toMatchObject({ peakNits: 600, paperWhite: 138, peakAuto: false }));
@@ -272,8 +272,6 @@ describe('popup settings', () => {
     choose(root, 'preset', 'high');
     await vi.waitFor(() => expect(lastSaved()).toMatchObject({ preset: 'high' }));
     expect($(root, 'presetNote').textContent).toContain('three times the work of Medium');
-    choose(root, 'encoding', 'linear');
-    await vi.waitFor(() => expect(lastSaved()).toMatchObject({ encoding: 'linear' }));
     choose(root, 'powerSource', 'battery');
     await vi.waitFor(() => expect(lastSaved()).toMatchObject({ powerSource: 'battery' }));
     expect($(root, 'powerNote').textContent).toBe('Always treated as on battery: the battery options apply.');

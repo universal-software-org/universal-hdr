@@ -36,14 +36,12 @@ export interface GpuState {
   buildFailures: Map<string, string>;
   layoutEasu: GPUBindGroupLayout;
   layoutFinal: GPUBindGroupLayout;
-  layoutClean: GPUBindGroupLayout;
   layoutCompute: GPUBindGroupLayout;
   /** Tone-map LUT build (`cs_tone_lut`): the uniforms and the storage texture the table is written to. */
   layoutToneLut: GPUBindGroupLayout;
   sampler: GPUSampler;
   easuPipeline: GPURenderPipeline;
   finalPipeline: GPURenderPipeline;
-  cleanPipeline: GPURenderPipeline;
   histPipeline: GPUComputePipeline;
   statsPipeline: GPUComputePipeline;
   toneLutPipeline: GPUComputePipeline;
@@ -133,15 +131,6 @@ async function createGPU(): Promise<GpuState> {
       { binding: B.UNIFORMS, visibility: FRAGMENT, buffer: { type: 'uniform' } },
       { binding: B.SAMPLER, visibility: FRAGMENT, sampler: { type: 'filtering' } },
       { binding: B.EXTERNAL, visibility: FRAGMENT, externalTexture: {} },
-      { binding: B.CLEAN, visibility: FRAGMENT, texture: { sampleType: 'float', viewDimension: '2d' } },
-    ],
-  });
-  const layoutClean = device.createBindGroupLayout({
-    label: 'uhdr-clean-layout',
-    entries: [
-      { binding: B.UNIFORMS, visibility: FRAGMENT, buffer: { type: 'uniform' } },
-      { binding: B.EXTERNAL, visibility: FRAGMENT, externalTexture: {} },
-      { binding: B.PREV, visibility: FRAGMENT, texture: { sampleType: 'unfilterable-float', viewDimension: '2d' } },
     ],
   });
   const COMPUTE = GPUShaderStage.COMPUTE;
@@ -183,7 +172,7 @@ async function createGPU(): Promise<GpuState> {
     addressModeV: 'clamp-to-edge',
   });
 
-  const [easuPipeline, finalPipeline, cleanPipeline, histPipeline, statsPipeline, toneLutPipeline] = await Promise.all([
+  const [easuPipeline, finalPipeline, histPipeline, statsPipeline, toneLutPipeline] = await Promise.all([
     device.createRenderPipelineAsync({
       label: 'uhdr-easu',
       layout: device.createPipelineLayout({ bindGroupLayouts: [layoutEasu] }),
@@ -196,13 +185,6 @@ async function createGPU(): Promise<GpuState> {
       layout: device.createPipelineLayout({ bindGroupLayouts: [layoutFinal] }),
       vertex: { module, entryPoint: 'vs_main' },
       fragment: { module, entryPoint: 'fs_final', targets: [{ format: canvasFormat }] },
-      primitive: { topology: 'triangle-list' },
-    }),
-    device.createRenderPipelineAsync({
-      label: 'uhdr-clean',
-      layout: device.createPipelineLayout({ bindGroupLayouts: [layoutClean] }),
-      vertex: { module, entryPoint: 'vs_main' },
-      fragment: { module, entryPoint: 'fs_clean', targets: [{ format: 'rgba16float' }] },
       primitive: { topology: 'triangle-list' },
     }),
     device.createComputePipelineAsync({
@@ -235,13 +217,11 @@ async function createGPU(): Promise<GpuState> {
     buildFailures: new Map(),
     layoutEasu,
     layoutFinal,
-    layoutClean,
     layoutCompute,
     layoutToneLut,
     sampler,
     easuPipeline,
     finalPipeline,
-    cleanPipeline,
     histPipeline,
     statsPipeline,
     toneLutPipeline,

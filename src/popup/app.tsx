@@ -12,7 +12,6 @@ import {
   isProfileActive,
   listProfiles,
   mergeSettings,
-  ENCODINGS,
   POWER_SOURCES,
   PRESETS,
   resetToDefaults,
@@ -396,7 +395,6 @@ function Popup({ loaded }: { loaded: Loaded }) {
 
   const auto = !!getValue('peakAuto');
   const pi = matchingPreset(effective('peakNits'), effective('paperWhite'));
-  const enc = getValue('encoding');
   const preset = PRESETS.includes(getValue('preset')) ? getValue('preset') : 'auto';
   const power = pagePower ?? resolvePower(settings.powerSource, powerOfAc(companion.state?.ac ?? null), batteryPower);
   // Why it is not connected: the browser's own error, or what the background found (it is not asked when the permission is missing).
@@ -443,7 +441,6 @@ function Popup({ loaded }: { loaded: Loaded }) {
     peakNote: peakNote(),
     paperWhiteHint: paperWhiteHint(effective('paperWhite'), effective('peakNits'), getValue('shadowGamma')),
     paperWhiteWin: windowsSdrHint(effective('paperWhite')),
-    encoding: ENCODINGS.includes(enc) ? enc : 'auto',
     preset,
     presetNote: PRESET_NOTES[preset] ?? '',
     onBattery: onBattery(power.state),
@@ -465,7 +462,6 @@ function Popup({ loaded }: { loaded: Loaded }) {
     },
     slide: (id, v) => update((s) => setV(s, latest.current.display, id, v), true),
     slideEnd: () => persist(false),
-    encoding: (v) => setValue('encoding', v),
     peakPreset: (v) =>
       update((s) => {
         const d = latest.current.display;

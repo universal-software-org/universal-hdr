@@ -33,8 +33,6 @@ const OLD_DEFAULTS = {
   shadowGamma: 1,
   sharpness: 0.6,
   adaptive: 1.0,
-  cleanup: 0.4,
-  encoding: 'auto',
   preset: 'auto',
   powerSource: 'auto',
   batteryVsr: false,
@@ -54,10 +52,8 @@ const OLD_PROFILE_KEYS = [
   'shadowGamma',
   'sharpness',
   'adaptive',
-  'cleanup',
   'hdr',
   'vsr',
-  'encoding',
   'preset',
 ];
 
@@ -107,16 +103,15 @@ describe('mergeSettings', () => {
     expect(mergeSettings({ disabledSites: ['a.com', 3, null, 'b.org'] }).disabledSites).toEqual(['a.com', 'b.org']);
   });
   it('clamps numbers to the slider ranges and replaces non-numbers with the default', () => {
-    const s = mergeSettings({ peakNits: 99999, paperWhite: 1, saturation: '1.2', sharpness: NaN, cleanup: Infinity });
+    const s = mergeSettings({ peakNits: 99999, paperWhite: 1, saturation: '1.2', sharpness: NaN });
     expect(s.peakNits).toBe(RANGES.peakNits.max);
     expect(s.paperWhite).toBe(RANGES.paperWhite.min);
     expect(s.saturation).toBe(DEFAULTS.saturation);
     expect(s.sharpness).toBe(DEFAULTS.sharpness);
-    expect(s.cleanup).toBe(DEFAULTS.cleanup);
   });
   it('replaces non-booleans and unknown choices with the default', () => {
-    const s = mergeSettings({ enabled: 0, hdr: 'yes', vsr: false, encoding: 'pq', preset: 'ultra', peakAuto: true });
-    expect(s).toMatchObject({ enabled: true, hdr: true, vsr: false, encoding: 'auto', preset: 'auto', peakAuto: true });
+    const s = mergeSettings({ enabled: 0, hdr: 'yes', vsr: false, preset: 'ultra', peakAuto: true });
+    expect(s).toMatchObject({ enabled: true, hdr: true, vsr: false, preset: 'auto', peakAuto: true });
   });
   it('every default is valid, and every range holds its default', () => {
     expect(mergeSettings(DEFAULTS)).toEqual(mergeSettings(null));
@@ -224,9 +219,9 @@ describe('resolveSettings', () => {
     expect(settings.hdr).toBe(false);
   });
   it('falsy-but-defined values override (0, false, "")', () => {
-    const raw = withProfile('7', { enabled: true, values: { cleanup: 0, vsr: false } });
+    const raw = withProfile('7', { enabled: true, values: { sharpness: 0, vsr: false } });
     const { settings } = resolveSettings(raw, 7);
-    expect(settings.cleanup).toBe(0);
+    expect(settings.sharpness).toBe(0);
     expect(settings.vsr).toBe(false);
   });
   it('does not mutate the input', () => {
@@ -385,7 +380,6 @@ describe('resetToDefaults', () => {
     const v = r.profiles['3']?.values ?? {};
     expect(Object.keys(v).sort()).toEqual([...PROFILE_KEYS].sort());
     expect(v.peakNits).toBe(1000);
-    expect(v.encoding).toBe('auto');
   });
   it('inactive profile: global reset', () => {
     const s = withProfile('3', { name: 'Dell', enabled: false, values: { peakNits: 5 } }, { peakNits: 600 });

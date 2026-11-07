@@ -31,27 +31,14 @@ export interface MidTarget {
   bindGroupCompute: GPUBindGroup;
 }
 
-/** Ping-pong textures at source size for the clean-up pass: one is written each frame, the other holds the previous frame. */
-export interface CleanTargets {
-  w: number;
-  h: number;
-  textures: [GPUTexture, GPUTexture];
-  views: [GPUTextureView, GPUTextureView];
-}
-
 export class FrameResources {
   readonly g: GpuState;
   readonly uniformBuffer: GPUBuffer;
   readonly histBuffer: GPUBuffer;
   readonly statsBuffer: GPUBuffer;
-  /** 1x1 stand-in for the clean texture when clean-up is off. */
-  readonly dummyView: GPUTextureView;
   /** What the tone-map LUT was last built for ('' = not built since it was made). */
   toneLutKey = '';
   mid: MidTarget | null = null;
-  clean: CleanTargets | null = null;
-  /** Index of the clean texture written this frame. */
-  cleanIdx: 0 | 1 = 0;
   /** AI upscaler feature maps (empty unless the AI upscaler is running). */
   readonly ai = new AiTextures();
   /** Output pixel read-back, only when the page asked for it (probe.ts). */
@@ -78,14 +65,6 @@ export class FrameResources {
       this.statsBuffer = this.own(
         device.createBuffer({ label: 'uhdr-stats', size: 32, usage: GPUBufferUsage.STORAGE }),
       );
-      this.dummyView = this.own(
-        device.createTexture({
-          label: 'uhdr-dummy',
-          size: [1, 1],
-          format: 'rgba16float',
-          usage: GPUTextureUsage.TEXTURE_BINDING,
-        }),
-      ).createView();
       if (probe) this.probe = this.own(new PixelProbe(device, g.canvasFormat));
     } catch (err) {
       this.destroy(); // what was created before the failure
@@ -174,38 +153,8 @@ export class FrameResources {
     }
   }
 
-  /** The clean-up textures at source size. Returns whether they were just (re)created, so they hold no previous frame yet. */
-  ensureClean(w: number, h: number): boolean {
-    if (this.clean && this.clean.w === w && this.clean.h === h) return false;
-    this.releaseClean();
-    const make = (i: number): GPUTexture =>
-      this.g.device.createTexture({
-        label: 'uhdr-clean' + i,
-        size: [w, h],
-        format: 'rgba16float',
-        usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
-      });
-    const a = make(0);
-    let b: GPUTexture;
-    try {
-      b = make(1);
-    } catch (err) {
-      free(a);
-      throw err;
-    }
-    this.clean = { w, h, textures: [a, b], views: [a.createView(), b.createView()] };
-    this.cleanIdx = 0;
-    return true;
-  }
-
-  releaseClean(): void {
-    if (this.clean) for (const t of this.clean.textures) free(t);
-    this.clean = null;
-    this.cleanIdx = 0;
-  }
-
   /**
-   * Frees the textures sized by the video or the picture (the destination target, the clean-up pair, the AI feature maps) and the tone-map
+   * Frees the textures sized by the video or the picture (the destination target, the AI feature maps) and the tone-map
    * LUT, which are most of an overlay's GPU memory; the next frame makes them again. For an overlay whose video is offscreen, so that a page full of videos only
    * holds them for the ones on screen.
    */
@@ -215,7 +164,6 @@ export class FrameResources {
     free(this.toneLut?.texture);
     this.toneLut = null;
     this.toneLutKey = '';
-    this.releaseClean();
     this.ai.release();
   }
 

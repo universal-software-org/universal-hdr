@@ -5,8 +5,6 @@ export const B = {
   EXTERNAL: 2,
   MID: 3,
   STATS: 4,
-  CLEAN: 5,
-  PREV: 6,
   HIST: 7,
   STATS_RW: 8,
   WEIGHTS: 9,

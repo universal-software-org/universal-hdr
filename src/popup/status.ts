@@ -21,7 +21,6 @@ export const SLIDERS = {
   shadowGamma: (v: number | string) => `gamma ${(Number(v) * 2.2).toFixed(2)}`,
   sharpness: percent,
   adaptive: percent,
-  cleanup: percent,
 } as const;
 
 export type SliderKey = keyof typeof SLIDERS;

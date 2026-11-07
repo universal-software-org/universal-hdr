@@ -27,7 +27,6 @@ function overlay(over: Partial<OverlayStatus> = {}): OverlayStatus {
     vsrOn: true,
     upscalerNote: null,
     adaptive: 0.6,
-    cleanup: 0.4,
     ...over,
   };
 }
@@ -85,7 +84,6 @@ describe('SLIDERS formatters', () => {
       'shadowGamma',
       'sharpness',
       'adaptive',
-      'cleanup',
     ]);
   });
   it('nits sliders round to integers', () => {
@@ -98,7 +96,6 @@ describe('SLIDERS formatters', () => {
     expect(SLIDERS.saturation(1)).toBe('100%');
     expect(SLIDERS.sharpness('0.6')).toBe('60%');
     expect(SLIDERS.adaptive(0.6)).toBe('60%');
-    expect(SLIDERS.cleanup(0)).toBe('0%');
   });
   it('blackFloor shows the removed 8-bit code', () => {
     expect(SLIDERS.blackFloor(0.006)).toBe('2/255');

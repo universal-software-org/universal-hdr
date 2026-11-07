@@ -7,7 +7,6 @@ import type { CompanionState, CompanionStatus } from './companion';
 import type { PagePower, PowerSource } from './power';
 import type { ProfileKey } from './settings';
 
-export type Encoding = 'auto' | 'srgb' | 'linear';
 /** Upscaling quality: 'auto' picks from the upscale factor, the video's pixel rate and the power state; 'low' is plain EASU, 'lite' is the one-pass MicroSR kernel predictor in place of EASU, 'medium' / 'high' / 'max' run a neural net. */
 export type Preset = 'auto' | 'low' | 'lite' | 'medium' | 'high' | 'max';
 
@@ -25,8 +24,6 @@ export interface Settings {
   shadowGamma: number;
   sharpness: number;
   adaptive: number;
-  cleanup: number;
-  encoding: Encoding;
   preset: Preset;
   powerSource: PowerSource;
   /** On battery (or when the power state is unknown): which parts still run. Global, never per monitor. */
@@ -122,7 +119,6 @@ export interface OverlayStatus {
   /** Why the selected upscaler is not the one running (AI pipeline build failed / video not upscaled enough), else null. */
   upscalerNote: UpscalerNote | null;
   adaptive: number;
-  cleanup: number;
   /** Output pixels at PROBE_POINTS (RGBA), only when the page opted in (src/content/probe.ts); null until the first read-back. */
   probe?: [number, number, number, number][] | null;
 }

@@ -13,7 +13,6 @@ import { emptyLayout, fitLayout } from './fit';
 import { FramePump } from './framepump';
 import { aiBuildKey, ensureAi, ensureMicro, getGPU, microBuildKey } from './gpu';
 import type { GpuState } from './gpu';
-import type { GpuTimer } from './gputimer';
 import { microPass } from './micro';
 import { B } from './bindings';
 import { fullscreenPass, CLEAR_BLACK } from './pass';
@@ -34,7 +33,7 @@ import {
   overlays,
   state,
 } from './state';
-import { UNIFORM_FLOATS, U, packUniforms, resolveSrgbEncoding } from './uniforms';
+import { UNIFORM_FLOATS, U, packUniforms } from './uniforms';
 import type { Layout } from './uniforms';
 
 /** Frames in a row whose video frame could not be imported (Chromium's player had none to hand out) before giving up. */
@@ -49,15 +48,11 @@ type Phase = 'starting' | 'running' | 'destroyed';
 
 /** What the previous frames did, which decides what the next one may reuse and what the shader must start afresh. */
 class FrameHistory {
-  /** The clean-up pass ran last frame, so its output is a valid previous frame. */
-  cleanRan = false;
   /** The scene analysis ran last frame, so its smoothed stats are current. */
   statsRan = false;
   aiRan = false;
   /** The Lite (MicroSR) pass replaced EASU last frame. */
   microRan = false;
-  /** The shader ignores the previous cleaned frame on the next clean-up pass. */
-  resetPrev = true;
   /** The shader snaps the scene stats on the next analysis instead of smoothing. */
   resetStats = true;
   /** Seconds between the last two scene analyses (frame-rate independent smoothing), and when the last one ran. */
@@ -68,7 +63,6 @@ class FrameHistory {
 
   /** No frame was drawn: what the last one left behind is stale. */
   skipped(): void {
-    this.cleanRan = false;
     this.statsRan = false;
     this.aiRan = false;
     this.microRan = false;
@@ -77,7 +71,6 @@ class FrameHistory {
   /** A new source, a seek, a new device or freed textures: nothing from earlier frames applies. */
   restart(): void {
     this.skipped();
-    this.resetPrev = true;
     this.resetStats = true;
     this.aiKey = '';
   }
@@ -513,17 +506,12 @@ export class Overlay {
         sourceHdr: this.source.hdr,
         hdrAvailable: this.hdrAvailable,
         canvasSrgbFallback: this.encodeSrgb,
-        resetPrev: this.hist.resetPrev,
         resetStats: this.hist.resetStats,
         statsDt: this.hist.statsDt,
       },
       this.uniforms,
     );
     res.g.device.queue.writeBuffer(res.uniformBuffer, 0, this.uniforms);
-  }
-
-  useSrgbEncoding(): boolean {
-    return resolveSrgbEncoding(state.settings.encoding, this.encodeSrgb);
   }
 
   applySettings(): void {
@@ -714,41 +702,35 @@ export class Overlay {
       return;
     }
 
-    const { cleanActive, adaptActive, up } = this.encodeFrame(res, external, canvasTexture, canvasView);
+    const { adaptActive, up } = this.encodeFrame(res, external, canvasTexture, canvasView);
 
-    if (cleanActive) {
-      res.cleanIdx = res.cleanIdx === 0 ? 1 : 0; // this frame's output becomes next frame's prev
-      this.hist.resetPrev = false;
-    }
     if (adaptActive) this.hist.resetStats = false;
     if (!this.hasPicture) {
       this.hasPicture = true;
       this.present();
     }
-    this.hist.cleanRan = cleanActive;
     this.hist.statsRan = adaptActive;
     this.hist.aiRan = up.kind === 'ai';
     this.hist.microRan = up.kind === 'micro';
   }
 
-  /** Records and submits one frame: clean, upscale, tone LUT, analysis and the final pass into the canvas. */
+  /** Records and submits one frame: upscale, tone LUT, analysis and the final pass into the canvas. */
   private encodeFrame(
     res: FrameResources,
     external: GPUExternalTexture,
     canvasTexture: GPUTexture,
     canvasView: GPUTextureView,
-  ): { cleanActive: boolean; adaptActive: boolean; up: Upscale } {
+  ): { adaptActive: boolean; up: Upscale } {
     const g = res.g;
     const device = g.device;
     const L = this.layout;
     const encoder = device.createCommandEncoder({ label: 'uhdr-frame' });
     const mid = res.ensureMid(L.w, L.h);
-    const { cleanActive, adaptActive } = this.prepareStages(res);
+    const adaptActive = this.prepareStages();
     const timer = g.timer && g.timer.free ? g.timer : null;
     // The external texture is only valid within this task: the passes that read it get fresh bind groups every frame.
-    const source = cleanActive ? this.encodeClean(encoder, res, external, timer) : res.dummyView;
     const up = this.chooseUpscaler(g);
-    this.encodeUpscale(encoder, res, up, mid.view, external, source, cleanActive);
+    this.encodeUpscale(encoder, res, up, mid.view, external);
     this.encodeToneLut(encoder, res);
     if (adaptActive) {
       const cp = encoder.beginComputePass({ label: 'uhdr-analyze' });
@@ -763,16 +745,16 @@ export class Overlay {
       targets: [canvasView],
       pipeline: g.finalPipeline,
       bindGroup: mid.bindGroupFinal,
-      timestampWrites: timer ? timer.writes('final') : undefined,
+      timestampWrites: timer ? timer.writes() : undefined,
     });
 
     timer?.resolve(encoder);
     const probed = res.probe?.copy(encoder, canvasTexture, L) ?? false;
     device.queue.submit([encoder.finish()]);
     this.trackSubmitted(device);
-    timer?.read(cleanActive);
+    timer?.read();
     if (probed) res.probe?.read();
-    return { cleanActive, adaptActive, up };
+    return { adaptActive, up };
   }
 
   /**
@@ -810,21 +792,13 @@ export class Overlay {
   }
 
   /**
-   * Which optional stages run this frame, following the uniforms actually uploaded (the shader's single source of truth), and the
-   * bookkeeping they need first: clean-up textures at source size, the reset flags and the time since the last scene analysis.
+   * Whether the scene analysis runs this frame, following the uniforms actually uploaded (the shader's single source of truth), and the
+   * bookkeeping it needs first: the reset flag and the time since the last analysis.
    */
-  private prepareStages(res: FrameResources): { cleanActive: boolean; adaptActive: boolean } {
+  private prepareStages(): boolean {
     const u = this.uniforms;
-    const video = this.video;
-    const cleanActive = (u[U.CLEANUP] as number) > 0;
     const adaptActive =
       (u[U.ADAPTIVE] as number) > 0 && (u[U.HDR] as number) > 0.5 && (u[U.HDR_AVAILABLE] as number) > 0.5;
-    if (cleanActive) {
-      // Fresh textures hold no previous frame, and neither do kept ones after skipped frames.
-      if (res.ensureClean(video.videoWidth, video.videoHeight) || !this.hist.cleanRan) this.hist.resetPrev = true;
-    } else if (res.clean) {
-      res.releaseClean();
-    }
     if (adaptActive) {
       if (!this.hist.statsRan) this.hist.resetStats = true;
       const t = performance.now();
@@ -832,44 +806,9 @@ export class Overlay {
         this.hist.statsRan && this.hist.statsStamp > 0 ? Math.min((t - this.hist.statsStamp) / 1000, 0.25) : 0;
       this.hist.statsStamp = t;
     }
-    // Re-upload when the reset flags changed or (adaptive on) every analysis, since the frame interval changes.
-    if (
-      adaptActive ||
-      u[U.RESET_PREV] !== (this.hist.resetPrev ? 1 : 0) ||
-      u[U.RESET_STATS] !== (this.hist.resetStats ? 1 : 0)
-    )
-      this.writeUniforms();
-    return { cleanActive, adaptActive };
-  }
-
-  /** Pass 0, source clean-up: writes this frame's cleaned source (read by the upscale) from the video and the previous cleaned frame. */
-  private encodeClean(
-    encoder: GPUCommandEncoder,
-    res: FrameResources,
-    external: GPUExternalTexture,
-    timer: GpuTimer | null,
-  ): GPUTextureView {
-    const clean = res.clean;
-    if (!clean) throw new Error('clean textures missing'); // prepareStages created them
-    const cur = clean.views[res.cleanIdx];
-    const prev = clean.views[res.cleanIdx === 0 ? 1 : 0];
-    const g = res.g;
-    const bindGroup = g.device.createBindGroup({
-      label: 'uhdr-clean-bg',
-      layout: g.layoutClean,
-      entries: [
-        { binding: B.UNIFORMS, resource: { buffer: res.uniformBuffer } },
-        { binding: B.EXTERNAL, resource: external },
-        { binding: B.PREV, resource: prev },
-      ],
-    });
-    fullscreenPass(encoder, {
-      targets: [cur],
-      pipeline: g.cleanPipeline,
-      bindGroup,
-      timestampWrites: timer ? timer.writes('clean') : undefined,
-    });
-    return cur;
+    // Re-upload when the reset flag changed or (adaptive on) every analysis, since the frame interval changes.
+    if (adaptActive || u[U.RESET_STATS] !== (this.hist.resetStats ? 1 : 0)) this.writeUniforms();
+    return adaptActive;
   }
 
   /**
@@ -926,18 +865,15 @@ export class Overlay {
     up: Upscale,
     target: GPUTextureView,
     external: GPUExternalTexture,
-    source: GPUTextureView,
-    cleanActive: boolean,
   ): void {
     const g = res.g;
     const video = this.video;
     if (up.kind !== 'ai' && res.ai.ready) res.ai.release();
     if (up.kind === 'ai') {
-      // The network output only depends on the frame, the model and the clean-up output, not on the tone uniforms: a re-render of the same
+      // The network output only depends on the frame and the model, not on the tone uniforms: a re-render of the same
       // frame (paused video: settings, resize, seek to the same time) keeps it and only redoes the resample and the final pass.
-      // Clean-up writes a new texture every draw, so it never skips.
       const aiKey = `${up.model.id}|${video.videoWidth}x${video.videoHeight}|${video.currentTime}`;
-      if (cleanActive || !this.hist.aiRan || !res.ai.ready || aiKey !== this.hist.aiKey) {
+      if (!this.hist.aiRan || !res.ai.ready || aiKey !== this.hist.aiKey) {
         res.ai.encode(
           encoder,
           g,
@@ -945,17 +881,16 @@ export class Overlay {
           up.model,
           res.uniformBuffer,
           external,
-          source,
           video.videoWidth,
           video.videoHeight,
         );
         this.hist.aiKey = aiKey;
       }
-      res.ai.resample(encoder, g, up.ai, target, res.uniformBuffer, external, source);
+      res.ai.resample(encoder, g, up.ai, target, res.uniformBuffer, external);
       return;
     }
     if (up.kind === 'micro') {
-      microPass(encoder, g, up.micro, target, res.uniformBuffer, external, source);
+      microPass(encoder, g, up.micro, target, res.uniformBuffer, external);
       return;
     }
     const bindGroup = g.device.createBindGroup({
@@ -965,7 +900,6 @@ export class Overlay {
         { binding: B.UNIFORMS, resource: { buffer: res.uniformBuffer } },
         { binding: B.SAMPLER, resource: g.sampler },
         { binding: B.EXTERNAL, resource: external },
-        { binding: B.CLEAN, resource: source },
       ],
     });
     fullscreenPass(encoder, { targets: [target], pipeline: g.easuPipeline, bindGroup });
@@ -1022,14 +956,13 @@ export class Overlay {
       sourceHdr: this.source.hdr,
       sourceTransfer: this.source.transfer,
       colorSpace: this.encodeSrgb ? 'srgb (fallback)' : 'srgb-linear',
-      encoding: this.useSrgbEncoding() ? 'sRGB curve' : 'linear',
+      encoding: this.encodeSrgb ? 'sRGB curve' : 'linear',
       upscalerNote: note,
       upscaler: upscalerStatus(this.policy.resolved, state.settings.preset, ran, !!this.buildError()),
       hdrOn: !!state.settings.hdr,
       vsrOn: !!state.settings.vsr,
       tier: this.policy.resolved && (this.hist.aiRan || this.hist.microRan) ? this.policy.resolved.tier : 'low',
       adaptive: this.uniforms[U.ADAPTIVE] as number,
-      cleanup: this.uniforms[U.CLEANUP] as number,
       ...(this.res?.probe ? { probe: this.res.probe.values } : {}),
     };
   }

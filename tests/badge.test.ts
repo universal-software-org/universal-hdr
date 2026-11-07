@@ -22,7 +22,6 @@ const overlay = (over: Partial<OverlayStatus> = {}): OverlayStatus => ({
   vsrOn: true,
   upscalerNote: null,
   adaptive: 0.6,
-  cleanup: 0.4,
   ...over,
 });
 const frame = (over: Partial<StatusFrame> = {}): StatusFrame => ({

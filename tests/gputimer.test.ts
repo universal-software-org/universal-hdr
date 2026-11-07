@@ -35,36 +35,35 @@ describe('timingRequested', () => {
 });
 
 describe('GpuTimer', () => {
-  it('hands out slots 0-1 for the clean-up pass and 2-3 for the final pass', () => {
+  it('hands out slots 0-1 for the final pass', () => {
     const t = new GpuTimer(device([]).dev);
-    expect(t.writes('clean')).toMatchObject({ beginningOfPassWriteIndex: 0, endOfPassWriteIndex: 1 });
-    expect(t.writes('final')).toMatchObject({ beginningOfPassWriteIndex: 2, endOfPassWriteIndex: 3 });
+    expect(t.writes()).toMatchObject({ beginningOfPassWriteIndex: 0, endOfPassWriteIndex: 1 });
   });
 
   it('is busy from the resolve until the read-back lands, also when it fails', async () => {
     for (const fail of [false, true]) {
-      const t = new GpuTimer(device([0n, 0n, 0n, 0n], fail).dev);
+      const t = new GpuTimer(device([0n, 0n], fail).dev);
       const enc = { resolveQuerySet: vi.fn(), copyBufferToBuffer: vi.fn() };
       t.resolve(enc as unknown as GPUCommandEncoder);
       expect(enc.resolveQuerySet).toHaveBeenCalledOnce();
       expect(t.free).toBe(false);
-      t.read(true);
+      t.read();
       await vi.waitFor(() => expect(t.free).toBe(true));
     }
   });
 
   it('logs the mean stage times every 120 frames', async () => {
     const info = vi.spyOn(console, 'info').mockImplementation(() => {});
-    // clean 1 ms, upscale + analysis 2 ms, final 0.5 ms
-    const { dev, read } = device([0n, 1_000_000n, 3_000_000n, 3_500_000n]);
+    // final 0.5 ms
+    const { dev, read } = device([3_000_000n, 3_500_000n]);
     const t = new GpuTimer(dev);
     for (let i = 0; i < 120; i++) {
-      t.read(i % 2 === 0);
+      t.read();
       await Promise.resolve();
       await Promise.resolve();
     }
     await vi.waitFor(() => expect(info).toHaveBeenCalledOnce());
     expect(read.unmap).toHaveBeenCalledTimes(120);
-    expect(info.mock.calls[0]![0]).toMatch(/over 120: clean 1\.000, upscale\+analysis 2\.000, final 0\.500/);
+    expect(info.mock.calls[0]![0]).toMatch(/over 120: final 0\.500/);
   });
 });

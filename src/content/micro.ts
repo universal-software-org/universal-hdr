@@ -29,7 +29,6 @@ export async function createMicroGpu(device: GPUDevice, module: GPUShaderModule,
       { binding: B.UNIFORMS, visibility: F, buffer: { type: 'uniform' } },
       { binding: B.SAMPLER, visibility: F, sampler: { type: 'filtering' } },
       { binding: B.EXTERNAL, visibility: F, externalTexture: {} },
-      { binding: B.CLEAN, visibility: F, texture: { sampleType: 'float', viewDimension: '2d' } },
       { binding: B.WEIGHTS, visibility: F, buffer: { type: 'uniform' } },
     ],
   });
@@ -57,7 +56,6 @@ export function microPass(
   target: GPUTextureView,
   uniformBuffer: GPUBuffer,
   external: GPUExternalTexture,
-  clean: GPUTextureView,
 ): void {
   const bindGroup = g.device.createBindGroup({
     // the external texture is only valid this task: fresh every frame
@@ -67,7 +65,6 @@ export function microPass(
       { binding: B.UNIFORMS, resource: { buffer: uniformBuffer } },
       { binding: B.SAMPLER, resource: g.sampler },
       { binding: B.EXTERNAL, resource: external },
-      { binding: B.CLEAN, resource: clean },
       { binding: B.WEIGHTS, resource: { buffer: micro.weights } },
     ],
   });

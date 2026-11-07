@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULTS } from '../src/shared/settings';
-import { U, UNIFORM_FLOATS, packUniforms, resolveSrgbEncoding } from '../src/content/uniforms';
+import { U, UNIFORM_FLOATS, packUniforms } from '../src/content/uniforms';
 import type { Layout, UniformInputs, UniformSettings } from '../src/content/uniforms';
 
 const FULL: Layout = { x: 0, y: 0, w: 1920, h: 1080, u0: 0, v0: 0, u1: 1, v1: 1 };
@@ -14,11 +14,9 @@ function settings(over: Partial<Record<keyof UniformSettings, unknown>> = {}): U
     vsr: DEFAULTS.vsr,
     hdr: DEFAULTS.hdr,
     sharpness: DEFAULTS.sharpness,
-    encoding: DEFAULTS.encoding,
     blackFloor: DEFAULTS.blackFloor,
     shadowGamma: DEFAULTS.shadowGamma,
     adaptive: DEFAULTS.adaptive,
-    cleanup: DEFAULTS.cleanup,
   };
   return { ...base, ...over } as UniformSettings;
 }
@@ -30,7 +28,6 @@ function inputs(over: Partial<UniformInputs> = {}): UniformInputs {
     sourceHdr: false,
     hdrAvailable: true,
     canvasSrgbFallback: false,
-    resetPrev: true,
     resetStats: true,
     ...over,
   };
@@ -80,8 +77,6 @@ describe('layout constants', () => {
       SHADOW_GAMMA: 21,
       STATS_DT: 22,
       ADAPTIVE: 24,
-      CLEANUP: 25,
-      RESET_PREV: 26,
       RESET_STATS: 27,
     });
   });
@@ -102,7 +97,6 @@ describe('layout constants', () => {
           blackFloor: 0.1,
           shadowGamma: 1.5,
           adaptive: 0.5,
-          cleanup: 0.75,
         }),
       }),
     );
@@ -119,7 +113,6 @@ describe('layout constants', () => {
     expect(u[U.BLACK_FLOOR]).toBeCloseTo(0.1, 6);
     expect(u[U.SHADOW_GAMMA]).toBe(1.5);
     expect(u[U.ADAPTIVE]).toBe(0.5);
-    expect(u[U.CLEANUP]).toBe(0.75);
   });
 });
 
@@ -127,22 +120,22 @@ describe('golden vectors', () => {
   it('1. defaults, HDR display available, both resets set', () => {
     expectVector(
       packUniforms(inputs()),
-      [0, 0, 1, 1, 0, 0, 1920, 1080, 203, 1000, 1, 1, 1, 1, 1, 0.6, 0, 0, 0, 0, 0, 1, 0, 0, 1, 0.4, 1, 1],
+      [0, 0, 1, 1, 0, 0, 1920, 1080, 203, 1000, 1, 1, 1, 1, 1, 0.6, 0, 0, 0, 0, 0, 1, 0, 0, 1, 0, 0, 1],
     );
   });
 
-  it('2. hdr and vsr off, HDR unavailable, letterboxed layout, forced sRGB, no resets', () => {
+  it('2. hdr and vsr off, HDR unavailable, letterboxed layout, sRGB-fallback canvas, no resets', () => {
     expectVector(
       packUniforms(
         inputs({
           layout: { x: 0, y: 140, w: 1920, h: 800, u0: 0, v0: 0, u1: 1, v1: 1 },
-          settings: settings({ hdr: false, vsr: false, encoding: 'srgb' }),
+          settings: settings({ hdr: false, vsr: false }),
+          canvasSrgbFallback: true,
           hdrAvailable: false,
-          resetPrev: false,
           resetStats: false,
         }),
       ),
-      [0, 0, 1, 1, 0, 140, 1920, 800, 203, 1000, 1, 1, 0, 0, 0, 0.6, 1, 0, 0, 0, 0, 1, 0, 0, 1, 0.4, 0, 0],
+      [0, 0, 1, 1, 0, 140, 1920, 800, 203, 1000, 1, 1, 0, 0, 0, 0.6, 1, 0, 0, 0, 0, 1, 0, 0, 1, 0, 0, 0],
     );
   });
 
@@ -153,19 +146,17 @@ describe('golden vectors', () => {
           layout: { x: 10, y: 20, w: 640, h: 360, u0: 0.25, v0: 0, u1: 0.75, v1: 1 },
           sourceHdr: true,
           canvasSrgbFallback: true,
-          resetPrev: false,
         }),
       ),
-      [0.25, 0, 0.75, 1, 10, 20, 640, 360, 203, 1000, 1, 1, 1, 0, 1, 0.6, 1, 0, 0, 0, 0, 1, 0, 0, 1, 0.4, 0, 1],
+      [0.25, 0, 0.75, 1, 10, 20, 640, 360, 203, 1000, 1, 1, 1, 0, 1, 0.6, 1, 0, 0, 0, 0, 1, 0, 0, 1, 0, 0, 1],
     );
   });
 
-  it('4. forced linear encoding despite fallback, custom tone/grade', () => {
+  it('4. linear canvas, custom tone/grade', () => {
     expectVector(
       packUniforms(
         inputs({
           settings: settings({
-            encoding: 'linear',
             paperWhite: 300,
             peakNits: 1500,
             hdrStrength: 0.5,
@@ -174,35 +165,34 @@ describe('golden vectors', () => {
             blackFloor: 0.01,
             shadowGamma: 1.2,
             adaptive: 0,
-            cleanup: 0.5,
           }),
-          canvasSrgbFallback: true,
+          canvasSrgbFallback: false,
           resetStats: false,
         }),
       ),
-      [0, 0, 1, 1, 0, 0, 1920, 1080, 300, 1500, 0.5, 1.2, 1, 1, 1, 0.8, 0, 0, 0, 0, 0.01, 1.2, 0, 0, 0, 0.5, 1, 0],
+      [0, 0, 1, 1, 0, 0, 1920, 1080, 300, 1500, 0.5, 1.2, 1, 1, 1, 0.8, 0, 0, 0, 0, 0.01, 1.2, 0, 0, 0, 0, 0, 0],
     );
   });
 
-  it('5a. out-of-range high values clamp: blackFloor 0.2, shadowGamma 2, adaptive 1, negative cleanup 0', () => {
+  it('5a. out-of-range high values clamp: blackFloor 0.2, shadowGamma 2, adaptive 1', () => {
     expectVector(
       packUniforms(
         inputs({
-          settings: settings({ blackFloor: 0.5, shadowGamma: 5, adaptive: 3, cleanup: -2 }),
+          settings: settings({ blackFloor: 0.5, shadowGamma: 5, adaptive: 3 }),
         }),
       ),
-      [0, 0, 1, 1, 0, 0, 1920, 1080, 203, 1000, 1, 1, 1, 1, 1, 0.6, 0, 0, 0, 0, 0.2, 2, 0, 0, 1, 0, 1, 1],
+      [0, 0, 1, 1, 0, 0, 1920, 1080, 203, 1000, 1, 1, 1, 1, 1, 0.6, 0, 0, 0, 0, 0.2, 2, 0, 0, 1, 0, 0, 1],
     );
   });
 
-  it('5b. out-of-range low values clamp: blackFloor 0, shadowGamma 0.5, adaptive 0, cleanup 1', () => {
+  it('5b. out-of-range low values clamp: blackFloor 0, shadowGamma 0.5, adaptive 0', () => {
     expectVector(
       packUniforms(
         inputs({
-          settings: settings({ blackFloor: -1, shadowGamma: 0.1, adaptive: -1, cleanup: 7 }),
+          settings: settings({ blackFloor: -1, shadowGamma: 0.1, adaptive: -1 }),
         }),
       ),
-      [0, 0, 1, 1, 0, 0, 1920, 1080, 203, 1000, 1, 1, 1, 1, 1, 0.6, 0, 0, 0, 0, 0, 0.5, 0, 0, 0, 1, 1, 1],
+      [0, 0, 1, 1, 0, 0, 1920, 1080, 203, 1000, 1, 1, 1, 1, 1, 0.6, 0, 0, 0, 0, 0, 0.5, 0, 0, 0, 0, 0, 1],
     );
   });
 
@@ -210,48 +200,28 @@ describe('golden vectors', () => {
     expectVector(
       packUniforms(
         inputs({
-          settings: settings({ blackFloor: NaN, shadowGamma: NaN, adaptive: NaN, cleanup: NaN }),
+          settings: settings({ blackFloor: NaN, shadowGamma: NaN, adaptive: NaN }),
         }),
       ),
-      [0, 0, 1, 1, 0, 0, 1920, 1080, 203, 1000, 1, 1, 1, 1, 1, 0.6, 0, 0, 0, 0, 0, 1, 0, 0, 1, 0.4, 1, 1],
-    );
-  });
-
-  it('6. tiny cleanup (<= 0.001) is forced to exactly 0', () => {
-    for (const cl of [0.001, 0.0005, 0, 1e-9]) {
-      const u = packUniforms(inputs({ settings: settings({ cleanup: cl }) }));
-      expectVector(
-        u,
-        [0, 0, 1, 1, 0, 0, 1920, 1080, 203, 1000, 1, 1, 1, 1, 1, 0.6, 0, 0, 0, 0, 0, 1, 0, 0, 1, 0, 1, 1],
-      );
-    }
-  });
-
-  it('6b. cleanup just above the threshold is kept', () => {
-    const u = packUniforms(inputs({ settings: settings({ cleanup: 0.002 }) }));
-    expectVector(
-      u,
-      [0, 0, 1, 1, 0, 0, 1920, 1080, 203, 1000, 1, 1, 1, 1, 1, 0.6, 0, 0, 0, 0, 0, 1, 0, 0, 1, 0.002, 1, 1],
+      [0, 0, 1, 1, 0, 0, 1920, 1080, 203, 1000, 1, 1, 1, 1, 1, 0.6, 0, 0, 0, 0, 0, 1, 0, 0, 1, 0, 0, 1],
     );
   });
 });
 
 describe('input coercion', () => {
   it.each([[Infinity], [-Infinity], [undefined], ['abc']])('non-finite grade input %s -> defaults', (v) => {
-    const u = packUniforms(inputs({ settings: settings({ blackFloor: v, shadowGamma: v, adaptive: v, cleanup: v }) }));
+    const u = packUniforms(inputs({ settings: settings({ blackFloor: v, shadowGamma: v, adaptive: v }) }));
     expect(u[U.BLACK_FLOOR]).toBeCloseTo(0, 6);
     expect(u[U.SHADOW_GAMMA]).toBeCloseTo(1, 6);
     expect(u[U.ADAPTIVE]).toBeCloseTo(1, 6);
-    expect(u[U.CLEANUP]).toBeCloseTo(0.4, 6);
   });
   it('numeric strings are coerced with Number()', () => {
     const u = packUniforms(
-      inputs({ settings: settings({ blackFloor: '0.1', shadowGamma: '1.5', adaptive: '0.5', cleanup: '0.5' }) }),
+      inputs({ settings: settings({ blackFloor: '0.1', shadowGamma: '1.5', adaptive: '0.5' }) }),
     );
     expect(u[U.BLACK_FLOOR]).toBeCloseTo(0.1, 6);
     expect(u[U.SHADOW_GAMMA]).toBe(1.5);
     expect(u[U.ADAPTIVE]).toBe(0.5);
-    expect(u[U.CLEANUP]).toBe(0.5);
   });
   it('null coerces to 0 (Number(null)), which is finite and clamps to the lower bound', () => {
     const u = packUniforms(inputs({ settings: settings({ blackFloor: null, shadowGamma: null }) }));
@@ -293,20 +263,5 @@ describe('output buffer handling', () => {
     for (const i of [18, 19]) expect(out[i]).toBe(9);
     expect(out[0]).toBe(0);
     expect(out[8]).toBe(203);
-  });
-});
-
-describe('resolveSrgbEncoding', () => {
-  it.each([
-    ['srgb', false, true],
-    ['srgb', true, true],
-    ['linear', false, false],
-    ['linear', true, false],
-    ['auto', false, false],
-    ['auto', true, true],
-    ['garbage', true, true],
-    ['garbage', false, false],
-  ])('encoding %s fallback %s -> %s', (enc, fb, want) => {
-    expect(resolveSrgbEncoding(enc, fb)).toBe(want);
   });
 });

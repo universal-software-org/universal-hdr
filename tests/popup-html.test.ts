@@ -40,14 +40,12 @@ function model(over: Partial<PopupModel> = {}): PopupModel {
       shadowGamma: 1,
       sharpness: 0.5,
       adaptive: 0.6,
-      cleanup: 0.4,
     },
     peakAuto: false,
     peakPreset: '1000',
     peakNote: '',
     paperWhiteHint: '',
     paperWhiteWin: '',
-    encoding: 'auto',
     preset: 'auto',
     presetNote: '',
     onBattery: false,
@@ -66,7 +64,6 @@ function actions(): PopupActions {
     check: f(),
     slide: f(),
     slideEnd: f(),
-    encoding: f(),
     peakPreset: f(),
     companion: f(),
     powerSource: f(),
@@ -124,10 +121,6 @@ describe('popup markup', () => {
     expect((on.querySelector('#peakPreset option[value="auto"]') as HTMLOptionElement).hidden).toBe(false);
   });
 
-  it('Output encoding offers auto / srgb / linear', () => {
-    expect(options(draw(), 'encoding')).toEqual(['auto', 'srgb', 'linear']);
-  });
-
   it('the detected power is part of the Status section, not the Power row', () => {
     const root = draw();
     const status = Array.from(root.querySelectorAll('h2')).find((e) => e.textContent === 'Status') ?? null;
@@ -152,7 +145,7 @@ describe('popup markup', () => {
   it('every id is used exactly once', () => {
     const ids = Array.from(draw().querySelectorAll('[id]')).map((e) => e.id);
     expect(ids.filter((id, i) => ids.indexOf(id) !== i)).toEqual([]);
-    for (const id of ['encoding', 'preset', 'peakPreset', 'powerSource']) expect(ids, id).toContain(id);
+    for (const id of ['preset', 'peakPreset', 'powerSource']) expect(ids, id).toContain(id);
   });
 
   it('has a Settings tab and an About tab, with the About panel hidden at first', () => {

@@ -102,7 +102,7 @@ describe('getGPU', () => {
     expect(await gpu.getGPU()).toBe(a);
     expect(adapter!.requestDevice).toHaveBeenCalledOnce();
     expect(fd.pipelines.map((p) => p.label).sort()).toEqual(
-      ['uhdr-clean', 'uhdr-easu', 'uhdr-final', 'uhdr-hist', 'uhdr-stats', 'uhdr-tonelut'].sort(),
+      ['uhdr-easu', 'uhdr-final', 'uhdr-hist', 'uhdr-stats', 'uhdr-tonelut'].sort(),
     );
     expect(a.canvasFormat).toBe('rgba16float');
     expect(a.timer).toBeNull();

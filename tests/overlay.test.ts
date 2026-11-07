@@ -171,7 +171,7 @@ beforeEach(() => {
   };
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(((type: string) =>
     type === 'webgpu' ? ctx : null) as never);
-  setStoredSettings({ preset: 'low', powerSource: 'plugged', cleanup: 0, adaptive: 0 });
+  setStoredSettings({ preset: 'low', powerSource: 'plugged', adaptive: 0 });
 });
 
 afterEach(() => {
@@ -280,7 +280,7 @@ describe('destroy', () => {
     const v = makeVideo();
     v.style.setProperty('opacity', '0.5', 'important');
     const { ov } = await startOverlay(v);
-    setStoredSettings({ preset: 'low', powerSource: 'plugged', cleanup: 0.5 });
+    setStoredSettings({ preset: 'low', powerSource: 'plugged' });
     ov.applySettings();
     expect(fd.live().length).toBeGreaterThan(0);
     ov.destroy('removed', false);
@@ -326,27 +326,11 @@ describe('frames', () => {
     expect(ov.destroyed).toBe(false);
   });
 
-  it('runs clean-up into alternating textures, and frees them when it is turned off', async () => {
-    setStoredSettings({ preset: 'low', powerSource: 'plugged', cleanup: 0.5, adaptive: 0 });
-    const { ov, v } = await startOverlay();
-    expect(lastFrame()).toEqual(['clean', 'easu', 'toneLut', 'final']);
-    const targets = () => fd.frames.at(-1)![0]!.target;
-    const first = targets();
-    v.frame();
-    expect(targets()).not.toBe(first);
-    v.frame();
-    expect(targets()).toBe(first);
-    setStoredSettings({ preset: 'low', powerSource: 'plugged', cleanup: 0, adaptive: 0 });
-    ov.applySettings();
-    expect(lastFrame()).toEqual(['easu', 'final']);
-    expect(fd.objects.filter((o) => o.label.startsWith('uhdr-clean')).every((o) => o.destroyed)).toBe(true);
-  });
-
   it('rebuilds the tone LUT only when what it depends on changes', async () => {
     const { ov, v } = await startOverlay();
     v.frame();
     expect(lastFrame()).not.toContain('toneLut');
-    setStoredSettings({ preset: 'low', powerSource: 'plugged', cleanup: 0, saturation: 1.2 });
+    setStoredSettings({ preset: 'low', powerSource: 'plugged', saturation: 1.2 });
     ov.applySettings();
     expect(lastFrame()).toContain('toneLut');
   });
@@ -467,15 +451,15 @@ describe('the video element', () => {
   });
 
   it('a resume after a pause keeps the frame history; a new stream at the same event starts afresh', async () => {
-    setStoredSettings({ preset: 'low', powerSource: 'plugged', cleanup: 0.5, adaptive: 0 });
+    setStoredSettings({ preset: 'low', powerSource: 'plugged', adaptive: 1, hdr: true });
     const { v } = await startOverlay();
     v.frame();
     v.frame();
     v.dispatchEvent(new Event('playing')); // the same stream resumed
-    expect((fd.writes.at(-1)!.data as Float32Array)[U.RESET_PREV]).toBe(0);
+    expect((fd.writes.at(-1)!.data as Float32Array)[U.RESET_STATS]).toBe(0);
     v.set({ currentSrc: 'blob:https://example.test/programme' }); // MSE switched streams
     v.dispatchEvent(new Event('playing'));
-    expect((fd.writes.at(-1)!.data as Float32Array)[U.RESET_PREV]).toBe(1);
+    expect((fd.writes.at(-1)!.data as Float32Array)[U.RESET_STATS]).toBe(1);
   });
 
   it('steps aside while a video in a shadow root is fullscreen (the document reports the host)', async () => {
@@ -539,14 +523,14 @@ describe('the video element', () => {
   });
 
   it('a new source starts from fresh per-video state and re-arms the frame callback', async () => {
-    setStoredSettings({ preset: 'low', powerSource: 'plugged', cleanup: 0.5, adaptive: 0 });
+    setStoredSettings({ preset: 'low', powerSource: 'plugged', adaptive: 1, hdr: true });
     const { v } = await startOverlay();
-    const resetPrev = () => (fd.writes.at(-1)!.data as Float32Array)[U.RESET_PREV];
+    const resetStats = () => (fd.writes.at(-1)!.data as Float32Array)[U.RESET_STATS];
     v.frame();
-    expect(resetPrev()).toBe(0); // the clean-up has a previous frame now
+    expect(resetStats()).toBe(0); // the scene analysis has a previous frame now
     const calls = v.rvfc.mock.calls.length;
     v.dispatchEvent(new Event('loadstart'));
-    expect(resetPrev()).toBe(1);
+    expect(resetStats()).toBe(1);
     expect(v.rvfc.mock.calls.length).toBeGreaterThan(calls);
   });
 
@@ -582,7 +566,7 @@ describe('AI upscaler', () => {
   });
 
   it('builds the pipelines once, runs EASU until they exist, then the network', async () => {
-    setStoredSettings({ preset: 'medium', powerSource: 'plugged', cleanup: 0, adaptive: 0 });
+    setStoredSettings({ preset: 'medium', powerSource: 'plugged', adaptive: 0 });
     let done!: () => void;
     gpu.ensureAi.mockImplementation((g: GpuState, model: AiModel) => {
       const build = new Promise<void>((r) => {
@@ -607,14 +591,14 @@ describe('AI upscaler', () => {
     ov.renderOnce();
     expect(lastFrame()).toEqual(['ai-resample', 'final']);
     // Plain EASU again: the feature maps are freed.
-    setStoredSettings({ preset: 'low', powerSource: 'plugged', cleanup: 0, adaptive: 0 });
+    setStoredSettings({ preset: 'low', powerSource: 'plugged', adaptive: 0 });
     ov.applySettings();
     expect(lastFrame()).toEqual(['easu', 'final']);
     expect(fd.objects.filter((o) => o.label.startsWith('uhdr-ai')).every((o) => o.destroyed)).toBe(true);
   });
 
   it('stays on EASU with a note when the build fails; tries again only for another model or a new device, not on any settings change', async () => {
-    setStoredSettings({ preset: 'high', powerSource: 'plugged', cleanup: 0, adaptive: 0 });
+    setStoredSettings({ preset: 'high', powerSource: 'plugged', adaptive: 0 });
     gpu.ensureAi.mockImplementation(failingBuild);
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const { ov, v } = await startOverlay();
@@ -626,22 +610,22 @@ describe('AI upscaler', () => {
     expect(lastFrame()[0]).toBe('easu');
     expect(ov.status().upscalerNote?.text).toBe('AI unavailable, using EASU: pipeline failed');
     for (let i = 0; i < 5; i++) {
-      setStoredSettings({ preset: 'high', powerSource: 'plugged', cleanup: 0, adaptive: 0, saturation: 1 + i / 20 });
+      setStoredSettings({ preset: 'high', powerSource: 'plugged', adaptive: 0, saturation: 1 + i / 20 });
       ov.applySettings(); // a slider drag
     }
     expect(gpu.ensureAi).toHaveBeenCalledOnce();
     expect(ov.status().upscalerNote?.text).toBe('AI unavailable, using EASU: pipeline failed');
-    setStoredSettings({ preset: 'max', powerSource: 'plugged', cleanup: 0, adaptive: 0 });
+    setStoredSettings({ preset: 'max', powerSource: 'plugged', adaptive: 0 });
     ov.applySettings(); // another model: built
     expect(gpu.ensureAi).toHaveBeenCalledTimes(2);
     await Promise.resolve();
-    setStoredSettings({ preset: 'low', powerSource: 'plugged', cleanup: 0, adaptive: 0 });
+    setStoredSettings({ preset: 'low', powerSource: 'plugged', adaptive: 0 });
     ov.applySettings();
     expect(ov.status().upscalerNote).toBeNull(); // the failure is about a model that is not wanted any more
   });
 
   it('a build that failed on the device is not tried again by the other overlays on it', async () => {
-    setStoredSettings({ preset: 'high', powerSource: 'plugged', cleanup: 0, adaptive: 0 });
+    setStoredSettings({ preset: 'high', powerSource: 'plugged', adaptive: 0 });
     gpu.ensureAi.mockImplementation(failingBuild);
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const first = await startOverlay();
@@ -655,7 +639,7 @@ describe('AI upscaler', () => {
   });
 
   it('Lite replaces the EASU pass with the MicroSR pass', async () => {
-    setStoredSettings({ preset: 'lite', powerSource: 'plugged', cleanup: 0, adaptive: 0 });
+    setStoredSettings({ preset: 'lite', powerSource: 'plugged', adaptive: 0 });
     gpu.ensureMicro.mockImplementation((g: GpuState) => {
       g.micro.set(MICRO_MODEL.hid, {
         hid: MICRO_MODEL.hid,
@@ -672,7 +656,7 @@ describe('AI upscaler', () => {
   });
 
   it('does not upscale with a network when the picture is not enlarged enough', async () => {
-    setStoredSettings({ preset: 'medium', powerSource: 'plugged', cleanup: 0, adaptive: 0 });
+    setStoredSettings({ preset: 'medium', powerSource: 'plugged', adaptive: 0 });
     const v = makeVideo();
     v.set({ videoWidth: 960 });
     Object.defineProperty(v, 'videoHeight', { configurable: true, get: () => 540 });
@@ -709,7 +693,7 @@ describe('device loss', () => {
   });
 
   it('an AI build that fails after the device was lost does not count against the new device', async () => {
-    setStoredSettings({ preset: 'high', powerSource: 'plugged', cleanup: 0, adaptive: 0 });
+    setStoredSettings({ preset: 'high', powerSource: 'plugged', adaptive: 0 });
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     let fail!: (err: Error) => void;
     gpu.ensureAi.mockImplementationOnce(() => new Promise<void>((_, reject) => (fail = reject)));
@@ -739,18 +723,18 @@ describe('device loss', () => {
 
 describe('offscreen', () => {
   it('frees the picture-sized textures while the video is offscreen, and draws afresh when it is back', async () => {
-    setStoredSettings({ preset: 'low', powerSource: 'plugged', cleanup: 0.5, adaptive: 0 });
+    setStoredSettings({ preset: 'low', powerSource: 'plugged', adaptive: 1, hdr: true });
     const { v } = await startOverlay();
-    const big = () => fd.live().filter((o) => /uhdr-(mid|clean)/.test(o.label)).length;
-    expect(big()).toBe(3); // the destination target and the two clean-up textures
+    const big = () => fd.live().filter((o) => /uhdr-mid/.test(o.label)).length;
+    expect(big()).toBe(1); // the destination target
     intersections.at(-1)!([{ isIntersecting: false }]);
     expect(big()).toBe(0);
     const frames = fd.frames.length;
     v.frame();
     expect(fd.frames.length).toBe(frames); // nothing drawn offscreen
     intersections.at(-1)!([{ isIntersecting: true }]);
-    expect(big()).toBe(3);
-    expect((fd.writes.at(-1)!.data as Float32Array)[U.RESET_PREV]).toBe(1); // no previous frame survived
+    expect(big()).toBe(1);
+    expect((fd.writes.at(-1)!.data as Float32Array)[U.RESET_STATS]).toBe(1); // no scene statistics survived
   });
 });
 
@@ -778,7 +762,7 @@ describe('resizes', () => {
 describe('scene analysis', () => {
   it('runs with adaptive on and HDR out, snaps the first stats and smooths later ones by the time between frames', async () => {
     vi.spyOn(performance, 'now').mockReturnValue(1000);
-    setStoredSettings({ preset: 'low', powerSource: 'plugged', cleanup: 0, adaptive: 0.5, hdr: true });
+    setStoredSettings({ preset: 'low', powerSource: 'plugged', adaptive: 0.5, hdr: true });
     const { ov, v } = await startOverlay();
     expect(ov.status().hdrAvailable).toBe(true);
     const u = () => fd.writes.at(-1)!.data as Float32Array;
@@ -805,17 +789,17 @@ describe('status', () => {
   });
 
   it('explains a fixed AI preset that does not run', async () => {
-    setStoredSettings({ preset: 'high', powerSource: 'plugged', cleanup: 0, adaptive: 0, vsr: false });
+    setStoredSettings({ preset: 'high', powerSource: 'plugged', adaptive: 0, vsr: false });
     const { ov } = await startOverlay();
     expect(ov.status().upscalerNote?.text).toBe('AI needs upscaling turned on');
     const v = makeVideo();
     v.set({ videoWidth: 960, videoHeight: 540 }); // shown at its own size: nothing to upscale
-    setStoredSettings({ preset: 'high', powerSource: 'plugged', cleanup: 0, adaptive: 0 });
+    setStoredSettings({ preset: 'high', powerSource: 'plugged', adaptive: 0 });
     const second = await startOverlay(v);
     expect(second.ov.status().upscalerNote?.text).toBe(
       'AI only runs when the video is upscaled by more than 1.3x (using EASU now)',
     );
-    setStoredSettings({ preset: 'auto', powerSource: 'plugged', cleanup: 0, adaptive: 0 });
+    setStoredSettings({ preset: 'auto', powerSource: 'plugged', adaptive: 0 });
     second.ov.applySettings();
     expect(second.ov.status().upscalerNote).toBeNull();
   });
@@ -825,7 +809,7 @@ describe('settings', () => {
   it('uploads the settings to the uniforms and redraws', async () => {
     const { ov } = await startOverlay();
     const writes = fd.writes.length;
-    setStoredSettings({ preset: 'low', powerSource: 'plugged', cleanup: 0, adaptive: 0, peakNits: 1500 });
+    setStoredSettings({ preset: 'low', powerSource: 'plugged', adaptive: 0, peakNits: 1500 });
     ov.applySettings();
     expect(fd.writes.length).toBeGreaterThan(writes);
     expect(Array.from(fd.writes.at(-1)!.data as Float32Array)).toContain(1500);

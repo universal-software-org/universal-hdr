@@ -183,12 +183,11 @@ for (const [preset, label] of [
   });
 }
 
-test('clean-up off and on, and the settings change while running', async () => {
-  await store({ preset: 'low', cleanup: 0 });
+test('the settings change while running', async () => {
+  await store({ preset: 'low' });
   const page = await openPage();
-  expect((await running('Low (EASU)')).cleanup).toBe(0);
-  await store({ preset: 'low', cleanup: 0.8, sharpness: 1 });
-  await expect.poll(async () => (await status())?.overlays[0]?.cleanup).toBeCloseTo(0.8);
+  await running('Low (EASU)');
+  await store({ preset: 'low', sharpness: 1 });
   await expectPicture(page);
 });
 

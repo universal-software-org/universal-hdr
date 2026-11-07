@@ -65,7 +65,6 @@ export async function createAiGpu(device: GPUDevice, module: GPUShaderModule, mo
     entries: [
       uniform(B.UNIFORMS),
       { binding: B.EXTERNAL, visibility: F, externalTexture: {} },
-      tex(B.CLEAN, 'float'),
       uniform(B.WEIGHTS),
     ],
   });
@@ -79,7 +78,6 @@ export async function createAiGpu(device: GPUDevice, module: GPUShaderModule, mo
     entries: [
       uniform(B.UNIFORMS),
       { binding: B.EXTERNAL, visibility: F, externalTexture: {} },
-      tex(B.CLEAN, 'float'),
       uniform(B.WEIGHTS),
       ...[...range(11), ...range(15)].map((b) => tex(b, 'unfilterable-float')),
     ],
@@ -90,7 +88,6 @@ export async function createAiGpu(device: GPUDevice, module: GPUShaderModule, mo
       uniform(B.UNIFORMS),
       { binding: B.SAMPLER, visibility: F, sampler: { type: 'filtering' } },
       { binding: B.EXTERNAL, visibility: F, externalTexture: {} },
-      tex(B.CLEAN, 'float'),
       tex(B.AI_OUT, 'unfilterable-float'),
     ],
   });
@@ -218,8 +215,7 @@ export class AiTextures {
   }
 
   /**
-   * Records the network passes for the current frame. `external` is the video frame, `clean` the pass-0 output (or the
-   * dummy texture when clean-up is off), `w` x `h` the video size.
+   * Records the network passes for the current frame. `external` is the video frame, `w` x `h` its size.
    */
   encode(
     encoder: GPUCommandEncoder,
@@ -228,7 +224,6 @@ export class AiTextures {
     model: AiModel,
     uniformBuffer: GPUBuffer,
     external: GPUExternalTexture,
-    clean: GPUTextureView,
     w: number,
     h: number,
   ): void {
@@ -243,7 +238,6 @@ export class AiTextures {
       entries: [
         { binding: B.UNIFORMS, resource: { buffer: uniformBuffer } },
         { binding: B.EXTERNAL, resource: external },
-        { binding: B.CLEAN, resource: clean },
         { binding: B.WEIGHTS, resource: { buffer: ai.weights } },
       ],
     });
@@ -257,7 +251,6 @@ export class AiTextures {
       entries: [
         { binding: B.UNIFORMS, resource: { buffer: uniformBuffer } },
         { binding: B.EXTERNAL, resource: external },
-        { binding: B.CLEAN, resource: clean },
         { binding: B.WEIGHTS, resource: { buffer: ai.weights } },
         ...map(model.mid + 1).map((v, i) => ({ binding: B.AI_IN + i, resource: v })),
         ...this.f0.map((v, i) => ({ binding: B.AI_SKIP + i, resource: v })),
@@ -278,7 +271,6 @@ export class AiTextures {
     target: GPUTextureView,
     uniformBuffer: GPUBuffer,
     external: GPUExternalTexture,
-    clean: GPUTextureView,
   ): void {
     if (!this.out) throw new Error('AI textures missing');
     const bg = g.device.createBindGroup({
@@ -288,7 +280,6 @@ export class AiTextures {
         { binding: B.UNIFORMS, resource: { buffer: uniformBuffer } },
         { binding: B.SAMPLER, resource: g.sampler },
         { binding: B.EXTERNAL, resource: external },
-        { binding: B.CLEAN, resource: clean },
         { binding: B.AI_OUT, resource: this.out },
       ],
     });

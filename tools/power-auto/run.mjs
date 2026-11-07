@@ -232,7 +232,7 @@ async function connect() {
 }
 
 // Labels that are not a preset name: what to switch for them. `disabled` = extension off (plain <video>), `passthru` = our canvas without the HDR
-// conversion, `hdr` (alias `off`) = SDR->HDR (with the clean-up and adaptive stages as saved in the settings) and no upscaling.
+// conversion, `hdr` (alias `off`) = SDR->HDR (with the adaptive stage as saved in the settings) and no upscaling.
 const LABELS = {
   disabled: { enabled: false },
   passthru: { enabled: true, hdr: false, vsr: false },
@@ -281,7 +281,7 @@ try {
       await set(
         LABELS[label] ??
           (label.startsWith('x:')
-            ? { enabled: true, hdr: false, vsr: false, cleanup: 0, dbgSkip: label.slice(2) }
+            ? { enabled: true, hdr: false, vsr: false, dbgSkip: label.slice(2) }
             : { enabled: true, hdr: true, vsr: true, preset: label }),
       );
       console.log(

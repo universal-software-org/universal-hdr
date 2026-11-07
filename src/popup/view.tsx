@@ -44,7 +44,6 @@ export interface PopupModel {
   peakNote: string;
   paperWhiteHint: string;
   paperWhiteWin: string;
-  encoding: string;
   preset: string;
   presetNote: string;
   /** The page runs on battery (or the power state is unknown), so the battery switches apply. */
@@ -63,7 +62,6 @@ export interface PopupActions {
   slide(id: SliderKey, v: number): void;
   /** ... and is let go (saved at once). */
   slideEnd(): void;
-  encoding(v: string): void;
   peakPreset(v: string): void;
   companion(): void;
   powerSource(v: string): void;
@@ -94,7 +92,6 @@ type GeneralModel = Pick<
 type HdrModel = Pick<
   PopupModel,
   | 'companionOffered'
-  | 'encoding'
   | 'paperWhiteHint'
   | 'paperWhiteWin'
   | 'peakAuto'
@@ -376,13 +373,7 @@ function ProfilesSection({ m, on }: { m: ProfilesModel; on: Pick<PopupActions, '
   );
 }
 
-function HdrSection({
-  m,
-  on,
-}: {
-  m: HdrModel;
-  on: Pick<PopupActions, 'check' | 'slide' | 'slideEnd' | 'encoding' | 'peakPreset'>;
-}) {
+function HdrSection({ m, on }: { m: HdrModel; on: Pick<PopupActions, 'check' | 'slide' | 'slideEnd' | 'peakPreset'> }) {
   const hdr = sectionState(m, 'hdr', 'batteryHdr');
   return (
     <section data-testid="hdrSection" class={hdr.class} inert={hdr.disabled}>
@@ -445,21 +436,10 @@ function HdrSection({
           <Slider id="blackFloor" label="Black floor" m={m} on={on} />
           <Slider id="shadowGamma" label="Shadow gamma" m={m} on={on} />
         </details>
-        <div class="row">
-          <label class="name" for="encoding">
-            Output encoding
-          </label>
-          <select id="encoding" value={m.encoding} onChange={(e) => on.encoding(val(e))}>
-            <option value="auto">Auto</option>
-            <option value="srgb">sRGB curve</option>
-            <option value="linear">Linear</option>
-          </select>
-        </div>
         <details class="help">
           <summary>HDR help</summary>
           <p class="hint">
-            Washed out? Under Advanced, raise Black floor or Saturation, or try Linear encoding. Dark and crushed? Lower
-            Black floor or try the sRGB curve.
+            Washed out? Under Advanced, raise Black floor or Saturation. Dark and crushed? Lower Black floor.
           </p>
           <p class="hint">
             Set SDR white equal to your OS{'’'}s SDR white level. It does not change brightness {'—'} use the OS
@@ -524,7 +504,6 @@ function VsrSection({ m, on }: { m: VsrModel; on: Pick<PopupActions, 'check' | '
           The Status section below shows what Auto picked and why.
         </p>
         <Slider id="sharpness" label="Sharpness" m={m} on={on} />
-        <Slider id="cleanup" label="Source clean-up (deblock/denoise)" m={m} on={on} />
       </div>
     </section>
   );

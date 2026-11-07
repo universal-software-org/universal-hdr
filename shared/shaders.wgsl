@@ -2,8 +2,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 // Universal HDR + VSR shaders.
-// Pass 0 (fs_clean, optional): external video texture -> cleanTex at source resolution (temporal denoise, deblock, bilateral denoise).
-// Pass A (fs_easu): external video texture (or cleanTex when clean-up is on) -> rgba16float intermediate (gamma space), FSR1 EASU, Lanczos3 or bilinear.
+// Pass A (fs_easu): external video texture -> rgba16float intermediate (gamma space), FSR1 EASU, Lanczos3 or bilinear.
 // Compute (cs_hist, cs_stats, optional): intermediate -> share of flat, near-white, not strongly coloured cells -> smoothed scene stats used by Adaptive HDR.
 // Optional AI upscaler (fs_ai_* + fs_easu_ai): a small CNN (see shared/ai/models.json) on luma at source resolution -> 2x luma, which fs_easu_ai
 // resamples to the destination and swaps in for the luma of the EASU result (chroma is kept).
@@ -28,8 +27,8 @@ struct Params {
   // x: black floor (0..0.06, gamma-space pedestal removal), y: shadow gamma (1 = off),
   // z: seconds since the previous scene analysis (0 = unknown: cs_stats assumes 60 fps), w unused.
   grade: vec4<f32>,
-  // x: adaptive HDR strength (0..1), y: source clean-up strength (0..1, 0 = pass 0 not run),
-  // z: 1 = reset temporal state (ignore prevTex), w: 1 = snap scene stats to the current frame.
+  // x: adaptive HDR strength (0..1), y and z unused (they were the source clean-up strength and its reset flag),
+  // w: 1 = snap scene stats to the current frame.
   adapt: vec4<f32>,
 };
 
@@ -40,9 +39,6 @@ struct Params {
 // Scene stats written by cs_stats: [1].x = valid flag, [1].y = smoothed share of the picture that is flat, near-white and not strongly coloured
 // (UI-style white: pages, slides, subtitle boxes); [0] is unused.
 @group(0) @binding(4) var<storage, read> stats: array<vec4<f32>, 2>;
-// Source-resolution cleaned frame (read by fs_easu) and the previous cleaned frame (read by fs_clean).
-@group(0) @binding(5) var cleanTex: texture_2d<f32>;
-@group(0) @binding(6) var prevTex: texture_2d<f32>;
 @group(0) @binding(7) var<storage, read_write> hist: array<atomic<u32>, 64>;
 @group(0) @binding(8) var<storage, read_write> statsRW: array<vec4<f32>, 2>;
 
@@ -56,135 +52,17 @@ fn vs_main(@builtin(vertex_index) vi: u32) -> @builtin(position) vec4<f32> {
   return vec4<f32>(p[vi], 0.0, 1.0);
 }
 
-// Pass 0: source clean-up at video resolution (codec pixel grid).
-
 fn luma709(c: vec3<f32>) -> f32 {
   return dot(c, vec3<f32>(0.2126, 0.7152, 0.0722));
 }
 
-// Range weight of a bilateral tap: 1 when equal luma, 0 at thr.
-fn bil_w(c: vec3<f32>, l0: f32, spatial: f32, thr: f32) -> f32 {
-  return spatial * clamp(1.0 - abs(luma709(c) - l0) / thr, 0.0, 1.0);
-}
-
-// HEVC-style weak deblock along one axis. m = coordinate mod 8; samples at -2..+2 along the axis.
-// Only the two pixels touching an 8-pixel grid edge move (p0 at m == 7, q0 at m == 0).
-// Returns the offset to add to s0.
-fn deblock_axis(m: i32, sm2: vec3<f32>, sm1: vec3<f32>, sp1: vec3<f32>, sp2: vec3<f32>, s0: vec3<f32>, strength: f32) -> vec3<f32> {
-  var p1 = sm1;
-  var p0 = s0;
-  var q0 = sp1;
-  var q1 = sp2;
-  var sgn = 1.0;
-  if (m == 0) {
-    p1 = sm2;
-    p0 = sm1;
-    q0 = s0;
-    q1 = sp1;
-    sgn = -1.0;
-  } else if (m != 7) {
-    return vec3<f32>(0.0);
-  }
-  let stp = q0 - p0;
-  let ls = abs(luma709(stp));
-  let gp = abs(luma709(p0 - p1));
-  let gq = abs(luma709(q1 - q0));
-  let flat_ok = ls < 6.0 / 255.0 && gp < 4.0 / 255.0 && gq < 4.0 / 255.0;
-  if (!flat_ok) {
-    return vec3<f32>(0.0);
-  }
-  let lim = 4.0 / 255.0;
-  let delta = clamp((9.0 * stp - 3.0 * (q1 - p1)) / 16.0, vec3<f32>(-lim), vec3<f32>(lim));
-  return sgn * delta * strength;
-}
-
-// Edge-preserving 3x3 bilateral: range threshold scales with the clean-up strength.
-fn clean_bilateral(c0: vec3<f32>, cn: vec3<f32>, cs: vec3<f32>, cw: vec3<f32>, ce: vec3<f32>,
-                   cnw: vec3<f32>, cne: vec3<f32>, csw: vec3<f32>, cse: vec3<f32>, cleanup: f32) -> vec3<f32> {
-  let l0 = luma709(c0);
-  let thr = max(8.0 / 255.0 * cleanup, 1e-5);
-  let wn = bil_w(cn, l0, 1.0, thr);
-  let ws = bil_w(cs, l0, 1.0, thr);
-  let ww = bil_w(cw, l0, 1.0, thr);
-  let we = bil_w(ce, l0, 1.0, thr);
-  let wnw = bil_w(cnw, l0, 0.6, thr);
-  let wne = bil_w(cne, l0, 0.6, thr);
-  let wsw = bil_w(csw, l0, 0.6, thr);
-  let wse = bil_w(cse, l0, 0.6, thr);
-  let wsum = 1.0 + wn + ws + ww + we + wnw + wne + wsw + wse;
-  return (c0 + cn * wn + cs * ws + cw * ww + ce * we + cnw * wnw + cne * wne + csw * wsw + cse * wse) / wsum;
-}
-
-// Deblock on the 8-pixel source grid, vertical and horizontal edges.
-fn clean_deblock(col_in: vec3<f32>, ip: vec2<i32>, mx: vec2<i32>, c0: vec3<f32>, cn: vec3<f32>, cs: vec3<f32>,
-                 cw: vec3<f32>, ce: vec3<f32>, cleanup: f32) -> vec3<f32> {
-  let ds = min(1.0, cleanup * 1.5);
-  let cw2 = ext_load(ip + vec2<i32>(-2, 0), mx);
-  let ce2 = ext_load(ip + vec2<i32>(2, 0), mx);
-  let cn2 = ext_load(ip + vec2<i32>(0, -2), mx);
-  let cs2 = ext_load(ip + vec2<i32>(0, 2), mx);
-  var col = col_in;
-  col = col + deblock_axis(ip.x & 7, cw2, cw, ce, ce2, c0, ds);
-  col = col + deblock_axis(ip.y & 7, cn2, cn, cs, cs2, c0, ds);
-  return clamp(col, vec3<f32>(0.0), vec3<f32>(1.0));
-}
-
-// Temporal denoise: blend toward the previous cleaned frame where luma barely changed.
-fn clean_temporal(col: vec3<f32>, op: vec2<i32>, cleanup: f32) -> vec3<f32> {
-  let prev = textureLoad(prevTex, op, 0).rgb;
-  let dl = abs(luma709(col) - luma709(prev));
-  let w = cleanup * 0.6 * (1.0 - smoothstep(2.0 / 255.0, 8.0 / 255.0, dl));
-  return mix(col, prev, w);
-}
-
-@fragment
-fn fs_clean(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
-  // cleanTex is sized from videoWidth/videoHeight (prevTex has the same size). If the external
-  // texture reports different dimensions (e.g. non-square pixels), map the output texel to the
-  // source texel instead of assuming a 1:1 grid; when the sizes match this is exactly pos.xy.
-  let op = vec2<i32>(pos.xy);
-  let sdimc = src_raw_dims();
-  let odim = textureDimensions(prevTex);
-  let ip = vec2<i32>(floor(pos.xy * vec2<f32>(sdimc) / vec2<f32>(odim)));
-  let mx = vec2<i32>(sdimc) - vec2<i32>(1);
-  let cleanup = clamp(P.adapt.y, 0.0, 1.0);
-
-  let c0 = ext_load(ip, mx);
-  let cn = ext_load(ip + vec2<i32>(0, -1), mx);
-  let cs = ext_load(ip + vec2<i32>(0, 1), mx);
-  let cw = ext_load(ip + vec2<i32>(-1, 0), mx);
-  let ce = ext_load(ip + vec2<i32>(1, 0), mx);
-  let cnw = ext_load(ip + vec2<i32>(-1, -1), mx);
-  let cne = ext_load(ip + vec2<i32>(1, -1), mx);
-  let csw = ext_load(ip + vec2<i32>(-1, 1), mx);
-  let cse = ext_load(ip + vec2<i32>(1, 1), mx);
-
-  var col = clean_bilateral(c0, cn, cs, cw, ce, cnw, cne, csw, cse, cleanup);
-  col = clean_deblock(col, ip, mx, c0, cn, cs, cw, ce, cleanup);
-  if (P.adapt.z < 0.5) {
-    col = clean_temporal(col, op, cleanup);
-  }
-  return vec4<f32>(col, 1.0);
-}
-
 // FSR1 EASU (Edge Adaptive Spatial Upsampling) port (AMD FidelityFX FSR 1, MIT, see shared/LICENSE-FSR1).
 
-// True when pass 0 produced cleanTex this frame (the uniform is zeroed when clean-up is off).
-fn use_clean() -> bool {
-  return P.adapt.y > 0.001;
-}
-
 fn src_dims() -> vec2<f32> {
-  if (use_clean()) {
-    return vec2<f32>(textureDimensions(cleanTex));
-  }
   return vec2<f32>(src_raw_dims());
 }
 
 fn src_load(fp: vec2<i32>, o: vec2<i32>, mx: vec2<i32>) -> vec3<f32> {
-  if (use_clean()) {
-    return textureLoad(cleanTex, clamp(fp + o, vec2<i32>(0), mx), 0).rgb;
-  }
   return ext_load(fp + o, mx);
 }
 
@@ -255,11 +133,8 @@ fn src_fetch(pos: vec4<f32>) -> SrcFetch {
   return SrcFetch(uv, sp - base, vec2<i32>(base), vec2<i32>(sdim) - vec2<i32>(1), P.flags.x > 0.5 && upscale);
 }
 
-// The source unscaled: the cleaned frame when clean-up ran, else the video.
+// The source unscaled.
 fn src_passthrough(uv: vec2<f32>) -> vec4<f32> {
-  if (use_clean()) {
-    return vec4<f32>(textureSampleBaseClampToEdge(cleanTex, samp, uv).rgb, 1.0);
-  }
   return vec4<f32>(ext_sample(uv), 1.0);
 }
 

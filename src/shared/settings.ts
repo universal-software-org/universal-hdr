@@ -2,12 +2,11 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 import type { PowerSource } from './power';
-import type { DisplayRef, Encoding, Preset, Profile, Settings } from './types';
+import type { DisplayRef, Preset, Profile, Settings } from './types';
 
 export const SETTINGS_KEY = 'uhdr';
 
 export const POWER_SOURCES: readonly PowerSource[] = ['auto', 'plugged', 'battery'];
-export const ENCODINGS: readonly Encoding[] = ['auto', 'srgb', 'linear'];
 export const PRESETS: readonly Preset[] = ['auto', 'low', 'lite', 'medium', 'high', 'max'];
 
 /** The settings that are numbers (each one is a popup slider). */
@@ -46,10 +45,8 @@ const SETTING_DEFS = {
   shadowGamma: { default: 1, profile: true, range: { min: 0.9, max: 1.3, step: 0.01 } },
   sharpness: { default: 0.6, profile: true, range: { min: 0, max: 1, step: 0.01 } },
   adaptive: { default: 1.0, profile: true, range: { min: 0, max: 1, step: 0.05 } },
-  cleanup: { default: 0.4, profile: true, range: { min: 0, max: 1, step: 0.05 } },
   hdr: { default: true, profile: true },
   vsr: { default: true, profile: true },
-  encoding: { default: 'auto', profile: true, choices: ENCODINGS },
   preset: { default: 'auto', profile: true, choices: PRESETS },
   powerSource: { default: 'auto', choices: POWER_SOURCES },
   batteryVsr: { default: false },

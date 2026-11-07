@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { fakeDevice, fakeGpu } from './fakegpu';
 import { FrameResources } from '../src/content/resources';
 
-const FIXED = ['uhdr-uniforms', 'uhdr-hist', 'uhdr-stats', 'uhdr-dummy'];
+const FIXED = ['uhdr-uniforms', 'uhdr-hist', 'uhdr-stats'];
 
 describe('FrameResources', () => {
   it('creates the fixed buffers and textures, plus the probe buffer when asked', () => {
@@ -17,10 +17,13 @@ describe('FrameResources', () => {
 
   it('frees what it created when a later create fails', () => {
     const fd = fakeDevice();
-    fd.device.createTexture = () => {
-      throw new Error('out of memory'); // the dummy texture, after the three buffers
-    };
-    expect(() => new FrameResources(fakeGpu(fd))).toThrow('out of memory');
+    const create = fd.device.createBuffer.bind(fd.device);
+    let n = 0;
+    fd.device.createBuffer = ((d: GPUBufferDescriptor) => {
+      if (n++ === 3) throw new Error('out of memory'); // the probe buffer, after the three fixed ones
+      return create(d);
+    }) as GPUDevice['createBuffer'];
+    expect(() => new FrameResources(fakeGpu(fd), true)).toThrow('out of memory');
     expect(fd.objects).toHaveLength(3);
     expect(fd.live()).toEqual([]);
   });
@@ -60,44 +63,12 @@ describe('FrameResources', () => {
     expect(fd.live().map((o) => o.label)).toEqual(FIXED);
   });
 
-  it('ensureClean tells when the clean textures are new, and releaseClean frees them', () => {
-    const fd = fakeDevice();
-    const r = new FrameResources(fakeGpu(fd));
-    expect(r.ensureClean(320, 180)).toBe(true);
-    r.cleanIdx = 1;
-    expect(r.ensureClean(320, 180)).toBe(false);
-    expect(r.cleanIdx).toBe(1);
-    const first = r.clean!.textures;
-    expect(r.ensureClean(640, 360)).toBe(true);
-    expect(r.cleanIdx).toBe(0);
-    expect(first.every((t) => (t as unknown as { destroyed: boolean }).destroyed)).toBe(true);
-    r.releaseClean();
-    expect(r.clean).toBeNull();
-    expect(fd.live().map((o) => o.label)).toEqual(FIXED);
-  });
-
-  it('frees the first clean texture when the second cannot be made', () => {
-    const fd = fakeDevice();
-    const r = new FrameResources(fakeGpu(fd));
-    const orig = fd.device.createTexture.bind(fd.device);
-    let n = 0;
-    fd.device.createTexture = ((d: GPUTextureDescriptor) => {
-      if (n++ === 1) throw new Error('second');
-      return orig(d);
-    }) as GPUDevice['createTexture'];
-    expect(() => r.ensureClean(320, 180)).toThrow('second');
-    expect(r.clean).toBeNull();
-    expect(fd.live().map((o) => o.label)).toEqual(FIXED);
-  });
-
   it('releaseFrameSized frees the picture-sized textures and keeps the fixed ones; they are made again on demand', () => {
     const fd = fakeDevice();
     const r = new FrameResources(fakeGpu(fd));
     r.ensureMid(1920, 1080);
-    r.ensureClean(640, 360);
     r.releaseFrameSized();
     expect(r.mid).toBeNull();
-    expect(r.clean).toBeNull();
     expect(fd.live().map((o) => o.label)).toEqual(FIXED);
     expect(r.ensureMid(1920, 1080).texture).toMatchObject({ destroyed: false });
   });
@@ -106,7 +77,6 @@ describe('FrameResources', () => {
     const fd = fakeDevice();
     const r = new FrameResources(fakeGpu(fd), true);
     r.ensureMid(640, 360);
-    r.ensureClean(320, 180);
     fd.objects[0]!.destroy = () => {
       throw new Error('device lost');
     };
@@ -114,7 +84,6 @@ describe('FrameResources', () => {
     r.destroy();
     expect(fd.live().map((o) => o.label)).toEqual(['uhdr-uniforms']); // the one that threw
     expect(r.mid).toBeNull();
-    expect(r.clean).toBeNull();
     expect(r.destroyed).toBe(true);
   });
 });

@@ -18,6 +18,7 @@ import { B } from './bindings';
 import { fullscreenPass, CLEAR_BLACK } from './pass';
 import { probeRequested } from './probe';
 import type { MicroGpu } from './micro';
+import { COPY_ID, releaseVideo } from './claim';
 import { CanvasPlacement, VideoHider, removeStaleCanvases } from './placement';
 import { FrameResources, TONE_LUT_SIZE } from './resources';
 import { SourceProbe } from './sourceprobe';
@@ -148,7 +149,7 @@ export class Overlay {
       () => this.visible,
     );
     this.canvas = document.createElement('canvas');
-    this.canvas.setAttribute('data-uhdr', ''); // found by restoreLeftovers
+    this.canvas.setAttribute('data-uhdr', COPY_ID); // found by restoreLeftovers; the id tells another copy whose it is
     this.hider = new VideoHider(video, () => this.placement.apply(this.showsPicture()));
     this.placement = new CanvasPlacement(video, this.canvas, this.hider);
   }
@@ -469,6 +470,7 @@ export class Overlay {
     if (this.canvas.parentNode) this.canvas.remove();
     overlays.delete(this);
     overlayByVideo.delete(video);
+    releaseVideo(video);
     if (permanent) {
       failedVideos.set(video, reason);
       logFailure(video, reason);
@@ -874,16 +876,7 @@ export class Overlay {
       // frame (paused video: settings, resize, seek to the same time) keeps it and only redoes the resample and the final pass.
       const aiKey = `${up.model.id}|${video.videoWidth}x${video.videoHeight}|${video.currentTime}`;
       if (!this.hist.aiRan || !res.ai.ready || aiKey !== this.hist.aiKey) {
-        res.ai.encode(
-          encoder,
-          g,
-          up.ai,
-          up.model,
-          res.uniformBuffer,
-          external,
-          video.videoWidth,
-          video.videoHeight,
-        );
+        res.ai.encode(encoder, g, up.ai, up.model, res.uniformBuffer, external, video.videoWidth, video.videoHeight);
         this.hist.aiKey = aiKey;
       }
       res.ai.resample(encoder, g, up.ai, target, res.uniformBuffer, external);

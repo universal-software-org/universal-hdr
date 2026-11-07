@@ -1,6 +1,7 @@
 // This Source Code Form is subject to the terms of the Mozilla Public
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
+import { claimVideo } from './claim';
 import { Overlay } from './overlay';
 import { ScrollPlacer } from './scrollplacer';
 import { ShadowRoots } from './shadowroots';
@@ -47,6 +48,7 @@ export function consider(video: Element): void {
     return;
   }
   stopWaiting(video); // eligible by now without one of its events (a scan found it): it is not waited for any more
+  if (!claimVideo(video)) return; // another installed copy drives it; a later scan asks again, in case that copy goes away
   const ov = new Overlay(video);
   overlayByVideo.set(video, ov);
   overlays.add(ov);

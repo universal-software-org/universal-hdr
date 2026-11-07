@@ -3,6 +3,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 // Where the overlay's canvas sits and what happens to the video under it: the canvas covers the video's content box, and the video is made
 // transparent while the canvas shows the picture (and given its own opacity back afterwards).
+import { canvasOfOther, ownedByOther } from './claim';
 
 type StyleSource = Pick<
   CSSStyleDeclaration,
@@ -249,7 +250,7 @@ function restoreOpacity(video: HTMLVideoElement, opacity: string, priority: stri
 export function removeStaleCanvases(video: HTMLVideoElement): void {
   for (
     let n = video.nextElementSibling;
-    n instanceof HTMLCanvasElement && n.hasAttribute('data-uhdr');
+    n instanceof HTMLCanvasElement && n.hasAttribute('data-uhdr') && !canvasOfOther(n);
     n = video.nextElementSibling
   )
     n.remove();
@@ -262,8 +263,10 @@ export function removeStaleCanvases(video: HTMLVideoElement): void {
  * the canvas next to its video (removeStaleCanvases), and its VideoHider takes the saved opacity.
  */
 export function restoreLeftovers(doc: Document): void {
-  for (const canvas of doc.querySelectorAll('canvas[data-uhdr]')) canvas.remove();
+  // What another installed copy that is alive has made is not a leftover (claim.ts).
+  for (const canvas of doc.querySelectorAll('canvas[data-uhdr]')) if (!canvasOfOther(canvas)) canvas.remove();
   for (const video of doc.querySelectorAll<HTMLVideoElement>(`video[${SAVED_OPACITY_ATTR}]`)) {
+    if (ownedByOther(video)) continue;
     const saved = readSaved(video);
     restoreOpacity(video, saved ? saved[0] : '', saved ? saved[1] : '');
   }

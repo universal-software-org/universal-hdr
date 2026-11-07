@@ -22,6 +22,7 @@ import {
   state,
   watchPower,
 } from './state';
+import { answerPings } from './claim';
 import { restoreLeftovers } from './placement';
 import { buildStatus } from './status';
 
@@ -285,6 +286,7 @@ async function boot(): Promise<void> {
 export function startContent(): void {
   if (globalThis.__uhdrRunning?.()) return;
   globalThis.__uhdrRunning = () => !stopped && extensionAlive();
+  answerPings(() => !stopped && extensionAlive()); // before restoreLeftovers and the first claim: another copy may ask at once
   window.addEventListener(TAKEOVER_EVENT, () => {
     if (!extensionAlive()) shutdown('replaced by a newer copy');
   });

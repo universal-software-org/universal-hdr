@@ -4,6 +4,8 @@
 // The built extension in a real Chromium on software WebGPU (SwiftShader): the content script finds a video, the overlay's passes run
 // with the real WGSL, and what they draw is the video's picture. The headless browser does not composite a WebGPU canvas, so the
 // drawn pixels are read back on the GPU by the opt-in probe (src/content/probe.ts). Run with `npm run test:e2e` (builds first).
+import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium, expect, test } from '@playwright/test';
@@ -240,4 +242,75 @@ test('injecting the content script again into a running page, as the background 
   await page.waitForTimeout(1000);
   await running('Low (EASU)');
   await expectPicture(page); // exactly one canvas, the video hidden, the picture drawn
+});
+
+// Two installed copies (a store build and a sideload: different extension IDs) both run in one page, each in its own JS world, so
+// neither sees the other's module state; only the DOM is shared. Exactly one of them may drive a video.
+test('two installed copies of the extension: one overlay per video, and the page stays responsive', async () => {
+  await context.close();
+  const second = fs.mkdtempSync(path.join(os.tmpdir(), 'uhdr-copy-'));
+  fs.cpSync(extension, second, { recursive: true });
+  // A different "key"-less directory gives a different extension ID; make the manifest name differ too, to tell them apart.
+  context = await chromium.launchPersistentContext('', {
+    channel: 'chromium',
+    viewport: { width: 1000, height: 600 },
+    args: [
+      `--disable-extensions-except=${extension},${second}`,
+      `--load-extension=${extension},${second}`,
+      '--enable-unsafe-webgpu',
+      '--enable-unsafe-swiftshader',
+      '--use-gl=angle',
+      '--use-angle=vulkan',
+      '--enable-features=Vulkan',
+      '--use-vulkan=swiftshader',
+      '--disable-vulkan-surface',
+    ],
+    env: {
+      ...process.env,
+      VK_ICD_FILENAMES: path.join(path.dirname(chromium.executablePath()), 'vk_swiftshader_icd.json'),
+    },
+  });
+  await context.route(`${ORIGIN}/**`, (route) => route.fulfill({ contentType: 'text/html', body: PAGE }));
+  while (context.serviceWorkers().length < 2) await context.waitForEvent('serviceworker');
+  expect(new Set(context.serviceWorkers().map((w) => new URL(w.url()).host)).size).toBe(2);
+  for (const w of context.serviceWorkers())
+    await w.evaluate((s) => chrome.storage.local.set({ uhdr: s }), { powerSource: 'plugged', preset: 'low' });
+
+  const page = await context.newPage();
+  await page.addInitScript(() => {
+    const w = window as unknown as { __gaps: number[]; __long: number };
+    w.__gaps = [];
+    w.__long = 0;
+    let last = performance.now();
+    const tick = (t: number): void => {
+      w.__gaps.push(t - last);
+      last = t;
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+    new PerformanceObserver((l) => {
+      w.__long += l.getEntries().length;
+    }).observe({ type: 'longtask', buffered: true });
+  });
+  await page.goto(`${ORIGIN}/`);
+  // Give both copies time to start and to fight over the video, if they do.
+  const seen = new Set<number>();
+  for (let i = 0; i < 20; i++) {
+    seen.add(await page.locator('canvas[data-uhdr]').count());
+    await page.waitForTimeout(250);
+  }
+  expect(
+    [...seen].filter((n) => n > 1),
+    'never two overlays over one video',
+  ).toEqual([]);
+  await expect(page.locator('canvas[data-uhdr]')).toHaveCount(1);
+  await expect(page.locator('video')).toHaveCSS('opacity', '0');
+  const { gaps, long } = await page.evaluate(() => {
+    const w = window as unknown as { __gaps: number[]; __long: number };
+    return { gaps: w.__gaps.slice(5), long: w.__long };
+  });
+  expect(gaps.length, 'frames kept coming').toBeGreaterThan(60);
+  expect(Math.max(...gaps), 'longest frame gap (ms)').toBeLessThan(250);
+  expect(long, 'long tasks').toBe(0);
+  fs.rmSync(second, { recursive: true, force: true });
 });

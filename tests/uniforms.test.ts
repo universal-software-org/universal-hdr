@@ -76,7 +76,6 @@ describe('layout constants', () => {
       HDR_AVAILABLE: 14,
       SHARPNESS: 15,
       ENCODE_SRGB: 16,
-      LANCZOS: 17,
       BLACK_FLOOR: 20,
       SHADOW_GAMMA: 21,
       STATS_DT: 22,
@@ -269,7 +268,6 @@ describe('input coercion', () => {
     const u = packUniforms(inputs({ settings: settings({ vsr: 1, hdr: 'yes' }) }));
     expect(u[U.VSR]).toBe(1);
     expect(u[U.HDR]).toBe(1);
-    expect(u[U.LANCZOS]).toBe(0);
   });
   it('hdrAvailable only affects u[14]', () => {
     const a = packUniforms(inputs({ hdrAvailable: true }));

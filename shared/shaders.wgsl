@@ -6,7 +6,7 @@
 // Pass A (fs_easu): external video texture (or cleanTex when clean-up is on) -> rgba16float intermediate (gamma space), FSR1 EASU, Lanczos3 or bilinear.
 // Compute (cs_hist, cs_stats, optional): intermediate -> share of flat, near-white, not strongly coloured cells -> smoothed scene stats used by Adaptive HDR.
 // Optional AI upscaler (fs_ai_* + fs_easu_ai): a small CNN (see shared/ai/models.json) on luma at source resolution -> 2x luma, which fs_easu_ai
-// resamples to the destination and swaps in for the luma of the EASU/Lanczos result (chroma is kept).
+// resamples to the destination and swaps in for the luma of the EASU result (chroma is kept).
 // Pass B (fs_final): intermediate -> de-band -> RCAS -> dither -> black floor -> tone_tail (linearize, Oklab grade + inverse tone map) -> canvas (scRGB linear).
 // tone_tail comes from the host prelude: the desktop host runs grade_and_tonemap directly, the web host uses a 3D LUT of tone_color.
 
@@ -20,7 +20,7 @@ struct Params {
   // vsr (0/1), hdr (0/1), hdrAvailable (0/1), sharpness (0..1).
   flags: vec4<f32>,
   // x: 1 when the canvas is configured as 'srgb' (output must be sRGB-encoded, extended above 1.0),
-  //    0 when it is 'srgb-linear' (output is linear scRGB). y: 1 = Lanczos3 upscaler instead of EASU.
+  //    0 when it is 'srgb-linear' (output is linear scRGB). y: unused.
   //    z: linear output scale for absolute-scRGB hosts (0 = none, see fs_final).
   //    w: non-web hosts only, see prelude_texture.wgsl src_decode: > 0 = source is linear fp16 scRGB with SDR white at this
   //    value (sdr_white_nits / 80), converted to gamma-encoded SDR on load; 0 = source already gamma-encoded. Web host: 0.
@@ -218,18 +218,6 @@ fn easu_tap(off: vec2<f32>, dir: vec2<f32>, len2: vec2<f32>, lob: f32, clp: f32,
   return vec4<f32>(c * w, w);
 }
 
-fn lanczos3_w(t: f32) -> f32 {
-  let a = abs(t);
-  if (a < 1e-5) {
-    return 1.0;
-  }
-  if (a >= 3.0) {
-    return 0.0;
-  }
-  let pa = 3.1415926500260 * a;
-  return 3.0 * sin(pa) * sin(pa / 3.0) / (pa * pa);
-}
-
 fn easu_core(pos: vec4<f32>) -> vec4<f32> {
   let sdim = src_dims();
   let rectSize = P.srcRect.zw - P.srcRect.xy;
@@ -251,28 +239,6 @@ fn easu_core(pos: vec4<f32>) -> vec4<f32> {
   let pp = sp - base;
   let fp = vec2<i32>(base);
   let mx = vec2<i32>(sdim) - vec2<i32>(1);
-
-  // Lanczos3 option (misc.y): 6x6 taps, clamped to the four nearest texels (same deringing as EASU).
-  if (P.misc.y > 0.5) {
-    var lacc = vec3<f32>(0.0);
-    var lws = 0.0;
-    var lmn = vec3<f32>(1e9);
-    var lmx = vec3<f32>(-1e9);
-    for (var jj = -2; jj <= 3; jj = jj + 1) {
-      let wy = lanczos3_w(f32(jj) - pp.y);
-      for (var ii = -2; ii <= 3; ii = ii + 1) {
-        let wt = lanczos3_w(f32(ii) - pp.x) * wy;
-        let c = src_load(fp, vec2<i32>(ii, jj), mx);
-        lacc += c * wt;
-        lws += wt;
-        if (ii >= 0 && ii <= 1 && jj >= 0 && jj <= 1) {
-          lmn = min(lmn, c);
-          lmx = max(lmx, c);
-        }
-      }
-    }
-    return vec4<f32>(clamp(lacc / lws, lmn, lmx), 1.0);
-  }
 
   //    b c
   //  e f g h

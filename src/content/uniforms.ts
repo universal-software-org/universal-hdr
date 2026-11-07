@@ -24,7 +24,6 @@ export const U = {
   HDR_AVAILABLE: 14,
   SHARPNESS: 15,
   ENCODE_SRGB: 16,
-  LANCZOS: 17,
   BLACK_FLOOR: 20,
   SHADOW_GAMMA: 21,
   STATS_DT: 22,
@@ -94,7 +93,7 @@ function clampOrDefault(v: unknown, lo: number, hi: number, fallback: number): n
  *   [ 4.. 7] dstRect : x, y, w, h   (canvas pixels)
  *   [ 8..11] tone    : paperWhite, peakNits, hdrStrength, saturation
  *   [12..15] flags   : vsr, hdr, hdrAvailable, sharpness
- *   [16..19] misc    : encodeSrgb, lanczos, 0, 0
+ *   [16..19] misc    : encodeSrgb, 0 (was the Lanczos3 flag), 0, 0
  *   [20..23] grade   : blackFloor, shadowGamma, statsDt, 0
  *   [24..27] adapt   : adaptive, cleanup (0 when off), resetPrev, resetStats
  */
@@ -122,7 +121,6 @@ export function packUniforms(
   u[U.HDR_AVAILABLE] = inputs.hdrAvailable ? 1 : 0;
   u[U.SHARPNESS] = st.sharpness;
   u[U.ENCODE_SRGB] = resolveSrgbEncoding(st.encoding, inputs.canvasSrgbFallback) ? 1 : 0;
-  u[U.LANCZOS] = 0; // the extension offers no Lanczos3 any more (the shader flag stays)
   // Clamped: the shader divides by (1 - blackFloor) and needs shadowGamma > 0 for pow().
   u[U.BLACK_FLOOR] = clampOrDefault(st.blackFloor, 0, 0.2, DEFAULTS.blackFloor);
   u[U.SHADOW_GAMMA] = clampOrDefault(st.shadowGamma, 0.5, 2, DEFAULTS.shadowGamma);

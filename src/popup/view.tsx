@@ -74,6 +74,41 @@ export interface PopupActions {
   reset(): void;
 }
 
+/** What each section of the Settings tab reads: its slice of the model, so a section cannot depend on the rest. */
+type GeneralModel = Pick<
+  PopupModel,
+  | 'companionConnected'
+  | 'companionDetail'
+  | 'companionOffered'
+  | 'companionStatus'
+  | 'powerNote'
+  | 'powerSource'
+  | 'siteLabel'
+  | 'siteOff'
+  | 'siteOffDisabled'
+  | 'checks'
+  | 'onBattery'
+  | 'support'
+  | 'platform'
+>;
+type HdrModel = Pick<
+  PopupModel,
+  | 'companionOffered'
+  | 'encoding'
+  | 'paperWhiteHint'
+  | 'paperWhiteWin'
+  | 'peakAuto'
+  | 'peakNote'
+  | 'peakPreset'
+  | 'platform'
+  | 'checks'
+  | 'sliders'
+  | 'onBattery'
+  | 'support'
+>;
+type VsrModel = Pick<PopupModel, 'preset' | 'presetNote' | 'checks' | 'sliders' | 'onBattery' | 'support'>;
+type ProfilesModel = Pick<PopupModel, 'monitorName' | 'profileId' | 'profileOn' | 'profileOnDisabled' | 'profiles'>;
+
 export function Line({ line }: { line: StatusLine }) {
   return (
     <div class="status-line">
@@ -113,8 +148,8 @@ function Slider({
 }: {
   id: SliderKey;
   label: string;
-  m: PopupModel;
-  on: PopupActions;
+  m: Pick<PopupModel, 'sliders'>;
+  on: Pick<PopupActions, 'slide' | 'slideEnd'>;
   disabled?: boolean;
 }) {
   return (
@@ -139,7 +174,17 @@ function Slider({
   );
 }
 
-function Checkbox({ id, label, m, on }: { id: Check; label: string; m: PopupModel; on: PopupActions }) {
+function Checkbox({
+  id,
+  label,
+  m,
+  on,
+}: {
+  id: Check;
+  label: string;
+  m: Pick<PopupModel, 'checks'>;
+  on: Pick<PopupActions, 'check'>;
+}) {
   return (
     <>
       <label class="name" for={id}>
@@ -151,7 +196,15 @@ function Checkbox({ id, label, m, on }: { id: Check; label: string; m: PopupMode
 }
 
 /** Help text for one platform only. */
-function OsHint({ os, m, children }: { os: Platform; m: PopupModel; children: ComponentChildren }) {
+function OsHint({
+  os,
+  m,
+  children,
+}: {
+  os: Platform;
+  m: Pick<PopupModel, 'checks' | 'onBattery' | 'platform'>;
+  children: ComponentChildren;
+}) {
   return m.platform === os ? <p class="hint">{children}</p> : null;
 }
 
@@ -165,14 +218,21 @@ const PRESET_OPTIONS: [string, string][] = [
 ];
 
 /** A part the battery switch turns off right now (its own switch is on, the page is on battery and the battery switch is off). */
-const offOnBattery = (m: PopupModel, main: 'hdr' | 'vsr', battery: 'batteryHdr' | 'batteryVsr'): boolean =>
-  m.onBattery && m.checks[main] && !m.checks[battery];
+const offOnBattery = (
+  m: Pick<PopupModel, 'checks' | 'onBattery'>,
+  main: 'hdr' | 'vsr',
+  battery: 'batteryHdr' | 'batteryVsr',
+): boolean => m.onBattery && m.checks[main] && !m.checks[battery];
 
 /**
  * The HDR and Super Resolution sections dim when their part is off, by its own switch or, on battery, by its battery switch. A part this
  * browser cannot run fades the whole section, switches included, with a note saying why.
  */
-function sectionState(m: PopupModel, main: 'hdr' | 'vsr', battery: 'batteryHdr' | 'batteryVsr') {
+function sectionState(
+  m: Pick<PopupModel, 'checks' | 'onBattery' | 'support'>,
+  main: 'hdr' | 'vsr',
+  battery: 'batteryHdr' | 'batteryVsr',
+) {
   const unsupported = m.support[main];
   const disabled = !m.checks.enabled || (m.onBattery && !m.checks.batteryEnabled) || !!unsupported;
   const off = !m.checks[main] || offOnBattery(m, main, battery);
@@ -189,7 +249,13 @@ function UnsupportedNote({ id, why }: { id: string; why: string | null }) {
   ) : null;
 }
 
-function GeneralSection({ m, on }: { m: PopupModel; on: PopupActions }) {
+function GeneralSection({
+  m,
+  on,
+}: {
+  m: GeneralModel;
+  on: Pick<PopupActions, 'check' | 'companion' | 'powerSource' | 'siteOff'>;
+}) {
   return (
     <section>
       <div class="row">
@@ -251,7 +317,7 @@ function GeneralSection({ m, on }: { m: PopupModel; on: PopupActions }) {
   );
 }
 
-function ProfilesSection({ m, on }: { m: PopupModel; on: PopupActions }) {
+function ProfilesSection({ m, on }: { m: ProfilesModel; on: Pick<PopupActions, 'deleteProfile' | 'profileOn'> }) {
   return (
     <section>
       <div class="row">
@@ -262,7 +328,7 @@ function ProfilesSection({ m, on }: { m: PopupModel; on: PopupActions }) {
           </span>
         </span>
       </div>
-      <div class="row" id="profileIdRow">
+      <div class="row">
         <span>
           Profile ID:{' '}
           <span class="val" id="profileId">
@@ -282,9 +348,9 @@ function ProfilesSection({ m, on }: { m: PopupModel; on: PopupActions }) {
           onChange={(e) => on.profileOn(checked(e))}
         />
       </div>
-      <details class="help" id="profilesPanel">
+      <details class="help">
         <summary>
-          Saved profiles (<span id="profileCount">{m.profiles.length}</span>)
+          Saved profiles (<span data-testid="profileCount">{m.profiles.length}</span>)
         </summary>
         <div id="profileList">
           {m.profiles.length === 0 && <p class="hint">No saved profiles.</p>}
@@ -310,10 +376,16 @@ function ProfilesSection({ m, on }: { m: PopupModel; on: PopupActions }) {
   );
 }
 
-function HdrSection({ m, on }: { m: PopupModel; on: PopupActions }) {
+function HdrSection({
+  m,
+  on,
+}: {
+  m: HdrModel;
+  on: Pick<PopupActions, 'check' | 'slide' | 'slideEnd' | 'encoding' | 'peakPreset'>;
+}) {
   const hdr = sectionState(m, 'hdr', 'batteryHdr');
   return (
-    <section id="hdrSection" class={hdr.class} inert={hdr.disabled}>
+    <section data-testid="hdrSection" class={hdr.class} inert={hdr.disabled}>
       <h2>HDR</h2>
       <UnsupportedNote id="hdrUnsupported" why={hdr.unsupported} />
       <div class="row switch">
@@ -323,7 +395,7 @@ function HdrSection({ m, on }: { m: PopupModel; on: PopupActions }) {
         <Checkbox id="batteryHdr" label="SDR to HDR on battery" m={m} on={on} />
       </div>
       {offOnBattery(m, 'hdr', 'batteryHdr') && (
-        <p class="hint switch" id="hdrBatteryNote">
+        <p class="hint switch" data-testid="hdrBatteryNote">
           Off while on battery. Tick SDR to HDR on battery to keep it on.
         </p>
       )}
@@ -413,10 +485,10 @@ function HdrSection({ m, on }: { m: PopupModel; on: PopupActions }) {
   );
 }
 
-function VsrSection({ m, on }: { m: PopupModel; on: PopupActions }) {
+function VsrSection({ m, on }: { m: VsrModel; on: Pick<PopupActions, 'check' | 'slide' | 'slideEnd' | 'preset'> }) {
   const vsr = sectionState(m, 'vsr', 'batteryVsr');
   return (
-    <section id="vsrSection" class={vsr.class} inert={vsr.disabled}>
+    <section data-testid="vsrSection" class={vsr.class} inert={vsr.disabled}>
       <h2>Super Resolution</h2>
       <UnsupportedNote id="vsrUnsupported" why={vsr.unsupported} />
       <div class="row switch">
@@ -425,7 +497,7 @@ function VsrSection({ m, on }: { m: PopupModel; on: PopupActions }) {
       <div class="row switch">
         <Checkbox id="batteryVsr" label="Upscale on battery" m={m} on={on} />
       </div>
-      <p class="hint switch" id="vsrBatteryNote">
+      <p class="hint switch" data-testid="vsrBatteryNote">
         {offOnBattery(m, 'vsr', 'batteryVsr')
           ? 'Off while on battery. Tick Upscale on battery to keep it on.'
           : 'On battery the upscaler is plain EASU (Low), never a network.'}
@@ -458,14 +530,14 @@ function VsrSection({ m, on }: { m: PopupModel; on: PopupActions }) {
   );
 }
 
-function StatusSection({ m }: { m: PopupModel }) {
+function StatusSection({ m }: { m: Pick<PopupModel, 'power' | 'status'> }) {
   return (
     <section>
       <h2>Status</h2>
       <div id="status">
         <StatusLines blocks={m.status} />
       </div>
-      <div id="powerStatus">
+      <div data-testid="powerStatus">
         <StatusLines blocks={m.power} />
       </div>
     </section>
@@ -504,13 +576,13 @@ function AboutTab({ m }: { m: PopupModel }) {
         <h2>About</h2>
         <p class="tight">
           Universal HDR + VSR{' '}
-          <span class="val" id="aboutVersion">
+          <span class="val" data-testid="aboutVersion">
             {m.version && `v${m.version}`}
           </span>
         </p>
         <p class="tight">
           A{' '}
-          <a id="aboutPublisher" href={WEBSITE} target="_blank" rel="noopener noreferrer">
+          <a data-testid="aboutPublisher" href={WEBSITE} target="_blank" rel="noopener noreferrer">
             Universal Software
           </a>{' '}
           project by {AUTHOR}

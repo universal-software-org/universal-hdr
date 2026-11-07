@@ -84,7 +84,20 @@ function draw(over: Partial<PopupModel> = {}, on: PopupActions = actions()): HTM
   return root;
 }
 
-const byId = (root: ParentNode, id: string): HTMLElement | null => root.querySelector(`#${id}`);
+/** Elements only the tests look for carry a `data-testid`; the others are controls, addressed by their id. */
+const TEST_ONLY = new Set([
+  'hdrSection',
+  'vsrSection',
+  'hdrBatteryNote',
+  'vsrBatteryNote',
+  'powerStatus',
+  'profileCount',
+  'aboutVersion',
+  'aboutPublisher',
+]);
+const byId = (root: ParentNode, id: string): HTMLElement | null =>
+  root.querySelector(TEST_ONLY.has(id) ? `[data-testid="${id}"]` : `#${id}`);
+const testId = (el: Element | null | undefined): string | undefined => el?.getAttribute('data-testid') ?? undefined;
 const options = (root: ParentNode, id: string): string[] =>
   Array.from(root.querySelectorAll(`select#${id} option`)).map((o) => o.getAttribute('value') ?? '');
 /** `a` comes before `b` in the document. */
@@ -174,7 +187,7 @@ describe('popup markup', () => {
       ['hdrSection', 'hdr'],
       ['vsrSection', 'vsr'],
     ] as const) {
-      expect(byId(root, id)?.closest('.row.switch')?.closest('section')?.id, sec).toBe(sec);
+      expect(testId(byId(root, id)?.closest('.row.switch')?.closest('section')), sec).toBe(sec);
       expect(byId(root, sec)?.classList.contains('off'), sec).toBe(true);
     }
     expect(byId(draw({ checks: { ...model().checks, enabled: false } }), 'hdrSection')?.className).toBe('disabled');
@@ -184,7 +197,7 @@ describe('popup markup', () => {
       ['hdrSection', 'hdr', 'peakPreset'],
       ['vsrSection', 'vsr', 'preset'],
     ] as const) {
-      expect(byId(root, control)?.closest('[inert]')?.closest('section')?.id, sec).toBe(sec);
+      expect(testId(byId(root, control)?.closest('[inert]')?.closest('section')), sec).toBe(sec);
       expect(byId(root, id)?.closest('[inert]'), sec).toBeNull();
     }
     expect(byId(draw({ checks: { ...model().checks, enabled: false } }), 'hdrSection')?.hasAttribute('inert')).toBe(
@@ -195,8 +208,8 @@ describe('popup markup', () => {
 
   it('the battery options sit in the section they belong to, and Run on battery under Power', () => {
     const root = draw();
-    expect(byId(root, 'batteryHdr')?.closest('section')?.id).toBe('hdrSection');
-    for (const id of ['batteryVsr']) expect(byId(root, id)?.closest('section')?.id, id).toBe('vsrSection');
+    expect(testId(byId(root, 'batteryHdr')?.closest('section'))).toBe('hdrSection');
+    for (const id of ['batteryVsr']) expect(testId(byId(root, id)?.closest('section')), id).toBe('vsrSection');
     expect(byId(root, 'batteryEnabled')?.closest('section')).toBe(byId(root, 'powerSource')?.closest('section'));
   });
 

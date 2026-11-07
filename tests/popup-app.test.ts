@@ -112,7 +112,10 @@ async function mount(): Promise<HTMLElement> {
   return root;
 }
 
-const $ = <T extends HTMLElement>(root: HTMLElement, id: string): T => root.querySelector(`#${id}`) as T;
+/** Elements only the tests look for carry a `data-testid`; the others are controls, addressed by their id. */
+const TEST_ONLY = new Set(['hdrSection', 'powerStatus', 'aboutVersion']);
+const $ = <T extends HTMLElement>(root: HTMLElement, id: string): T =>
+  root.querySelector(TEST_ONLY.has(id) ? `[data-testid="${id}"]` : `#${id}`) as T;
 
 /** Sets a form control the way the user would and fires its change event. */
 function choose(root: HTMLElement, id: string, value: string | boolean): void {

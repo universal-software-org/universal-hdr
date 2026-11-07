@@ -35,13 +35,13 @@ import { PopupView } from './view';
 import type { PopupActions, PopupModel, Tab } from './view';
 
 const PRESET_NOTES: Record<string, string> = {
-  auto: 'Chooses for you, by how much picture quality each extra watt buys. Small upscales get Lite, small or slow videos get Medium or High, and big or fast ones fall back to plain EASU (Low). Never Max. Used while plugged in; on battery the upscaler is plain EASU (Low).',
-  low: 'Plain EASU upscaling: fastest, and best left on for clean, sharp footage you do not need to enhance.',
-  lite: "A tiny one-pass network that replaces EASU itself (no extra passes). Roughly a quarter of Medium's extra GPU power and a bit less sharp; best at modest upscales of about 1.3x to 1.6x, where the bigger networks gain little more.",
+  auto: 'Chooses for each video, by how much picture quality each extra watt buys. Plugged in on a discrete GPU it picks between Low, Lite, Medium and High (never Max). On battery, with unknown power or on an integrated GPU it goes no higher than Lite, and uses plain EASU for big or fast videos. Plain EASU too when the picture is scaled up by 1.3x or less.',
+  low: 'Plain EASU upscaling (AMD FSR 1), no AI: the cheapest, and all you need for clean, sharp footage or when the picture is scaled up by 1.3x or less.',
+  lite: "A tiny one-pass network (about 600 weights) that replaces EASU and filters colour too. The cheapest AI option at small upscales (about 9% of Max's work at 1.4x), but its cost grows with the square of the scale: from 2x up it costs more than Medium. Adds about 0.7 dB over Low at 1.4x, less at larger scales.",
   medium:
-    'A very small neural network. Light on the GPU and the battery; helps most on text, screen content and news at modest upscales.',
-  high: 'About three times the work of Medium: a clear step up on text, screen content and clean footage.',
-  max: 'The largest network. Best quality on text, screen content and modest upscales, but the heaviest: it may stutter on weaker GPUs.',
+    "A very small network (about 1,500 weights, four passes on the source), around 12% of Max's work whatever the scale. Adds about 0.9 dB over Low at 1.4x and 0.4 dB at 3x. Helps most on text, screen content and news; 0 to 0.4 dB on animation and live action.",
+  high: 'About three times the work of Medium (36% of Max) for roughly 0.25 dB more at 1.4x. Worth it mainly for text, screen content and clean footage on a desktop GPU.',
+  max: 'The largest network (about 12,000 weights, seven passes): 2.8 times the work of High for roughly 0.15 dB more at 1.4x. Auto never picks it, and it may stutter on weaker GPUs.',
 };
 const POWER_NOTES: Record<string, string> = {
   auto: 'Detected for you: from the companion app if it is connected, otherwise from the browser. On battery the battery options apply (Run on battery below, and the ones in the HDR and Super Resolution sections).',

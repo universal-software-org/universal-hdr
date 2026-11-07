@@ -211,9 +211,9 @@ function OsHint({
 const PRESET_OPTIONS: [string, string][] = [
   ['auto', 'Auto (recommended)'],
   ['low', 'Low (EASU, fastest)'],
-  ['lite', 'Lite (AI, one pass, lightest)'],
-  ['medium', 'Medium (AI, light)'],
-  ['high', 'High (AI, balanced)'],
+  ['lite', 'Lite (AI, one pass, replaces EASU)'],
+  ['medium', 'Medium (AI, small network)'],
+  ['high', 'High (AI, larger network)'],
   ['max', 'Max (AI, best quality, heaviest)'],
 ];
 

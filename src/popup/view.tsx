@@ -188,9 +188,290 @@ function UnsupportedNote({ id, why }: { id: string; why: string | null }) {
   ) : null;
 }
 
-function SettingsTab({ m, on }: { m: PopupModel; on: PopupActions }) {
+function GeneralSection({ m, on }: { m: PopupModel; on: PopupActions }) {
+  return (
+    <section>
+      <div class="row">
+        <Checkbox id="enabled" label="Enabled" m={m} on={on} />
+      </div>
+      <div class="row">
+        <label class="name" for="siteOff" id="siteLabel">
+          {m.siteLabel}
+        </label>
+        <input
+          type="checkbox"
+          id="siteOff"
+          checked={m.siteOff}
+          disabled={m.siteOffDisabled}
+          onChange={(e) => on.siteOff(checked(e))}
+        />
+      </div>
+      <div class="row">
+        <label class="name" for="powerSource">
+          Power
+        </label>
+        <select id="powerSource" value={m.powerSource} onChange={(e) => on.powerSource(val(e))}>
+          <option value="auto">Auto-detect</option>
+          <option value="plugged">Plugged in</option>
+          <option value="battery">On battery</option>
+        </select>
+      </div>
+      <p class="hint" id="powerNote">
+        {m.powerNote}
+      </p>
+      <div class="row">
+        <Checkbox id="batteryEnabled" label="Run on battery" m={m} on={on} />
+      </div>
+      {m.companionOffered && (
+        <>
+          <div class="row">
+            <span>
+              Companion app:{' '}
+              <span class="val" id="companionStatus">
+                {m.companionStatus}
+              </span>
+            </span>
+            <button type="button" id="companionBtn" onClick={() => on.companion()}>
+              {m.companionConnected ? 'Disconnect' : 'Connect'}
+            </button>
+          </div>
+          <p class="hint" id="companionDetail">
+            {m.companionDetail}
+          </p>
+          <p class="hint">
+            The optional companion app tells the extension what the browser cannot: whether the PC is plugged in, and
+            each monitor's real peak brightness and SDR white level. Connecting asks the browser for permission to talk
+            to it. Without it, the Power setting relies on the browser's own battery information (if it has any) and
+            Peak brightness uses the sliders.
+          </p>
+        </>
+      )}
+    </section>
+  );
+}
+
+function ProfilesSection({ m, on }: { m: PopupModel; on: PopupActions }) {
+  return (
+    <section>
+      <div class="row">
+        <span>
+          Monitor:{' '}
+          <span class="val" id="monitorName">
+            {m.monitorName}
+          </span>
+        </span>
+      </div>
+      <div class="row" id="profileIdRow">
+        <span>
+          Profile ID:{' '}
+          <span class="val" id="profileId">
+            {m.profileId}
+          </span>
+        </span>
+      </div>
+      <div class="row">
+        <label class="name" for="profileOn">
+          Separate profile for this monitor
+        </label>
+        <input
+          type="checkbox"
+          id="profileOn"
+          checked={m.profileOn}
+          disabled={m.profileOnDisabled}
+          onChange={(e) => on.profileOn(checked(e))}
+        />
+      </div>
+      <details class="help" id="profilesPanel">
+        <summary>
+          Saved profiles (<span id="profileCount">{m.profiles.length}</span>)
+        </summary>
+        <div id="profileList">
+          {m.profiles.length === 0 && <p class="hint">No saved profiles.</p>}
+          {m.profiles.map((p) => (
+            <div class="row" key={p.id}>
+              <span class="pname" title={p.label}>
+                {p.label}
+              </span>
+              <button
+                type="button"
+                class="del"
+                title={`Delete profile ${p.label}`}
+                aria-label={`Delete profile ${p.label}`}
+                onClick={() => on.deleteProfile(p.id)}
+              >
+                {'✕'}
+              </button>
+            </div>
+          ))}
+        </div>
+      </details>
+    </section>
+  );
+}
+
+function HdrSection({ m, on }: { m: PopupModel; on: PopupActions }) {
   const hdr = sectionState(m, 'hdr', 'batteryHdr');
+  return (
+    <section id="hdrSection" class={hdr.class} inert={hdr.disabled}>
+      <h2>HDR</h2>
+      <UnsupportedNote id="hdrUnsupported" why={hdr.unsupported} />
+      <div class="row switch">
+        <Checkbox id="hdr" label="Enable SDR to HDR" m={m} on={on} />
+      </div>
+      <div class="row switch">
+        <Checkbox id="batteryHdr" label="SDR to HDR on battery" m={m} on={on} />
+      </div>
+      {offOnBattery(m, 'hdr', 'batteryHdr') && (
+        <p class="hint switch" id="hdrBatteryNote">
+          Off while on battery. Tick SDR to HDR on battery to keep it on.
+        </p>
+      )}
+      <div class="dim" inert={hdr.off}>
+        <div class="row">
+          <label class="name" for="peakPreset">
+            Display peak preset
+          </label>
+          <select id="peakPreset" value={m.peakPreset} onChange={(e) => on.peakPreset(val(e))}>
+            {/* kept while chosen, so a build without the companion app does not leave the dropdown blank */}
+            <option value="auto" hidden={!m.companionOffered && m.peakPreset !== 'auto'}>
+              Auto (from companion app)
+            </option>
+            <option value="custom" hidden disabled>
+              Custom
+            </option>
+            {PEAK_PRESETS.map(([peak, white], i) => (
+              <option value={String(peak)} key={peak}>
+                {i === 0 ? `${peak} nits (SDR white ${white})` : `${peak} nits (${white})`}
+              </option>
+            ))}
+          </select>
+        </div>
+        <p class="hint" id="peakNote">
+          {m.peakNote}
+        </p>
+        <Slider id="paperWhite" label="SDR white (set equal to OS)" disabled={m.peakAuto} m={m} on={on} />
+        <p class="hint" id="paperWhiteHint">
+          {m.paperWhiteHint}
+        </p>
+        {m.platform === 'windows' && (
+          <p class="hint" id="paperWhiteWin">
+            {m.paperWhiteWin}
+          </p>
+        )}
+        <Slider id="peakNits" label="Peak brightness" disabled={m.peakAuto} m={m} on={on} />
+        <Slider id="hdrStrength" label="HDR strength" m={m} on={on} />
+        <Slider id="adaptive" label="Adaptive HDR (ease white pages)" m={m} on={on} />
+        <p class="hint">
+          Eases the highlight boost when much of the picture is a flat, bright white or cream area, such as a white
+          page, slide, paper or plain bright wall, so it does not blaze at full peak. Textured bright scenes (snow, sky,
+          a white car) and strongly coloured areas are left alone. 0 turns it off and skips the scene analysis.
+        </p>
+        <details class="help" id="advancedPanel">
+          <summary>Advanced</summary>
+          <Slider id="saturation" label="Saturation" m={m} on={on} />
+          <Slider id="blackFloor" label="Black floor" m={m} on={on} />
+          <Slider id="shadowGamma" label="Shadow gamma" m={m} on={on} />
+        </details>
+        <div class="row">
+          <label class="name" for="encoding">
+            Output encoding
+          </label>
+          <select id="encoding" value={m.encoding} onChange={(e) => on.encoding(val(e))}>
+            <option value="auto">Auto</option>
+            <option value="srgb">sRGB curve</option>
+            <option value="linear">Linear</option>
+          </select>
+        </div>
+        <details class="help">
+          <summary>HDR help</summary>
+          <p class="hint">
+            Washed out? Under Advanced, raise Black floor or Saturation, or try Linear encoding. Dark and crushed? Lower
+            Black floor or try the sRGB curve.
+          </p>
+          <p class="hint">
+            Set SDR white equal to your OS{'’'}s SDR white level. It does not change brightness {'—'} use the OS
+            brightness control for that. It only sets the highlight headroom (Peak {'÷'} SDR white); a higher value
+            means less highlight expansion.
+          </p>
+          <OsHint os="windows" m={m}>
+            Windows: SDR white = 80 + {'“'}SDR content brightness{'”'} slider {'×'} 4 nits (0 = 80, 31 {'≈'} 203, 100 =
+            480). Turn HDR on in Settings {'→'} System {'→'} Display {'→'} Use HDR.
+          </OsHint>
+          <OsHint os="mac" m={m}>
+            macOS: SDR white follows your display brightness, and the HDR headroom above it shrinks as brightness goes
+            up, so lower brightness leaves more room for highlights. Built-in XDR displays are always HDR-capable; on
+            external displays turn on {'“'}High Dynamic Range{'”'} in System Settings {'→'} Displays.
+          </OsHint>
+          <OsHint os="mac" m={m}>
+            MacBook Pro XDR: pick the 1500 nits preset, then set SDR white to match your current brightness.
+          </OsHint>
+          <p class="hint">Tested on Windows and macOS.</p>
+        </details>
+      </div>
+    </section>
+  );
+}
+
+function VsrSection({ m, on }: { m: PopupModel; on: PopupActions }) {
   const vsr = sectionState(m, 'vsr', 'batteryVsr');
+  return (
+    <section id="vsrSection" class={vsr.class} inert={vsr.disabled}>
+      <h2>Super Resolution</h2>
+      <UnsupportedNote id="vsrUnsupported" why={vsr.unsupported} />
+      <div class="row switch">
+        <Checkbox id="vsr" label="Enable Upscale" m={m} on={on} />
+      </div>
+      <div class="row switch">
+        <Checkbox id="batteryVsr" label="Upscale on battery" m={m} on={on} />
+      </div>
+      <p class="hint switch" id="vsrBatteryNote">
+        {offOnBattery(m, 'vsr', 'batteryVsr')
+          ? 'Off while on battery. Tick Upscale on battery to keep it on.'
+          : 'On battery the upscaler is plain EASU (Low), never a network.'}
+      </p>
+      <div class="dim" inert={vsr.off}>
+        <div class="row">
+          <label class="name" for="preset">
+            Upscaler (plugged in)
+          </label>
+          <select id="preset" value={m.preset} onChange={(e) => on.preset(val(e))}>
+            {PRESET_OPTIONS.map(([v, label]) => (
+              <option value={v} key={v}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </div>
+        <p class="hint" id="presetNote">
+          {m.presetNote}
+        </p>
+        <p class="hint">
+          AI adds detail with a small neural network on the brightness channel and only kicks in when the picture is
+          scaled up by more than 1.3{'×'}. Colour still comes from EASU, except with Lite, which filters colour itself.
+          The Status section below shows what Auto picked and why.
+        </p>
+        <Slider id="sharpness" label="Sharpness" m={m} on={on} />
+        <Slider id="cleanup" label="Source clean-up (deblock/denoise)" m={m} on={on} />
+      </div>
+    </section>
+  );
+}
+
+function StatusSection({ m }: { m: PopupModel }) {
+  return (
+    <section>
+      <h2>Status</h2>
+      <div id="status">
+        <StatusLines blocks={m.status} />
+      </div>
+      <div id="powerStatus">
+        <StatusLines blocks={m.power} />
+      </div>
+    </section>
+  );
+}
+
+function SettingsTab({ m, on }: { m: PopupModel; on: PopupActions }) {
   return (
     <div
       class="tabpanel"
@@ -199,266 +480,11 @@ function SettingsTab({ m, on }: { m: PopupModel; on: PopupActions }) {
       aria-labelledby="tabBtnSettings"
       hidden={m.tab !== 'Settings'}
     >
-      <section>
-        <div class="row">
-          <Checkbox id="enabled" label="Enabled" m={m} on={on} />
-        </div>
-        <div class="row">
-          <label class="name" for="siteOff" id="siteLabel">
-            {m.siteLabel}
-          </label>
-          <input
-            type="checkbox"
-            id="siteOff"
-            checked={m.siteOff}
-            disabled={m.siteOffDisabled}
-            onChange={(e) => on.siteOff(checked(e))}
-          />
-        </div>
-        <div class="row">
-          <label class="name" for="powerSource">
-            Power
-          </label>
-          <select id="powerSource" value={m.powerSource} onChange={(e) => on.powerSource(val(e))}>
-            <option value="auto">Auto-detect</option>
-            <option value="plugged">Plugged in</option>
-            <option value="battery">On battery</option>
-          </select>
-        </div>
-        <p class="hint" id="powerNote">
-          {m.powerNote}
-        </p>
-        <div class="row">
-          <Checkbox id="batteryEnabled" label="Run on battery" m={m} on={on} />
-        </div>
-        {m.companionOffered && (
-          <>
-            <div class="row">
-              <span>
-                Companion app:{' '}
-                <span class="val" id="companionStatus">
-                  {m.companionStatus}
-                </span>
-              </span>
-              <button type="button" id="companionBtn" onClick={() => on.companion()}>
-                {m.companionConnected ? 'Disconnect' : 'Connect'}
-              </button>
-            </div>
-            <p class="hint" id="companionDetail">
-              {m.companionDetail}
-            </p>
-            <p class="hint">
-              The optional companion app tells the extension what the browser cannot: whether the PC is plugged in, and
-              each monitor's real peak brightness and SDR white level. Connecting asks the browser for permission to
-              talk to it. Without it, the Power setting relies on the browser's own battery information (if it has any)
-              and Peak brightness uses the sliders.
-            </p>
-          </>
-        )}
-      </section>
-
-      <section>
-        <div class="row">
-          <span>
-            Monitor:{' '}
-            <span class="val" id="monitorName">
-              {m.monitorName}
-            </span>
-          </span>
-        </div>
-        <div class="row" id="profileIdRow">
-          <span>
-            Profile ID:{' '}
-            <span class="val" id="profileId">
-              {m.profileId}
-            </span>
-          </span>
-        </div>
-        <div class="row">
-          <label class="name" for="profileOn">
-            Separate profile for this monitor
-          </label>
-          <input
-            type="checkbox"
-            id="profileOn"
-            checked={m.profileOn}
-            disabled={m.profileOnDisabled}
-            onChange={(e) => on.profileOn(checked(e))}
-          />
-        </div>
-        <details class="help" id="profilesPanel">
-          <summary>
-            Saved profiles (<span id="profileCount">{m.profiles.length}</span>)
-          </summary>
-          <div id="profileList">
-            {m.profiles.length === 0 && <p class="hint">No saved profiles.</p>}
-            {m.profiles.map((p) => (
-              <div class="row" key={p.id}>
-                <span class="pname" title={p.label}>
-                  {p.label}
-                </span>
-                <button
-                  type="button"
-                  class="del"
-                  title={`Delete profile ${p.label}`}
-                  aria-label={`Delete profile ${p.label}`}
-                  onClick={() => on.deleteProfile(p.id)}
-                >
-                  {'✕'}
-                </button>
-              </div>
-            ))}
-          </div>
-        </details>
-      </section>
-
-      <section id="hdrSection" class={hdr.class} inert={hdr.disabled}>
-        <h2>HDR</h2>
-        <UnsupportedNote id="hdrUnsupported" why={hdr.unsupported} />
-        <div class="row switch">
-          <Checkbox id="hdr" label="Enable SDR to HDR" m={m} on={on} />
-        </div>
-        <div class="row switch">
-          <Checkbox id="batteryHdr" label="SDR to HDR on battery" m={m} on={on} />
-        </div>
-        {offOnBattery(m, 'hdr', 'batteryHdr') && (
-          <p class="hint switch" id="hdrBatteryNote">
-            Off while on battery. Tick SDR to HDR on battery to keep it on.
-          </p>
-        )}
-        <div class="dim" inert={hdr.off}>
-          <div class="row">
-            <label class="name" for="peakPreset">
-              Display peak preset
-            </label>
-            <select id="peakPreset" value={m.peakPreset} onChange={(e) => on.peakPreset(val(e))}>
-              {/* kept while chosen, so a build without the companion app does not leave the dropdown blank */}
-              <option value="auto" hidden={!m.companionOffered && m.peakPreset !== 'auto'}>
-                Auto (from companion app)
-              </option>
-              <option value="custom" hidden disabled>
-                Custom
-              </option>
-              {PEAK_PRESETS.map(([peak, white], i) => (
-                <option value={String(peak)} key={peak}>
-                  {i === 0 ? `${peak} nits (SDR white ${white})` : `${peak} nits (${white})`}
-                </option>
-              ))}
-            </select>
-          </div>
-          <p class="hint" id="peakNote">
-            {m.peakNote}
-          </p>
-          <Slider id="paperWhite" label="SDR white (set equal to OS)" disabled={m.peakAuto} m={m} on={on} />
-          <p class="hint" id="paperWhiteHint">
-            {m.paperWhiteHint}
-          </p>
-          {m.platform === 'windows' && (
-            <p class="hint" id="paperWhiteWin">
-              {m.paperWhiteWin}
-            </p>
-          )}
-          <Slider id="peakNits" label="Peak brightness" disabled={m.peakAuto} m={m} on={on} />
-          <Slider id="hdrStrength" label="HDR strength" m={m} on={on} />
-          <Slider id="adaptive" label="Adaptive HDR (ease white pages)" m={m} on={on} />
-          <p class="hint">
-            Eases the highlight boost when much of the picture is a flat, bright white or cream area, such as a white
-            page, slide, paper or plain bright wall, so it does not blaze at full peak. Textured bright scenes (snow,
-            sky, a white car) and strongly coloured areas are left alone. 0 turns it off and skips the scene analysis.
-          </p>
-          <details class="help" id="advancedPanel">
-            <summary>Advanced</summary>
-            <Slider id="saturation" label="Saturation" m={m} on={on} />
-            <Slider id="blackFloor" label="Black floor" m={m} on={on} />
-            <Slider id="shadowGamma" label="Shadow gamma" m={m} on={on} />
-          </details>
-          <div class="row">
-            <label class="name" for="encoding">
-              Output encoding
-            </label>
-            <select id="encoding" value={m.encoding} onChange={(e) => on.encoding(val(e))}>
-              <option value="auto">Auto</option>
-              <option value="srgb">sRGB curve</option>
-              <option value="linear">Linear</option>
-            </select>
-          </div>
-          <details class="help">
-            <summary>HDR help</summary>
-            <p class="hint">
-              Washed out? Under Advanced, raise Black floor or Saturation, or try Linear encoding. Dark and crushed?
-              Lower Black floor or try the sRGB curve.
-            </p>
-            <p class="hint">
-              Set SDR white equal to your OS{'’'}s SDR white level. It does not change brightness {'—'} use the OS
-              brightness control for that. It only sets the highlight headroom (Peak {'÷'} SDR white); a higher value
-              means less highlight expansion.
-            </p>
-            <OsHint os="windows" m={m}>
-              Windows: SDR white = 80 + {'“'}SDR content brightness{'”'} slider {'×'} 4 nits (0 = 80, 31 {'≈'} 203, 100
-              = 480). Turn HDR on in Settings {'→'} System {'→'} Display {'→'} Use HDR.
-            </OsHint>
-            <OsHint os="mac" m={m}>
-              macOS: SDR white follows your display brightness, and the HDR headroom above it shrinks as brightness goes
-              up, so lower brightness leaves more room for highlights. Built-in XDR displays are always HDR-capable; on
-              external displays turn on {'“'}High Dynamic Range{'”'} in System Settings {'→'} Displays.
-            </OsHint>
-            <OsHint os="mac" m={m}>
-              MacBook Pro XDR: pick the 1500 nits preset, then set SDR white to match your current brightness.
-            </OsHint>
-            <p class="hint">Tested on Windows and macOS.</p>
-          </details>
-        </div>
-      </section>
-
-      <section id="vsrSection" class={vsr.class} inert={vsr.disabled}>
-        <h2>Super Resolution</h2>
-        <UnsupportedNote id="vsrUnsupported" why={vsr.unsupported} />
-        <div class="row switch">
-          <Checkbox id="vsr" label="Enable Upscale" m={m} on={on} />
-        </div>
-        <div class="row switch">
-          <Checkbox id="batteryVsr" label="Upscale on battery" m={m} on={on} />
-        </div>
-        <p class="hint switch" id="vsrBatteryNote">
-          {offOnBattery(m, 'vsr', 'batteryVsr')
-            ? 'Off while on battery. Tick Upscale on battery to keep it on.'
-            : 'On battery the upscaler is plain EASU (Low), never a network.'}
-        </p>
-        <div class="dim" inert={vsr.off}>
-          <div class="row">
-            <label class="name" for="preset">
-              Upscaler (plugged in)
-            </label>
-            <select id="preset" value={m.preset} onChange={(e) => on.preset(val(e))}>
-              {PRESET_OPTIONS.map(([v, label]) => (
-                <option value={v} key={v}>
-                  {label}
-                </option>
-              ))}
-            </select>
-          </div>
-          <p class="hint" id="presetNote">
-            {m.presetNote}
-          </p>
-          <p class="hint">
-            AI adds detail with a small neural network on the brightness channel and only kicks in when the picture is
-            scaled up by more than 1.3{'×'}. Colour still comes from EASU, except with Lite, which filters colour
-            itself. The Status section below shows what Auto picked and why.
-          </p>
-          <Slider id="sharpness" label="Sharpness" m={m} on={on} />
-          <Slider id="cleanup" label="Source clean-up (deblock/denoise)" m={m} on={on} />
-        </div>
-      </section>
-
-      <section>
-        <h2>Status</h2>
-        <div id="status">
-          <StatusLines blocks={m.status} />
-        </div>
-        <div id="powerStatus">
-          <StatusLines blocks={m.power} />
-        </div>
-      </section>
+      <GeneralSection m={m} on={on} />
+      <ProfilesSection m={m} on={on} />
+      <HdrSection m={m} on={on} />
+      <VsrSection m={m} on={on} />
+      <StatusSection m={m} />
 
       <button id="reset" type="button" onClick={() => on.reset()}>
         Reset to defaults

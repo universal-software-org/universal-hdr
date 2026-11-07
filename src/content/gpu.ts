@@ -4,6 +4,7 @@
 import { B } from './bindings';
 import { loadAssets } from './assets';
 import { errMessage } from '../shared/errors';
+import { probeHdrCanvas } from '../shared/canvasprobe';
 import { onBattery } from '../shared/power';
 import type { GpuInfo } from '../shared/types';
 import { createAiGpu } from './ai';
@@ -120,15 +121,10 @@ async function createGPU(): Promise<GpuState> {
     throw new Error('WGSL compile error: ' + errors.map((m) => `${m.lineNum}:${m.linePos} ${m.message}`).join('; '));
   }
 
-  let canvasFormat: GPUTextureFormat = 'rgba16float';
-  try {
-    // Firefox throws on rgba16float canvases (bug 1834395): probe on a scratch canvas and fall back to the 8-bit preferred format.
-    const probe = document.createElement('canvas').getContext('webgpu');
-    probe?.configure({ device, format: canvasFormat, alphaMode: 'opaque' });
-    probe?.unconfigure();
-  } catch {
-    canvasFormat = navigator.gpu.getPreferredCanvasFormat();
-  }
+  // Without a float canvas (Firefox, bug 1834395) the final pass renders to the 8-bit preferred format: SDR only.
+  const probe = probeHdrCanvas(device);
+  const canvasFormat: GPUTextureFormat =
+    probe.float || probe.noContext ? 'rgba16float' : navigator.gpu.getPreferredCanvasFormat();
 
   const FRAGMENT = GPUShaderStage.FRAGMENT;
   const layoutEasu = device.createBindGroupLayout({

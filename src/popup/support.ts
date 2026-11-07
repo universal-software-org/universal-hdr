@@ -4,6 +4,8 @@
 // What this browser can do at all, probed from the popup with the checks the overlay makes (src/content/gpu.ts and overlay.ts), so the
 // popup can grey out a section that could never work here instead of offering settings that do nothing.
 
+import { probeHdrCanvas } from '../shared/canvasprobe';
+
 /** Per part: null where the browser can run it, else why not (shown under the section's heading). */
 export interface BrowserSupport {
   hdr: string | null;
@@ -32,19 +34,9 @@ export async function probeSupport(gpu: GPU | undefined = navigator.gpu): Promis
     return both(NO_WEBGPU);
   }
   try {
-    const ctx = document.createElement('canvas').getContext('webgpu');
-    if (!ctx) return both(NO_WEBGPU);
-    try {
-      // Firefox throws on rgba16float canvases (bug 1834395).
-      ctx.configure({ device, format: 'rgba16float', toneMapping: { mode: 'extended' }, alphaMode: 'opaque' });
-    } catch {
-      return { hdr: NO_HDR_CANVAS, vsr: null };
-    }
-    // A browser without getConfiguration is trusted, as in the overlay.
-    const conf = typeof ctx.getConfiguration === 'function' ? ctx.getConfiguration() : null;
-    ctx.unconfigure();
-    const tone = !conf || conf.toneMapping?.mode === 'extended';
-    return { hdr: tone ? null : NO_HDR_CANVAS, vsr: null };
+    const canvas = probeHdrCanvas(device);
+    if (canvas.noContext) return both(NO_WEBGPU);
+    return { hdr: canvas.float && canvas.extended ? null : NO_HDR_CANVAS, vsr: null };
   } finally {
     device.destroy();
   }

@@ -1004,6 +1004,7 @@ export class Overlay {
 
   status(): OverlayStatus {
     const ran = this.hist.aiRan || this.hist.microRan;
+    const note = upscalerNote(this.policy.resolved, state.settings.preset, state.settings.vsr, ran, this.buildError());
     let st = 'running';
     if (this.suspended) st = 'suspended (video fullscreen)';
     else if (this.sourceBypass) st = 'bypassed (native HDR source)';
@@ -1022,13 +1023,8 @@ export class Overlay {
       sourceTransfer: this.source.transfer,
       colorSpace: this.encodeSrgb ? 'srgb (fallback)' : 'srgb-linear',
       encoding: this.useSrgbEncoding() ? 'sRGB curve' : 'linear',
-      upscalerNote: upscalerNote(
-        this.policy.resolved,
-        state.settings.preset,
-        state.settings.vsr,
-        ran,
-        this.buildError(),
-      ),
+      upscalerNote: note?.text ?? null,
+      upscalerNoteFailed: note?.failed ?? false,
       upscaler: upscalerStatus(this.policy.resolved, state.settings.preset, ran, !!this.buildError()),
       hdrOn: !!state.settings.hdr,
       vsrOn: !!state.settings.vsr,

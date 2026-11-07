@@ -26,6 +26,7 @@ function overlay(over: Partial<OverlayStatus> = {}): OverlayStatus {
     hdrOn: true,
     vsrOn: true,
     upscalerNote: null,
+    upscalerNoteFailed: false,
     adaptive: 0.6,
     cleanup: 0.4,
     ...over,
@@ -277,7 +278,9 @@ describe('statusBlocks', () => {
       expect(find('Upscaler')?.value).toBe('Lanczos3');
     });
     it('Upscaler note shows why AI is not running', () => {
-      show([frame({ overlays: [overlay({ upscalerNote: 'AI unavailable, using EASU: boom' })] })]);
+      show([
+        frame({ overlays: [overlay({ upscalerNote: 'AI unavailable, using EASU: boom', upscalerNoteFailed: true })] }),
+      ]);
       expect(find('Upscaler note')).toMatchObject({ value: 'AI unavailable, using EASU: boom', cls: 'bad' });
       show([frame({ overlays: [overlay({ upscalerNote: 'AI only runs when upscaled' })] })]);
       expect(find('Upscaler note')?.cls).toBe('warn');

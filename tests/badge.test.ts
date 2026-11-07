@@ -21,6 +21,7 @@ const overlay = (over: Partial<OverlayStatus> = {}): OverlayStatus => ({
   hdrOn: true,
   vsrOn: true,
   upscalerNote: null,
+  upscalerNoteFailed: false,
   adaptive: 0.6,
   cleanup: 0.4,
   ...over,

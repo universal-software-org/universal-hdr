@@ -5,7 +5,7 @@
 import type { Badge } from './badge';
 import type { CompanionState, CompanionStatus } from './companion';
 import type { PagePower, PowerSource } from './power';
-import type { PROFILE_KEYS } from './settings';
+import type { ProfileKey } from './settings';
 
 export type Encoding = 'auto' | 'srgb' | 'linear';
 /** Upscaling quality: 'auto' picks from the upscale factor, the video's pixel rate and the power state; 'low' is plain EASU, 'lite' is the one-pass MicroSR kernel predictor in place of EASU, 'medium' / 'high' / 'max' run a neural net. */
@@ -37,8 +37,8 @@ export interface Settings {
   profiles: Record<string, Profile>;
 }
 
-/** A setting a display profile can override: one list, PROFILE_KEYS in settings.ts. */
-export type ProfileKey = (typeof PROFILE_KEYS)[number];
+/** A setting a display profile can override: the ones marked `profile` in SETTING_DEFS (settings.ts). */
+export type { ProfileKey };
 
 export type ProfileValues = Partial<Pick<Settings, ProfileKey>>;
 

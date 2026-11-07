@@ -2,50 +2,9 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 import type { PowerSource } from './power';
-import type { DisplayRef, Encoding, Preset, Profile, ProfileKey, Settings } from './types';
+import type { DisplayRef, Encoding, Preset, Profile, Settings } from './types';
 
 export const SETTINGS_KEY = 'uhdr';
-
-export const DEFAULTS: Readonly<Settings> = Object.freeze({
-  enabled: true,
-  hdr: true,
-  vsr: true,
-  paperWhite: 203,
-  peakNits: 1000,
-  peakAuto: false,
-  hdrStrength: 1.0,
-  saturation: 1.0,
-  blackFloor: 0,
-  shadowGamma: 1,
-  sharpness: 0.6,
-  adaptive: 1.0,
-  cleanup: 0.4,
-  encoding: 'auto',
-  preset: 'auto',
-  powerSource: 'auto',
-  batteryVsr: false,
-  batteryHdr: true,
-  batteryEnabled: true,
-  disabledSites: [],
-  profiles: {},
-});
-
-export const PROFILE_KEYS = [
-  'paperWhite',
-  'peakNits',
-  'peakAuto',
-  'hdrStrength',
-  'saturation',
-  'blackFloor',
-  'shadowGamma',
-  'sharpness',
-  'adaptive',
-  'cleanup',
-  'hdr',
-  'vsr',
-  'encoding',
-  'preset',
-] as const satisfies readonly (keyof Settings)[];
 
 export const POWER_SOURCES: readonly PowerSource[] = ['auto', 'plugged', 'battery'];
 export const ENCODINGS: readonly Encoding[] = ['auto', 'srgb', 'linear'];
@@ -56,18 +15,70 @@ export type NumericKey = {
   [K in keyof Settings]: Settings[K] extends number ? K : never;
 }[keyof Settings];
 
-/** The popup sliders' range and step; stored values outside the range are clamped to it. */
-export const RANGES: Readonly<Record<NumericKey, { min: number; max: number; step: number }>> = {
-  paperWhite: { min: 80, max: 400, step: 1 },
-  peakNits: { min: 400, max: 4000, step: 50 },
-  hdrStrength: { min: 0, max: 1, step: 0.01 },
-  adaptive: { min: 0, max: 1, step: 0.05 },
-  saturation: { min: 0.8, max: 1.5, step: 0.05 },
-  blackFloor: { min: 0, max: 0.05, step: 0.004 },
-  shadowGamma: { min: 0.9, max: 1.3, step: 0.01 },
-  sharpness: { min: 0, max: 1, step: 0.01 },
-  cleanup: { min: 0, max: 1, step: 0.05 },
+type Range = { min: number; max: number; step: number };
+
+/** How a setting is defined: its default, whether a monitor profile can override it, and what values it accepts. */
+type SettingDef<T> = {
+  default: T;
+  /** A profile may carry its own value. */
+  profile?: true;
+  /** Numbers: the popup slider's range and step; stored values outside the range are clamped to it. */
+  range?: Range;
+  /** Choice settings: the values accepted. */
+  choices?: readonly T[];
 };
+
+type Scalar = Exclude<keyof Settings, 'disabledSites' | 'profiles'>;
+
+/**
+ * Every setting once: DEFAULTS, PROFILE_KEYS, RANGES and the validation of stored values derive from this table. The shader inputs
+ * (content/uniforms.ts) clamp a second time to wider limits, which only keep the shader's maths safe (a divisor, a pow() base): these
+ * ranges are what the user can choose.
+ */
+const SETTING_DEFS = {
+  enabled: { default: true },
+  paperWhite: { default: 203, profile: true, range: { min: 80, max: 400, step: 1 } },
+  peakNits: { default: 1000, profile: true, range: { min: 400, max: 4000, step: 50 } },
+  peakAuto: { default: false, profile: true },
+  hdrStrength: { default: 1.0, profile: true, range: { min: 0, max: 1, step: 0.01 } },
+  saturation: { default: 1.0, profile: true, range: { min: 0.8, max: 1.5, step: 0.05 } },
+  blackFloor: { default: 0, profile: true, range: { min: 0, max: 0.05, step: 0.004 } },
+  shadowGamma: { default: 1, profile: true, range: { min: 0.9, max: 1.3, step: 0.01 } },
+  sharpness: { default: 0.6, profile: true, range: { min: 0, max: 1, step: 0.01 } },
+  adaptive: { default: 1.0, profile: true, range: { min: 0, max: 1, step: 0.05 } },
+  cleanup: { default: 0.4, profile: true, range: { min: 0, max: 1, step: 0.05 } },
+  hdr: { default: true, profile: true },
+  vsr: { default: true, profile: true },
+  encoding: { default: 'auto', profile: true, choices: ENCODINGS },
+  preset: { default: 'auto', profile: true, choices: PRESETS },
+  powerSource: { default: 'auto', choices: POWER_SOURCES },
+  batteryVsr: { default: false },
+  batteryHdr: { default: true },
+  batteryEnabled: { default: true },
+} satisfies { [K in Scalar]: SettingDef<Settings[K]> };
+
+/** The settings a monitor profile can override. */
+export type ProfileKey = { [K in Scalar]: (typeof SETTING_DEFS)[K] extends { profile: true } ? K : never }[Scalar];
+
+const SCALARS = Object.keys(SETTING_DEFS) as Scalar[];
+const defOf = (key: keyof Settings): SettingDef<unknown> | undefined =>
+  (SETTING_DEFS as Record<string, SettingDef<unknown>>)[key];
+
+export const DEFAULTS: Readonly<Settings> = Object.freeze({
+  ...(Object.fromEntries(SCALARS.map((k) => [k, SETTING_DEFS[k].default])) as Pick<Settings, Scalar>),
+  disabledSites: [],
+  profiles: {},
+});
+
+export const PROFILE_KEYS = SCALARS.filter((k): k is ProfileKey => 'profile' in SETTING_DEFS[k]);
+
+/** The popup sliders' ranges. */
+export const RANGES = Object.fromEntries(
+  SCALARS.flatMap((k) => {
+    const def: SettingDef<unknown> = SETTING_DEFS[k];
+    return def.range ? [[k, def.range]] : [];
+  }),
+) as Readonly<Record<NumericKey, Range>>;
 
 /**
  * `v` if it is a valid value of setting `key`, else undefined. Numbers must be finite and are clamped to RANGES, booleans must be
@@ -75,14 +86,15 @@ export const RANGES: Readonly<Record<NumericKey, { min: number; max: number; ste
  * old or hand-edited value must not reach the shader.
  */
 function validValue(key: keyof Settings, v: unknown): unknown {
-  if (key in RANGES) {
-    const r = RANGES[key as NumericKey];
-    return typeof v === 'number' && Number.isFinite(v) ? Math.min(r.max, Math.max(r.min, v)) : undefined;
+  const def = defOf(key);
+  if (!def) return v;
+  if (def.range) {
+    return typeof v === 'number' && Number.isFinite(v)
+      ? Math.min(def.range.max, Math.max(def.range.min, v))
+      : undefined;
   }
-  if (key === 'encoding') return ENCODINGS.includes(v as Encoding) ? v : undefined;
-  if (key === 'preset') return PRESETS.includes(v as Preset) ? v : undefined;
-  if (key === 'powerSource') return POWER_SOURCES.includes(v as PowerSource) ? v : undefined;
-  if (typeof DEFAULTS[key] === 'boolean') return typeof v === 'boolean' ? v : undefined;
+  if (def.choices) return def.choices.includes(v) ? v : undefined;
+  if (typeof def.default === 'boolean') return typeof v === 'boolean' ? v : undefined;
   return v;
 }
 

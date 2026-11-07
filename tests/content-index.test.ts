@@ -14,6 +14,7 @@ const scanner = vi.hoisted(() => ({
   watchShadowRoots: vi.fn(),
 }));
 vi.mock('../src/content/scanner', () => scanner);
+vi.mock('../src/content/applysettings', () => ({ applyAllSettings: scanner.applyAllSettings }));
 const gpuStatus = vi.hoisted(() => ({ adapterInfo: null, error: '' }));
 const device = vi.hoisted(() => ({ held: true, releaseGPU: vi.fn() }));
 vi.mock('../src/content/gpu', () => ({

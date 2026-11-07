@@ -6,16 +6,8 @@ import { REMEMBERED_DISPLAYS_KEY, parseRememberedDisplays } from '../shared/comp
 import type { CompanionDisplay, CompanionState } from '../shared/companion';
 import type { RuntimeMessage, RuntimeReplies, StatusFrame } from '../shared/types';
 import { gpuStatus, holdsGPU, releaseGPU } from './gpu';
-import {
-  applyAllSettings,
-  destroyAll,
-  onMutations,
-  onScroll,
-  scan,
-  startScanner,
-  stopScanner,
-  watchShadowRoots,
-} from './scanner';
+import { applyAllSettings } from './applysettings';
+import { destroyAll, onMutations, onScroll, scan, startScanner, stopScanner, watchShadowRoots } from './scanner';
 import {
   SCAN_INTERVAL_MS,
   SETTINGS_KEY,

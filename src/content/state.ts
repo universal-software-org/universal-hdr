@@ -136,6 +136,22 @@ export function isActive(): boolean {
   return !!state.settings.enabled && !siteDisabled();
 }
 
+/** Whether the extension was on for this page at the last [`noteActivity`]. */
+let wasActive = false;
+
+/** Records whether the extension is on now; true when that turns it on (it was off, or never looked at). */
+export function noteActivity(): boolean {
+  const active = isActive();
+  const activated = active && !wasActive;
+  wasActive = active;
+  return activated;
+}
+
+/** Back to a fresh content script's view: the extension was not on (tests). */
+export function forgetActivity(): void {
+  wasActive = false;
+}
+
 /** The power state this page uses and which detector decided it. */
 export function currentPower(): PagePower {
   return resolvePower(state.settings.powerSource, state.powerFromApp, state.powerFromBattery);

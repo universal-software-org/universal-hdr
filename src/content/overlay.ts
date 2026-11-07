@@ -5,14 +5,13 @@ import { errMessage } from '../shared/errors';
 import type { OverlayStatus } from '../shared/types';
 import type { AiGpu } from './ai';
 import { MICRO_MODEL, aiModel, aiShape } from './aimodels';
-import { aiWanted, resolvePreset } from './aimath';
+import { aiWanted } from './aimath';
+import { UpscalerPolicy } from './upscalerpolicy';
 import { upscalerNote, upscalerStatus } from './upscalerstatus';
 import type { AiModel } from './aimodels';
-import type { Resolved, Tier } from './aimath';
-import { integratedGpu } from './autotable';
 import { emptyLayout, fitLayout } from './fit';
 import { FramePump } from './framepump';
-import { aiBuildKey, ensureAi, ensureMicro, getGPU, gpuStatus, microBuildKey } from './gpu';
+import { aiBuildKey, ensureAi, ensureMicro, getGPU, microBuildKey } from './gpu';
 import type { GpuState } from './gpu';
 import type { GpuTimer } from './gputimer';
 import { microPass } from './micro';
@@ -97,10 +96,7 @@ export class Overlay {
   private inFlight = 0;
   private readonly uniforms = new Float32Array(UNIFORM_FLOATS);
   private readonly hist = new FrameHistory();
-  private lastScale = 0;
-  private lastTier: Tier = 'low'; // what Auto picked last (hysteresis); forgotten when the source size changes
-  private lastSrcKey = '';
-  private resolved: Resolved | null = null; // what the preset means right now, for the status
+  private readonly policy = new UpscalerPolicy();
   /** The lazy build (buildKey) of the upscaler the last frame wanted, '' for EASU: its failure is the status note. */
   private wantedBuild = '';
 
@@ -292,30 +288,7 @@ export class Overlay {
   attachObservers(): void {
     const video = this.video;
 
-    this.resizeObserver = new ResizeObserver((entries) => {
-      if (this.destroyed) return;
-      const entry = entries[entries.length - 1];
-      if (!entry) return;
-      let w: number;
-      let h: number;
-      const dp = entry.devicePixelContentBoxSize && entry.devicePixelContentBoxSize[0];
-      if (dp) {
-        w = dp.inlineSize;
-        h = dp.blockSize;
-      } else {
-        const dpr = window.devicePixelRatio || 1;
-        w = entry.contentRect.width * dpr;
-        h = entry.contentRect.height * dpr;
-      }
-      w = Math.max(1, Math.min(MAX_DIM, Math.round(w)));
-      h = Math.max(1, Math.min(MAX_DIM, Math.round(h)));
-      if (this.canvas.width !== w) this.canvas.width = w;
-      if (this.canvas.height !== h) this.canvas.height = h;
-      this.applyCanvasStyle();
-      this.updateLayout();
-      this.writeUniforms();
-      this.renderOnce();
-    });
+    this.resizeObserver = new ResizeObserver((entries) => this.onResize(entries));
     try {
       this.resizeObserver.observe(video, { box: 'device-pixel-content-box' });
     } catch {
@@ -341,43 +314,64 @@ export class Overlay {
 
     this.hider.watch();
 
-    video.addEventListener('seeked', this.onSeekedLike);
-    video.addEventListener('pause', this.onSeekedLike);
-    video.addEventListener('loadeddata', this.onSeekedLike);
-    video.addEventListener('emptied', this.onSeekedLike);
-    video.addEventListener('loadstart', this.onSourceChange);
-    video.addEventListener('loadedmetadata', this.onSourceChange);
-    video.addEventListener('playing', this.onPlaying);
-    video.addEventListener('encrypted', this.onEncrypted);
-    video.addEventListener('pointerenter', this.onPointer);
-    video.addEventListener('pointerleave', this.onPointer);
-    video.addEventListener('play', this.onPlayState);
-    video.addEventListener('pause', this.onPlayState);
-    document.addEventListener('fullscreenchange', this.onFullscreen);
-    if (hdrQuery) hdrQuery.addEventListener('change', this.onHdrChange);
+    for (const [target, type, handler] of this.eventBindings()) target.addEventListener(type, handler);
+  }
+
+  /** The video's box changed: the canvas follows its size in device pixels. */
+  private onResize(entries: ResizeObserverEntry[]): void {
+    if (this.destroyed) return;
+    const entry = entries[entries.length - 1];
+    if (!entry) return;
+    let w: number;
+    let h: number;
+    const dp = entry.devicePixelContentBoxSize && entry.devicePixelContentBoxSize[0];
+    if (dp) {
+      w = dp.inlineSize;
+      h = dp.blockSize;
+    } else {
+      const dpr = window.devicePixelRatio || 1;
+      w = entry.contentRect.width * dpr;
+      h = entry.contentRect.height * dpr;
+    }
+    w = Math.max(1, Math.min(MAX_DIM, Math.round(w)));
+    h = Math.max(1, Math.min(MAX_DIM, Math.round(h)));
+    if (this.canvas.width !== w) this.canvas.width = w;
+    if (this.canvas.height !== h) this.canvas.height = h;
+    this.applyCanvasStyle();
+    this.updateLayout();
+    this.writeUniforms();
+    this.renderOnce();
+  }
+
+  /** Every event listener the overlay keeps while attached: one list, so attach and detach cannot drift apart. */
+  private eventBindings(): [EventTarget, string, EventListener][] {
+    const video = this.video;
+    const bindings: [EventTarget, string, EventListener][] = [
+      [video, 'seeked', this.onSeekedLike],
+      [video, 'pause', this.onSeekedLike],
+      [video, 'loadeddata', this.onSeekedLike],
+      [video, 'emptied', this.onSeekedLike],
+      [video, 'loadstart', this.onSourceChange],
+      [video, 'loadedmetadata', this.onSourceChange],
+      [video, 'playing', this.onPlaying],
+      [video, 'encrypted', this.onEncrypted],
+      [video, 'pointerenter', this.onPointer],
+      [video, 'pointerleave', this.onPointer],
+      [video, 'play', this.onPlayState],
+      [video, 'pause', this.onPlayState],
+      [document, 'fullscreenchange', this.onFullscreen],
+    ];
+    if (hdrQuery) bindings.push([hdrQuery, 'change', this.onHdrChange]);
+    return bindings;
   }
 
   detachObservers(): void {
-    const video = this.video;
     if (this.resizeObserver) this.resizeObserver.disconnect();
     if (this.intersectionObserver) this.intersectionObserver.disconnect();
     this.hider.unwatch();
     this.resizeObserver = null;
     this.intersectionObserver = null;
-    video.removeEventListener('seeked', this.onSeekedLike);
-    video.removeEventListener('pause', this.onSeekedLike);
-    video.removeEventListener('loadeddata', this.onSeekedLike);
-    video.removeEventListener('emptied', this.onSeekedLike);
-    video.removeEventListener('loadstart', this.onSourceChange);
-    video.removeEventListener('loadedmetadata', this.onSourceChange);
-    video.removeEventListener('playing', this.onPlaying);
-    video.removeEventListener('encrypted', this.onEncrypted);
-    video.removeEventListener('pointerenter', this.onPointer);
-    video.removeEventListener('pointerleave', this.onPointer);
-    video.removeEventListener('play', this.onPlayState);
-    video.removeEventListener('pause', this.onPlayState);
-    document.removeEventListener('fullscreenchange', this.onFullscreen);
-    if (hdrQuery) hdrQuery.removeEventListener('change', this.onHdrChange);
+    for (const [target, type, handler] of this.eventBindings()) target.removeEventListener(type, handler);
   }
 
   onSeekedLike = (): void => {
@@ -694,24 +688,9 @@ export class Overlay {
     // Imported before the canvas texture is taken: a frame skipped here leaves the last picture up instead of a blank canvas.
     let external: GPUExternalTexture | null = null;
     if (L.w > 0 && L.h > 0) {
-      try {
-        external = device.importExternalTexture({ source: video });
-      } catch (err) {
-        const name = err && (err as { name?: unknown }).name;
-        if (name === 'SecurityError') {
-          this.destroy('cross-origin video (no CORS)', true);
-          return;
-        }
-        // Chromium throws OperationError while its player holds no current frame ("doesn't have back resource"), seen on
-        // Gemini's videos; a later frame usually has one.
-        if (name === 'OperationError' && ++this.missedImports < MAX_MISSED_IMPORTS) {
-          this.hist.skipped();
-          return;
-        }
-        this.destroy('importExternalTexture failed: ' + errMessage(err), true);
-        return;
-      }
-      this.missedImports = 0;
+      const imported = this.importVideoFrame(device);
+      if (imported === 'abort') return;
+      external = imported;
     }
 
     let canvasTexture: GPUTexture;
@@ -724,9 +703,8 @@ export class Overlay {
       return;
     }
 
-    const encoder = device.createCommandEncoder({ label: 'uhdr-frame' });
-
     if (!external) {
+      const encoder = device.createCommandEncoder({ label: 'uhdr-frame' });
       encoder
         .beginRenderPass({
           colorAttachments: [{ view: canvasView, loadOp: 'clear', storeOp: 'store', clearValue: CLEAR_BLACK }],
@@ -736,6 +714,34 @@ export class Overlay {
       return;
     }
 
+    const { cleanActive, adaptActive, up } = this.encodeFrame(res, external, canvasTexture, canvasView);
+
+    if (cleanActive) {
+      res.cleanIdx = res.cleanIdx === 0 ? 1 : 0; // this frame's output becomes next frame's prev
+      this.hist.resetPrev = false;
+    }
+    if (adaptActive) this.hist.resetStats = false;
+    if (!this.hasPicture) {
+      this.hasPicture = true;
+      this.present();
+    }
+    this.hist.cleanRan = cleanActive;
+    this.hist.statsRan = adaptActive;
+    this.hist.aiRan = up.kind === 'ai';
+    this.hist.microRan = up.kind === 'micro';
+  }
+
+  /** Records and submits one frame: clean, upscale, tone LUT, analysis and the final pass into the canvas. */
+  private encodeFrame(
+    res: FrameResources,
+    external: GPUExternalTexture,
+    canvasTexture: GPUTexture,
+    canvasView: GPUTextureView,
+  ): { cleanActive: boolean; adaptActive: boolean; up: Upscale } {
+    const g = res.g;
+    const device = g.device;
+    const L = this.layout;
+    const encoder = device.createCommandEncoder({ label: 'uhdr-frame' });
     const mid = res.ensureMid(L.w, L.h);
     const { cleanActive, adaptActive } = this.prepareStages(res);
     const timer = g.timer && g.timer.free ? g.timer : null;
@@ -766,20 +772,33 @@ export class Overlay {
     this.trackSubmitted(device);
     timer?.read(cleanActive);
     if (probed) res.probe?.read();
+    return { cleanActive, adaptActive, up };
+  }
 
-    if (cleanActive) {
-      res.cleanIdx = res.cleanIdx === 0 ? 1 : 0; // this frame's output becomes next frame's prev
-      this.hist.resetPrev = false;
+  /**
+   * The video's current frame as an external texture. 'abort' when this frame is not drawn: the overlay was destroyed for a failure that
+   * will not pass, or Chromium has no frame yet and a later one usually does.
+   */
+  private importVideoFrame(device: GPUDevice): GPUExternalTexture | 'abort' {
+    try {
+      const external = device.importExternalTexture({ source: this.video });
+      this.missedImports = 0;
+      return external;
+    } catch (err) {
+      const name = err && (err as { name?: unknown }).name;
+      if (name === 'SecurityError') {
+        this.destroy('cross-origin video (no CORS)', true);
+        return 'abort';
+      }
+      // Chromium throws OperationError while its player holds no current frame ("doesn't have back resource"), seen on
+      // Gemini's videos; a later frame usually has one.
+      if (name === 'OperationError' && ++this.missedImports < MAX_MISSED_IMPORTS) {
+        this.hist.skipped();
+        return 'abort';
+      }
+      this.destroy('importExternalTexture failed: ' + errMessage(err), true);
+      return 'abort';
     }
-    if (adaptActive) this.hist.resetStats = false;
-    if (!this.hasPicture) {
-      this.hasPicture = true;
-      this.present();
-    }
-    this.hist.cleanRan = cleanActive;
-    this.hist.statsRan = adaptActive;
-    this.hist.aiRan = up.kind === 'ai';
-    this.hist.microRan = up.kind === 'micro';
   }
 
   private trackSubmitted(device: GPUDevice): void {
@@ -861,31 +880,9 @@ export class Overlay {
     const video = this.video;
     const L = this.layout;
     const settings = state.settings;
-    const srcKey = `${video.videoWidth}x${video.videoHeight}`;
-    if (srcKey !== this.lastSrcKey) {
-      // a different video: Auto starts fresh instead of keeping the previous video's tier
-      this.lastSrcKey = srcKey;
-      this.lastTier = 'low';
-    }
     const cropU = L.u1 - L.u0;
     const cropV = L.v1 - L.v0;
-    const resolved = resolvePreset(settings.preset, {
-      vsr: settings.vsr,
-      dstW: L.w,
-      dstH: L.h,
-      srcW: video.videoWidth,
-      srcH: video.videoHeight,
-      cropU,
-      cropV,
-      fps: video.paused ? 30 : this.fps,
-      power: state.power,
-      integratedGpu: integratedGpu(gpuStatus.adapterInfo),
-      prev: this.lastTier,
-      prevScale: this.lastScale,
-    });
-    this.lastScale = Math.min(L.w / (video.videoWidth * cropU), L.h / (video.videoHeight * cropV));
-    this.resolved = resolved;
-    this.lastTier = resolved.tier;
+    const resolved = this.policy.resolve(video, L, this.fps);
     this.wantedBuild = '';
     if (!aiWanted(resolved.upscaler, settings.vsr, L.w, L.h, video.videoWidth, video.videoHeight, cropU, cropV))
       return { kind: 'easu' };
@@ -1025,11 +1022,17 @@ export class Overlay {
       sourceTransfer: this.source.transfer,
       colorSpace: this.encodeSrgb ? 'srgb (fallback)' : 'srgb-linear',
       encoding: this.useSrgbEncoding() ? 'sRGB curve' : 'linear',
-      upscalerNote: upscalerNote(this.resolved, state.settings.preset, state.settings.vsr, ran, this.buildError()),
-      upscaler: upscalerStatus(this.resolved, state.settings.preset, ran, !!this.buildError()),
+      upscalerNote: upscalerNote(
+        this.policy.resolved,
+        state.settings.preset,
+        state.settings.vsr,
+        ran,
+        this.buildError(),
+      ),
+      upscaler: upscalerStatus(this.policy.resolved, state.settings.preset, ran, !!this.buildError()),
       hdrOn: !!state.settings.hdr,
       vsrOn: !!state.settings.vsr,
-      tier: this.resolved && (this.hist.aiRan || this.hist.microRan) ? this.resolved.tier : 'low',
+      tier: this.policy.resolved && (this.hist.aiRan || this.hist.microRan) ? this.policy.resolved.tier : 'low',
       adaptive: this.uniforms[U.ADAPTIVE] as number,
       cleanup: this.uniforms[U.CLEANUP] as number,
       ...(this.res?.probe ? { probe: this.res.probe.values } : {}),

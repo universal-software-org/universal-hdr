@@ -2,7 +2,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 import { Overlay } from './overlay';
-import { MIN_H, MIN_W, failedVideos, isActive, overlayByVideo, overlays } from './state';
+import { MIN_H, MIN_W, failedVideos, forgetActivity, isActive, noteActivity, overlayByVideo, overlays } from './state';
 
 // Video detection
 
@@ -116,7 +116,7 @@ export function scan(): void {
 export function startScanner(): void {
   if (phase !== 'idle') return;
   phase = 'running';
-  wasActive = isActive();
+  noteActivity();
 }
 
 /** This copy of the content script stops for good: no more scans, and the videos waiting to become eligible are no longer watched. */
@@ -129,7 +129,7 @@ export function stopScanner(): void {
 export function resetScanner(): void {
   stopScanner();
   phase = 'idle';
-  wasActive = false;
+  forgetActivity();
   shadowRoots.clear();
   scans = 0;
   emptyScans = 0;
@@ -192,25 +192,4 @@ function within(pane: Element, node: Node): boolean {
   )
     if (pane.contains(n)) return true;
   return false;
-}
-
-// Settings sync
-
-/** Whether the extension was on for this page at the last applyAllSettings. */
-let wasActive = false;
-
-/**
- * Brings every overlay up to date with the settings in `state`. Turning off removes the overlays, turning (back) on looks for videos; any other
- * change only re-applies the settings (a slider drag changes them many times a second, which must not rescan the page each time).
- */
-export function applyAllSettings(): void {
-  const active = isActive();
-  const activated = active && !wasActive;
-  wasActive = active;
-  if (!active) {
-    destroyAll('disabled');
-    return;
-  }
-  for (const ov of Array.from(overlays)) ov.applySettings();
-  if (activated) scan(); // does nothing until the scanner is started
 }

@@ -15,18 +15,9 @@ class FakeOverlay {
 }
 vi.mock('../src/content/overlay', () => ({ Overlay: FakeOverlay }));
 
-const {
-  consider,
-  scan,
-  destroyAll,
-  onMutations,
-  onScroll,
-  applyAllSettings,
-  resetScanner,
-  startScanner,
-  stopScanner,
-  watchShadowRoots,
-} = await import('../src/content/scanner');
+const { consider, scan, destroyAll, onMutations, onScroll, resetScanner, startScanner, stopScanner, watchShadowRoots } =
+  await import('../src/content/scanner');
+const { applyAllSettings } = await import('../src/content/applysettings');
 const { overlayByVideo, overlays, setStoredSettings } = await import('../src/content/state');
 
 /** A <video> with metadata and a layout size (happy-dom does no layout). */

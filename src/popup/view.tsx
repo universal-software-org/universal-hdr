@@ -3,6 +3,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 // The popup's markup as Preact components. Everything here is drawn from `PopupModel` and reports through `PopupActions`; the state,
 // storage and the browser APIs are in app.tsx. The styles stay in src/entrypoints/popup/index.html.
+import { AUTHOR, PRIVACY, SOURCE, WEBSITE } from './about';
 import type { ComponentChildren } from 'preact';
 import type { Platform } from '../shared/platform';
 import type { PowerSource } from '../shared/power';
@@ -501,44 +502,40 @@ function AboutTab({ m }: { m: PopupModel }) {
     <div class="tabpanel" id="tabAbout" role="tabpanel" aria-labelledby="tabBtnAbout" hidden={m.tab !== 'About'}>
       <section>
         <h2>About</h2>
-        <p style={{ margin: '0 0 6px' }}>
+        <p class="tight">
           Universal HDR + VSR{' '}
           <span class="val" id="aboutVersion">
             {m.version && `v${m.version}`}
           </span>
         </p>
-        <p style={{ margin: '0 0 6px' }}>
+        <p class="tight">
           A{' '}
-          <a id="aboutPublisher" href="https://universalsoftware.org" target="_blank" rel="noopener noreferrer">
+          <a id="aboutPublisher" href={WEBSITE} target="_blank" rel="noopener noreferrer">
             Universal Software
           </a>{' '}
-          project by Kenny Do
+          project by {AUTHOR}
         </p>
-        <p class="hint" style={{ marginTop: 0 }}>
+        <p class="hint flush">
           SDR-to-HDR inverse tone mapping and super resolution (EASU, MicroSR and small neural networks) for any HTML5
           video, run on your GPU with WebGPU. Nothing leaves your computer.
         </p>
       </section>
       <section>
         <h2>Links and licences</h2>
-        <p style={{ margin: '0 0 6px' }}>
-          <a href="https://github.com/universal-software-org/universal-hdr" target="_blank" rel="noopener noreferrer">
+        <p class="tight">
+          <a href={SOURCE} target="_blank" rel="noopener noreferrer">
             Source code and issues
           </a>
           {' · '}
-          <a
-            href="https://github.com/universal-software-org/universal-hdr/blob/main/PRIVACY.md"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
+          <a href={PRIVACY} target="_blank" rel="noopener noreferrer">
             Privacy
           </a>
           {' · '}
-          <a href="https://universalsoftware.org" target="_blank" rel="noopener noreferrer">
+          <a href={WEBSITE} target="_blank" rel="noopener noreferrer">
             Website
           </a>
         </p>
-        <p class="hint" style={{ marginTop: 0 }}>
+        <p class="hint flush">
           Mozilla Public License 2.0. Includes AMD FidelityFX FSR 1 (MIT); see THIRD_PARTY_NOTICES in the source.
         </p>
       </section>
@@ -549,17 +546,14 @@ function AboutTab({ m }: { m: PopupModel }) {
 /** Left/Right/Home/End move between the tabs and select the one reached, as the tabs pattern expects. */
 function tabKey(e: KeyboardEvent, tabs: Tab[], current: Tab, on: PopupActions): void {
   const i = tabs.indexOf(current);
-  const to =
-    e.key === 'ArrowRight'
-      ? (i + 1) % tabs.length
-      : e.key === 'ArrowLeft'
-        ? (i + tabs.length - 1) % tabs.length
-        : e.key === 'Home'
-          ? 0
-          : e.key === 'End'
-            ? tabs.length - 1
-            : -1;
-  if (to < 0) return;
+  const target: Record<string, number> = {
+    ArrowRight: (i + 1) % tabs.length,
+    ArrowLeft: (i + tabs.length - 1) % tabs.length,
+    Home: 0,
+    End: tabs.length - 1,
+  };
+  const to = target[e.key];
+  if (to === undefined) return;
   e.preventDefault();
   on.tab(tabs[to]!);
   document.getElementById(`tabBtn${tabs[to]}`)?.focus();

@@ -139,6 +139,10 @@ async function running(upscaler: string) {
   return (await status())!.overlays[0]!;
 }
 
+function srgbToLinear(c: number): number {
+  return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+}
+
 /**
  * The overlay as shown: the canvas covers the video exactly, the video is hidden, and the drawn picture is the video's (red on the left,
  * gray on the right). On this SDR display the output is sRGB-encoded and close to the source, give or take the tone and sharpening.
@@ -149,14 +153,19 @@ async function expectPicture(page: Page): Promise<void> {
   expect(await canvas.boundingBox()).toEqual(await page.locator('video').boundingBox());
   await expect(page.locator('video')).toHaveCSS('opacity', '0');
   await expect(async () => {
-    const probe = (await status())?.overlays[0]?.probe;
+    const overlay = (await status())?.overlays[0];
+    const probe = overlay?.probe;
     expect(probe, 'probe read back').toBeTruthy();
+    // A Chromium with the srgb-linear canvas color space (the overlay's first choice) leaves the probe linear; one without it gets the
+    // shader's sRGB encoding. Compare in whichever the overlay reports.
+    const linear = overlay?.encoding === 'linear';
+    const expected = (v: number): number => (linear ? srgbToLinear(v / 255) : v / 255);
     const [left, right] = probe!;
     const [lr, lg, lb] = left!;
     const [rr, rg, rb] = right!;
-    expect(lr, 'left is red').toBeCloseTo(200 / 255, 1);
+    expect(lr, 'left is red').toBeCloseTo(expected(200), 1);
     expect(Math.max(lg, lb), 'left is red').toBeLessThan(0.3);
-    expect(rg, 'right is mid gray').toBeCloseTo(128 / 255, 1);
+    expect(rg, 'right is mid gray').toBeCloseTo(expected(128), 1);
     expect(Math.max(rr, rg, rb) - Math.min(rr, rg, rb), 'right is gray').toBeLessThan(0.03);
   }).toPass({ timeout: 15_000 });
 }

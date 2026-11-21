@@ -162,9 +162,9 @@ describe('popup markup', () => {
     expect(byId(about, 'tabAbout')?.hidden).toBe(false);
     expect(byId(about, 'tabSettings')?.hidden).toBe(true);
     expect(byId(about, 'aboutVersion')?.textContent).toBe('v1.0.0');
-    // the publisher and the website link; links open in a new tab without handing the page a window reference
+    // the publisher link; links open in a new tab without handing the page a window reference
     const links = [...about.querySelectorAll('a')].map((a) => [a.getAttribute('href'), a.getAttribute('rel')]);
-    expect(links).toContainEqual(['https://universalsoftware.org', 'noopener noreferrer']);
+    expect(links).toContainEqual(['https://github.com/universal-software-org/universal-hdr', 'noopener noreferrer']);
     expect(byId(about, 'aboutPublisher')?.textContent).toBe('Universal Software');
   });
 

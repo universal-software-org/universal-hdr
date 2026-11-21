@@ -3,7 +3,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 // The popup's markup as Preact components. Everything here is drawn from `PopupModel` and reports through `PopupActions`; the state,
 // storage and the browser APIs are in app.tsx. The styles stay in src/entrypoints/popup/index.html.
-import { AUTHOR, PRIVACY, SOURCE, WEBSITE } from './about';
+import { AUTHOR, PRIVACY, SOURCE } from './about';
 import type { ComponentChildren } from 'preact';
 import type { Platform } from '../shared/platform';
 import type { PowerSource } from '../shared/power';
@@ -561,7 +561,7 @@ function AboutTab({ m }: { m: PopupModel }) {
         </p>
         <p class="tight">
           A{' '}
-          <a data-testid="aboutPublisher" href={WEBSITE} target="_blank" rel="noopener noreferrer">
+          <a data-testid="aboutPublisher" href={SOURCE} target="_blank" rel="noopener noreferrer">
             Universal Software
           </a>{' '}
           project by {AUTHOR}
@@ -580,10 +580,6 @@ function AboutTab({ m }: { m: PopupModel }) {
           {' · '}
           <a href={PRIVACY} target="_blank" rel="noopener noreferrer">
             Privacy
-          </a>
-          {' · '}
-          <a href={WEBSITE} target="_blank" rel="noopener noreferrer">
-            Website
           </a>
         </p>
         <p class="hint flush">

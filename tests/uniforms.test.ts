@@ -216,9 +216,7 @@ describe('input coercion', () => {
     expect(u[U.ADAPTIVE]).toBeCloseTo(1, 6);
   });
   it('numeric strings are coerced with Number()', () => {
-    const u = packUniforms(
-      inputs({ settings: settings({ blackFloor: '0.1', shadowGamma: '1.5', adaptive: '0.5' }) }),
-    );
+    const u = packUniforms(inputs({ settings: settings({ blackFloor: '0.1', shadowGamma: '1.5', adaptive: '0.5' }) }));
     expect(u[U.BLACK_FLOOR]).toBeCloseTo(0.1, 6);
     expect(u[U.SHADOW_GAMMA]).toBe(1.5);
     expect(u[U.ADAPTIVE]).toBe(0.5);

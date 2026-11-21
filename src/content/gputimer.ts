@@ -70,9 +70,7 @@ export class GpuTimer {
       const v = a.filter(Number.isFinite);
       return v.length ? (v.reduce((x, y) => x + y, 0) / v.length).toFixed(3) : '-';
     };
-    console.info(
-      `[Universal HDR] GPU ms per frame over ${this.fin.length}: final ${mean(this.fin)}`,
-    );
+    console.info(`[Universal HDR] GPU ms per frame over ${this.fin.length}: final ${mean(this.fin)}`);
     this.fin = [];
   }
 }

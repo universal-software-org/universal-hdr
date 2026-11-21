@@ -62,11 +62,7 @@ export async function createAiGpu(device: GPUDevice, module: GPUShaderModule, mo
 
   const layoutL0 = device.createBindGroupLayout({
     label: 'uhdr-ai-l0-layout',
-    entries: [
-      uniform(B.UNIFORMS),
-      { binding: B.EXTERNAL, visibility: F, externalTexture: {} },
-      uniform(B.WEIGHTS),
-    ],
+    entries: [uniform(B.UNIFORMS), { binding: B.EXTERNAL, visibility: F, externalTexture: {} }, uniform(B.WEIGHTS)],
   });
   const layoutHidden = device.createBindGroupLayout({
     label: 'uhdr-ai-hidden-layout',

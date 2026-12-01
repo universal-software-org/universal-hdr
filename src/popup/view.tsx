@@ -14,7 +14,7 @@ import type { BrowserSupport } from './support';
 import type { SliderKey, StatusBlock, StatusLine } from './status';
 
 export type Tab = 'Settings' | 'About';
-export type Check = 'enabled' | 'hdr' | 'vsr' | 'batteryVsr' | 'batteryHdr' | 'batteryEnabled';
+export type Check = 'enabled' | 'hdr' | 'vsr' | 'batteryVsr' | 'batteryHdr';
 
 /** What the popup shows, computed by app.tsx. */
 export interface PopupModel {
@@ -221,6 +221,17 @@ const offOnBattery = (
   battery: 'batteryHdr' | 'batteryVsr',
 ): boolean => m.onBattery && m.checks[main] && !m.checks[battery];
 
+/** Whether a part runs now: its own switch is on and, on battery, its battery switch too. */
+const partRuns = (
+  m: Pick<PopupModel, 'checks' | 'onBattery'>,
+  main: 'hdr' | 'vsr',
+  battery: 'batteryHdr' | 'batteryVsr',
+) => m.checks[main] && !offOnBattery(m, main, battery);
+
+/** The extension is on but HDR and the upscaler are both off, so it leaves videos alone (applyPower turns it off). */
+const nothingRuns = (m: Pick<PopupModel, 'checks' | 'onBattery'>): boolean =>
+  m.checks.enabled && !partRuns(m, 'hdr', 'batteryHdr') && !partRuns(m, 'vsr', 'batteryVsr');
+
 /**
  * The HDR and Super Resolution sections dim when their part is off, by its own switch or, on battery, by its battery switch. A part this
  * browser cannot run fades the whole section, switches included, with a note saying why.
@@ -231,7 +242,7 @@ function sectionState(
   battery: 'batteryHdr' | 'batteryVsr',
 ) {
   const unsupported = m.support[main];
-  const disabled = !m.checks.enabled || (m.onBattery && !m.checks.batteryEnabled) || !!unsupported;
+  const disabled = !m.checks.enabled || !!unsupported;
   const off = !m.checks[main] || offOnBattery(m, main, battery);
   const cls = [unsupported && 'unsupported', disabled && 'disabled', off && 'off'].filter(Boolean).join(' ');
   return { disabled, off, unsupported, class: cls || undefined };
@@ -258,6 +269,12 @@ function GeneralSection({
       <div class="row">
         <Checkbox id="enabled" label="Enabled" m={m} on={on} />
       </div>
+      {nothingRuns(m) && (
+        <p class="hint warn" id="nothingRuns">
+          SDR to HDR and Super Resolution are both off{m.onBattery ? ' on battery' : ''}, so videos are left as they
+          are.
+        </p>
+      )}
       <div class="row">
         <label class="name" for="siteOff" id="siteLabel">
           {m.siteLabel}
@@ -283,9 +300,6 @@ function GeneralSection({
       <p class="hint" id="powerNote">
         {m.powerNote}
       </p>
-      <div class="row">
-        <Checkbox id="batteryEnabled" label="Run on battery" m={m} on={on} />
-      </div>
       {m.companionOffered && (
         <>
           <div class="row">

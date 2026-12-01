@@ -69,6 +69,8 @@ export function statusBlocks(frames: StatusFrame[]): StatusBlock[] {
   const displayHdr = frames.some((f) => f.displayHdr);
   const tone = frames.some((f) => f.overlays.some((o) => o.toneMapping));
   const hdrAvail = frames.some((f) => f.hdrAvailable && f.overlays.length);
+  // hdrOn is the effective switch (the battery switch applied), so HDR turned off on battery reads as off, not as active.
+  const hdrRuns = frames.some((f) => f.hdrAvailable && f.overlays.some((o) => o.hdrOn));
   const platform = parsePlatform(first.platform);
   const note = platformNote(platform);
   out.push(ln('Platform', note ? `${platform} - ${note}` : platform, note ? 'warn' : undefined));
@@ -77,7 +79,8 @@ export function statusBlocks(frames: StatusFrame[]): StatusBlock[] {
   else out.push(ln('Display HDR', 'on', 'ok'));
   if (frames.some((f) => f.overlays.length)) {
     out.push(ln('Extended tone mapping', tone ? 'available' : 'unavailable', tone ? 'ok' : 'warn'));
-    out.push(ln('HDR output', hdrAvail ? 'active' : 'inactive (SDR clamp)', hdrAvail ? 'ok' : 'warn'));
+    if (!hdrAvail) out.push(ln('HDR output', 'inactive (SDR clamp)', 'warn'));
+    else out.push(ln('HDR output', hdrRuns ? 'active' : 'off (HDR switched off)', hdrRuns ? 'ok' : 'warn'));
   }
 
   const siteOff = frames.some((f) => f.siteDisabled);
@@ -124,8 +127,8 @@ export function statusBlocks(frames: StatusFrame[]): StatusBlock[] {
 }
 
 /** What the battery settings change, for the Status panel while on battery. */
-export function batteryEffect(s: Pick<Settings, 'batteryVsr' | 'batteryHdr' | 'batteryEnabled'>): string {
-  if (!s.batteryEnabled) return 'extension off';
+export function batteryEffect(s: Pick<Settings, 'batteryVsr' | 'batteryHdr'>): string {
+  if (!s.batteryVsr && !s.batteryHdr) return 'extension off';
   const parts = [s.batteryVsr ? 'upscaler Low (EASU)' : 'upscaling off'];
   if (!s.batteryHdr) parts.push('HDR off');
   return parts.join(', ');
@@ -138,6 +141,7 @@ export function batteryEffect(s: Pick<Settings, 'batteryVsr' | 'batteryHdr' | 'b
 export function powerLines(p: PagePower, s: Settings): StatusLine[] {
   const { text, used } = describePagePower(p);
   const out = used ? [ln('Power', text), ln('Power used', used, 'warn')] : [ln('Power', text)];
-  if (onBattery(p.state)) out.push(ln('On battery', batteryEffect(s), s.batteryEnabled ? undefined : 'warn'));
+  if (onBattery(p.state))
+    out.push(ln('On battery', batteryEffect(s), s.batteryVsr || s.batteryHdr ? undefined : 'warn'));
   return out;
 }

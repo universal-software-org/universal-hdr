@@ -30,7 +30,7 @@ function model(over: Partial<PopupModel> = {}): PopupModel {
     siteLabel: 'Disable on this site',
     siteOff: false,
     siteOffDisabled: true,
-    checks: { enabled: true, hdr: true, vsr: true, batteryVsr: false, batteryHdr: true, batteryEnabled: true },
+    checks: { enabled: true, hdr: true, vsr: true, batteryVsr: false, batteryHdr: true },
     sliders: {
       paperWhite: 203,
       peakNits: 1000,
@@ -199,11 +199,25 @@ describe('popup markup', () => {
     expect(byId(draw(), 'peakPreset')?.closest('[inert]')).toBeNull();
   });
 
-  it('the battery options sit in the section they belong to, and Run on battery under Power', () => {
+  it('the battery options sit in the section they belong to, and there is no separate Run on battery switch', () => {
     const root = draw();
     expect(testId(byId(root, 'batteryHdr')?.closest('section'))).toBe('hdrSection');
     for (const id of ['batteryVsr']) expect(testId(byId(root, id)?.closest('section')), id).toBe('vsrSection');
-    expect(byId(root, 'batteryEnabled')?.closest('section')).toBe(byId(root, 'powerSource')?.closest('section'));
+    expect(byId(root, 'batteryEnabled')).toBeNull();
+  });
+
+  it('says when HDR and Super Resolution are both off, so nothing runs (the sections stay usable)', () => {
+    expect(byId(draw(), 'nothingRuns')).toBeNull();
+    const both = { ...model().checks, batteryHdr: false, batteryVsr: false };
+    expect(byId(draw({ checks: both }), 'nothingRuns')).toBeNull(); // plugged in: the battery switches do not apply
+    const battery = draw({ checks: both, onBattery: true });
+    expect(byId(battery, 'nothingRuns')?.textContent).toMatch(/both off on battery/);
+    expect(byId(battery, 'hdrSection')?.hasAttribute('inert')).toBe(false);
+    const mains = draw({ checks: { ...model().checks, hdr: false, vsr: false } });
+    expect(byId(mains, 'nothingRuns')?.textContent).toMatch(/both off,/);
+    expect(
+      byId(draw({ checks: { ...model().checks, hdr: false, vsr: false, enabled: false } }), 'nothingRuns'),
+    ).toBeNull();
   });
 
   it('on battery a section dims when its battery switch is off, and its switches stay usable', () => {
@@ -221,9 +235,6 @@ describe('popup markup', () => {
     }
     expect(byId(battery, 'hdrBatteryNote')?.textContent).toMatch(/Off while on battery/);
     expect(byId(battery, 'vsrBatteryNote')?.textContent).toMatch(/Off while on battery/);
-    expect(byId(draw({ checks: { ...checks, batteryEnabled: false }, onBattery: true }), 'hdrSection')?.className).toBe(
-      'disabled off',
-    );
     expect(byId(draw(), 'vsrBatteryNote')?.textContent).toMatch(/plain EASU/);
   });
 

@@ -118,7 +118,9 @@ Not measured: older Intel parts with a less efficient integrated GPU, and the Ap
 On battery the popup's battery settings apply in place of the usual ones (`applyPower` in `src/shared/power.ts`, global, not per monitor):
 
 - **Upscale on battery** (off by default, in the Super Resolution section): with it off, no upscaler runs on battery. With it on, the upscaler on battery is always plain EASU (Low), never a network.
-- **SDR to HDR on battery** (on by default, in the HDR section) and **Run on battery** (on by default, under Power): turn the HDR conversion, or the whole extension, off on battery.
+- **SDR to HDR on battery** (on by default, in the HDR section): with it off, the HDR conversion is off on battery.
+
+With HDR and the upscaler both off (by their own switches, or on battery by their battery switches) the extension leaves videos alone, as if it were disabled: a pass that changes neither would only cost power. So turning both battery switches off means "do not run on battery"; there is no separate switch for it. A stored setting from the older **Run on battery** switch, if it was off, turns both battery switches off.
 
 A battery switch only turns its part off; it never turns on what the main switch (Enable SDR to HDR, Enable Upscale) has off. While it applies, the popup dims that section and says so.
 

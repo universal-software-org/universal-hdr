@@ -26,10 +26,9 @@ export interface Settings {
   adaptive: number;
   preset: Preset;
   powerSource: PowerSource;
-  /** On battery (or when the power state is unknown): which parts still run. Global, never per monitor. */
+  /** On battery (or when the power state is unknown): which parts still run; both off, nothing runs. Global, never per monitor. */
   batteryVsr: boolean;
   batteryHdr: boolean;
-  batteryEnabled: boolean;
   disabledSites: string[];
   profiles: Record<string, Profile>;
 }

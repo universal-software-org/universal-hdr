@@ -37,7 +37,6 @@ const OLD_DEFAULTS = {
   powerSource: 'auto',
   batteryVsr: false,
   batteryHdr: true,
-  batteryEnabled: true,
   disabledSites: [],
   profiles: {},
 };
@@ -70,8 +69,17 @@ describe('constants', () => {
 describe('mergeSettings', () => {
   it('the battery settings are global (never copied into a monitor profile) and upscaling is off on battery by default', () => {
     expect(DEFAULTS.batteryVsr).toBe(false);
-    for (const k of ['batteryVsr', 'batteryHdr', 'batteryEnabled'])
-      expect(PROFILE_KEYS as readonly string[], k).not.toContain(k);
+    for (const k of ['batteryVsr', 'batteryHdr']) expect(PROFILE_KEYS as readonly string[], k).not.toContain(k);
+  });
+  it('an old Run on battery switch that was off becomes both battery switches off (nothing runs on battery)', () => {
+    const s = mergeSettings({ batteryEnabled: false, batteryHdr: true, batteryVsr: true });
+    expect(s).toMatchObject({ batteryHdr: false, batteryVsr: false });
+    expect(s).not.toHaveProperty('batteryEnabled');
+    expect(mergeSettings({ batteryEnabled: true, batteryHdr: false })).toMatchObject({
+      batteryHdr: false,
+      batteryVsr: false,
+    });
+    expect(mergeSettings({ batteryEnabled: true })).toMatchObject({ batteryHdr: true, batteryVsr: false });
   });
   it('repairs an unknown powerSource to auto and keeps a valid one', () => {
     expect(mergeSettings({ powerSource: 'solar' }).powerSource).toBe('auto');

@@ -235,7 +235,7 @@ describe('updates from the extension', () => {
 
   it('re-applies the settings on a plug or unplug, so the battery settings can tear the overlays down and bring them back', async () => {
     const battery = Object.assign(new EventTarget(), { charging: true });
-    chrome = fakeChrome({ uhdr: { enabled: true, batteryEnabled: false } });
+    chrome = fakeChrome({ uhdr: { enabled: true, batteryHdr: false, batteryVsr: false } });
     vi.stubGlobal('chrome', chrome);
     const state = await start(true, battery);
     await vi.waitFor(() => expect(state.power).toBe('plugged'));

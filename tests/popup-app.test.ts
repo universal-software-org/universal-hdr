@@ -164,11 +164,13 @@ describe('popup app', () => {
     vsr.checked = true;
     vsr.dispatchEvent(new Event('change', { bubbles: true }));
     await vi.waitFor(() => expect(saved.at(-1)?.[SETTINGS_KEY]).toMatchObject({ batteryVsr: true }));
-    const off = $<HTMLInputElement>(root, 'batteryEnabled');
-    off.checked = false;
-    off.dispatchEvent(new Event('change', { bubbles: true }));
+    vsr.checked = false;
+    vsr.dispatchEvent(new Event('change', { bubbles: true }));
+    const hdr = $<HTMLInputElement>(root, 'batteryHdr');
+    hdr.checked = false;
+    hdr.dispatchEvent(new Event('change', { bubbles: true }));
     await vi.waitFor(() =>
-      expect(saved.at(-1)?.[SETTINGS_KEY]).toMatchObject({ batteryEnabled: false, enabled: true }),
+      expect(saved.at(-1)?.[SETTINGS_KEY]).toMatchObject({ batteryVsr: false, batteryHdr: false, enabled: true }),
     );
     expect($(root, 'powerStatus').textContent).toContain('On battery: extension off');
   });

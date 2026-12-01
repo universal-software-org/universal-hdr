@@ -51,12 +51,17 @@ describe('applyPower', () => {
   it('each battery switch turns its part off, and never turns on what is off', () => {
     expect(applyPower({ ...s, batteryVsr: false }, 'battery').vsr).toBe(false);
     expect(applyPower({ ...s, batteryHdr: false }, 'battery').hdr).toBe(false);
-    expect(applyPower({ ...s, batteryEnabled: false }, 'battery').enabled).toBe(false);
     expect(applyPower({ ...s, vsr: false, hdr: false, enabled: false }, 'battery')).toMatchObject({
       vsr: false,
       hdr: false,
       enabled: false,
     });
+  });
+  it('with HDR and the upscaler both off nothing runs, plugged in or on battery', () => {
+    expect(applyPower({ ...s, batteryVsr: false, batteryHdr: false }, 'battery').enabled).toBe(false);
+    expect(applyPower({ ...s, batteryVsr: false, batteryHdr: false }, 'plugged').enabled).toBe(true);
+    expect(applyPower({ ...s, hdr: false, vsr: false }, 'plugged').enabled).toBe(false);
+    expect(applyPower({ ...s, hdr: false }, 'plugged').enabled).toBe(true);
   });
   it('upscaling is off on battery with the default settings', () => {
     expect(applyPower(DEFAULTS, 'battery').vsr).toBe(false);
@@ -128,7 +133,7 @@ describe("the content script's power and Auto state", () => {
 
   describe('the battery settings', () => {
     it('apply to the effective settings, and follow a plug or unplug', () => {
-      setStoredSettings({ preset: 'high', batteryVsr: true, batteryEnabled: false });
+      setStoredSettings({ preset: 'high', batteryVsr: false, batteryHdr: false });
       expect(state.settings).toMatchObject({ preset: 'low', enabled: false });
       expect(setBatteryPower('plugged')).toBe(true);
       expect(state.settings).toMatchObject({ preset: 'high', enabled: true });

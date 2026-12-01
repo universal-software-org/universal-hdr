@@ -51,7 +51,6 @@ const SETTING_DEFS = {
   powerSource: { default: 'auto', choices: POWER_SOURCES },
   batteryVsr: { default: false },
   batteryHdr: { default: true },
-  batteryEnabled: { default: true },
 } satisfies { [K in Scalar]: SettingDef<Settings[K]> };
 
 /** The settings a monitor profile can override. */
@@ -116,6 +115,11 @@ export function mergeSettings(raw: unknown): Settings {
     if (k === 'disabledSites' || k === 'profiles') continue;
     const v = validValue(k, stored[k]);
     if (v !== undefined) fields[k] = v;
+  }
+  // Older versions had a separate Run on battery switch (batteryEnabled); off, it reads as both battery switches off, which does the same.
+  if ((stored as { batteryEnabled?: unknown }).batteryEnabled === false) {
+    s.batteryHdr = false;
+    s.batteryVsr = false;
   }
   if (Array.isArray(stored.disabledSites)) s.disabledSites = stored.disabledSites.filter((h) => typeof h === 'string');
   s.profiles = validProfiles(stored.profiles);

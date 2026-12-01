@@ -43,14 +43,14 @@ const PRESET_NOTES: Record<string, string> = {
   max: 'The largest network (about 12,000 weights, seven passes): 2.8 times the work of High for roughly 0.15 dB more at 1.4x. Auto never picks it, and it may stutter on weaker GPUs.',
 };
 const POWER_NOTES: Record<string, string> = {
-  auto: 'Detected for you: from the companion app if it is connected, otherwise from the browser. On battery the battery options apply (Run on battery below, and the ones in the HDR and Super Resolution sections).',
+  auto: 'Detected for you: from the companion app if it is connected, otherwise from the browser. On battery the battery options in the HDR and Super Resolution sections apply.',
   // the same in builds without the companion app (see companionOffered)
   autoNoApp:
-    'Detected for you by the browser. On battery the battery options apply (Run on battery below, and the ones in the HDR and Super Resolution sections).',
+    'Detected for you by the browser. On battery the battery options in the HDR and Super Resolution sections apply.',
   plugged: 'Always treated as plugged in: the battery options are not used.',
   battery: 'Always treated as on battery: the battery options apply.',
 };
-const BATTERY_CHECKS = ['batteryVsr', 'batteryHdr', 'batteryEnabled'] as const;
+const BATTERY_CHECKS = ['batteryVsr', 'batteryHdr'] as const;
 const COMPANION_TEXT: Record<CompanionStatus, string> = {
   off: 'off',
   connecting: 'connecting...',
@@ -431,7 +431,6 @@ function Popup({ loaded }: { loaded: Loaded }) {
       vsr: !!getValue('vsr'),
       batteryVsr: settings.batteryVsr,
       batteryHdr: settings.batteryHdr,
-      batteryEnabled: settings.batteryEnabled,
     },
     sliders: Object.fromEntries(
       SLIDER_IDS.map((id) => [id, id === 'peakNits' || id === 'paperWhite' ? effective(id) : getValue(id)]),

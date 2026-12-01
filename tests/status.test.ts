@@ -227,6 +227,14 @@ describe('statusBlocks', () => {
       show([frame({ hdrAvailable: true, overlays: [] }), frame({ hdrAvailable: false })]);
       expect(find('HDR output')?.value).toBe('inactive (SDR clamp)');
     });
+    it('HDR output is off while the effective HDR switch is off (its own switch, or its battery switch on battery)', () => {
+      show([frame({ overlays: [overlay({ hdrOn: false })] })]);
+      expect(find('HDR output')).toEqual({ key: 'HDR output', value: 'off (HDR switched off)', cls: 'warn' });
+    });
+    it('HDR output stays active while one overlay of the tab runs it', () => {
+      show([frame({ overlays: [overlay({ hdrOn: false })] }), frame()]);
+      expect(find('HDR output')?.value).toBe('active');
+    });
   });
 
   describe('State line', () => {
@@ -416,6 +424,10 @@ describe('describePagePower', () => {
       key: 'On battery',
       value: 'upscaler Low (EASU), HDR off',
     });
-    expect(on({ batteryEnabled: false }).at(-1)).toEqual({ key: 'On battery', value: 'extension off', cls: 'warn' });
+    expect(on({ batteryHdr: false, batteryVsr: false }).at(-1)).toEqual({
+      key: 'On battery',
+      value: 'extension off',
+      cls: 'warn',
+    });
   });
 });

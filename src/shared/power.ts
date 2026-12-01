@@ -32,16 +32,16 @@ export const onBattery = (state: PowerState): boolean => state !== 'plugged';
  */
 export const BATTERY_PRESET = 'low' as const satisfies Settings['preset'];
 
-/** The settings in effect for a power state: on battery the battery switches can turn parts off, and the upscaler is plain EASU. */
+/**
+ * The settings in effect for a power state: on battery the battery switches can turn parts off, and the upscaler is plain EASU. With HDR and
+ * the upscaler both off, nothing is left worth a GPU pass, so the extension is off (on battery, turning both battery switches off means
+ * "do not run on battery").
+ */
 export function applyPower(s: Settings, state: PowerState): Settings {
-  if (!onBattery(state)) return s;
-  return {
-    ...s,
-    preset: BATTERY_PRESET,
-    vsr: s.vsr && s.batteryVsr,
-    hdr: s.hdr && s.batteryHdr,
-    enabled: s.enabled && s.batteryEnabled,
-  };
+  const out = onBattery(state)
+    ? { ...s, preset: BATTERY_PRESET, vsr: s.vsr && s.batteryVsr, hdr: s.hdr && s.batteryHdr }
+    : s;
+  return out.enabled && !out.hdr && !out.vsr ? { ...out, enabled: false } : out;
 }
 
 /** The companion app's AC flag as a power state (null: no report). */

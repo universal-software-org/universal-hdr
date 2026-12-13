@@ -140,8 +140,14 @@ async function load(): Promise<Loaded> {
   } catch {
     /* not a URL */
   }
-  const has = (permission: chrome.runtime.ManifestPermission) =>
-    chrome.permissions.contains({ permissions: [permission] }).catch(() => false);
+  // async, so that Firefox's synchronous throw for a permission it does not know (system.display) counts as "not granted" too
+  const has = async (permission: chrome.runtime.ManifestPermission): Promise<boolean> => {
+    try {
+      return await chrome.permissions.contains({ permissions: [permission] });
+    } catch {
+      return false;
+    }
+  };
   return {
     settings: mergeSettings(stored[SETTINGS_KEY]),
     remembered: parseRememberedDisplays(stored[REMEMBERED_DISPLAYS_KEY]),

@@ -235,6 +235,17 @@ describe('popup app', () => {
     expect(root.querySelector<HTMLOptionElement>('#peakPreset option[value="auto"]')!.hidden).toBe(false);
   });
 
+  it('opens in Firefox, which throws on a permission name it does not know', async () => {
+    sideload = false;
+    // Firefox checks the arguments before the call: an unknown name is a synchronous throw, not a rejected promise
+    vi.mocked(chrome.permissions.contains).mockImplementation(((p: { permissions: string[] }) => {
+      if (p.permissions.includes('system.display')) throw new Error('Type error for parameter permissions');
+      return Promise.resolve(false);
+    }) as never);
+    const root = await mount();
+    expect($(root, 'aboutVersion').textContent).toBe('v1.2.3');
+  });
+
   it('a Disconnect the browser refuses keeps the link', async () => {
     const root = await mount();
     await vi.waitFor(() => expect($(root, 'companionStatus').textContent).toBe('not installed'));

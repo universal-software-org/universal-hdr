@@ -8,3 +8,5 @@ __pycache__/
 coverage/
 test-results
 playwright-report
+formal/lean/.lake/
+_apalache-out/

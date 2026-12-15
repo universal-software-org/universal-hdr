@@ -2,6 +2,7 @@
 
 Not part of `npm run check` or CI, so run them by hand after changing the code they model.
 
+- [SPEC.md](SPEC.md): what each check promises, in plain words (draft, awaiting review).
 - `claim.qnt`: a [Quint](https://quint.sh/) model of how two installed copies share a page's videos (`src/content/claim.ts`).
 - `overlay.qnt`: a Quint model of the overlays and the GPU device they share (`overlay.ts`, `gpu.ts`): device loss, teardown during startup, the idle release.
 - `lean/ToneCurve.lean`: a Lean 4 + Mathlib proof that the HDR highlight curve never dips, over real numbers (not GPU floats).

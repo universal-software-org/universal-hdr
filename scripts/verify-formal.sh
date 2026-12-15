@@ -12,8 +12,10 @@ for m in claim overlay; do
   if $Q verify "formal/$m.qnt" --backend=tlc --invariant=safety >/dev/null 2>&1; then echo "$m: safety holds"
   else echo "$m: SAFETY VIOLATED (run the verify command by hand for the counterexample)"; fail=1; fi
 done
-# This one is expected to be violated: if it is not, the model lost the orphaned-copy window it documents.
-if $Q verify formal/claim.qnt --backend=tlc --invariant=noDoubleOverlay >/dev/null 2>&1; then
-  echo "claim: noDoubleOverlay unexpectedly holds"; fail=1
-else echo "claim: noDoubleOverlay violated, as expected"; fi
+# This one is expected to be violated: if it holds, the model lost the orphaned-copy window it documents. Anything else (a crash, a
+# missing Java, a typo in the name) is an error, not an expected violation.
+res=$($Q verify formal/claim.qnt --backend=tlc --invariant=noDoubleOverlay 2>&1 || true)
+if grep -q '^\[violation\]' <<<"$res"; then echo "claim: noDoubleOverlay violated, as expected"
+elif grep -q '^\[ok\]' <<<"$res"; then echo "claim: noDoubleOverlay unexpectedly holds"; fail=1
+else echo "claim: noDoubleOverlay check did not run:"; tail -5 <<<"$res"; fail=1; fi
 exit "${fail:-0}"

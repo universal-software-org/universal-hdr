@@ -169,6 +169,19 @@ describe('getGPU', () => {
     expect(gpu.gpuStatus.error).toBeNull();
   });
 
+  it('destroys the device when the setup fails after it was handed out', async () => {
+    const { gpu } = await load();
+    fd.failNext.pipeline = new Error('no pipeline');
+    await expect(gpu.getGPU()).rejects.toThrow('no pipeline');
+    expect(fd.device.destroy).toHaveBeenCalledOnce();
+    fd.compileMessages = [{ type: 'error', message: 'bad', lineNum: 1, linePos: 1 }];
+    const first = fd;
+    fd = fakeDevice();
+    fd.compileMessages = first.compileMessages;
+    await expect(gpu.getGPU()).rejects.toThrow('WGSL compile error');
+    expect(fd.device.destroy).toHaveBeenCalledOnce();
+  });
+
   it('turns WGSL compile errors into one message', async () => {
     fd.compileMessages = [
       { type: 'warning', message: 'unused', lineNum: 1, linePos: 1 },

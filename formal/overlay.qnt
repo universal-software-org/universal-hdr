@@ -64,16 +64,17 @@ module overlay {
     lostOnce' = lostOnce, visible' = visible, hidden' = hidden, inFlight' = inFlight,
   }
 
-  // createGPU() returns: getGPU() keeps the device or rejects, and the overlays waiting for it go on.
-  action finish(d) = {
-    val ok = not(stale.contains(d)) and not(lost.contains(d))
+  // createGPU() returns, or throws after the device was handed out (works = false: the WGSL does not compile, a pipeline fails):
+  // getGPU() keeps the device or rejects (and destroys it), and the overlays waiting for it go on.
+  action finish(d, works) = {
+    val ok = works and not(stale.contains(d)) and not(lost.contains(d))
     val waiting = OVERLAYS.filter(o => live(o) and waits.get(o) == d)
     all {
       creating.contains(d),
       creating' = creating.exclude(Set(d)),
       gpu' = if (ok) d else gpu,
       promise' = if (stale.contains(d)) promise else 0,
-      freed' = if (stale.contains(d)) freed.union(Set(d)) else freed,
+      freed' = if (ok) freed else freed.union(Set(d)),
       phase' = OVERLAYS.mapBy(o =>
         if (waiting.contains(o)) (if (ok) "running" else "destroyed") else phase.get(o)),
       res' = OVERLAYS.mapBy(o => if (waiting.contains(o)) (if (ok) d else 0) else res.get(o)),
@@ -174,9 +175,10 @@ module overlay {
   action step = {
     nondet o = OVERLAYS.oneOf()
     nondet d = 1.to(MAX_DEVICES).oneOf()
+    nondet works = Set(true, false).oneOf()
     any {
       start(o),
-      finish(d),
+      finish(d, works),
       lose(d),
       destroy(o),
       release,

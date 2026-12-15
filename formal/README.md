@@ -13,7 +13,7 @@ Quint needs Node; `verify` also needs Java 17 or newer. `scripts/verify-formal.s
     npx @informalsystems/quint@0.35.0 typecheck formal/claim.qnt
     npx @informalsystems/quint@0.35.0 verify formal/claim.qnt --backend=tlc --invariant=safety   # every state, about a second
     npx @informalsystems/quint@0.35.0 verify formal/overlay.qnt --backend=tlc --invariant=safety
-    npx @informalsystems/quint@0.35.0 run formal/claim.qnt --invariant=noDoubleOverlay   # expected to find a violation
+    npx @informalsystems/quint@0.35.0 verify formal/claim.qnt --backend=tlc --invariant=noDoubleOverlay   # expected to find a violation
 
 Lean needs [elan](https://github.com/leanprover/elan):
 

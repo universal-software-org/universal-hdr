@@ -96,6 +96,16 @@ async function createGPU(): Promise<GpuState> {
 
   const wantTiming = timingRequested() && adapter.features.has('timestamp-query');
   const device = await adapter.requestDevice(wantTiming ? { requiredFeatures: ['timestamp-query'] } : undefined);
+  try {
+    return await buildGPU(adapter, device, wantTiming);
+  } catch (err) {
+    device.destroy(); // nothing else holds it yet, and nothing would ever destroy it
+    throw err;
+  }
+}
+
+/** The shader module, layouts and pipelines on a device that createGPU has just been handed. */
+async function buildGPU(adapter: GPUAdapter, device: GPUDevice, wantTiming: boolean): Promise<GpuState> {
   // Watched from the start: building the pipelines can succeed on a device that is already lost.
   void device.lost.then((lostInfo) => {
     lostDevices.add(device);

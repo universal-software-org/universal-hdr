@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 
 const wgsl = readFileSync(new URL('../shared/shaders.wgsl', import.meta.url), 'utf8');
@@ -45,13 +46,30 @@ describe('HDR highlight curve', () => {
   it('the mid-range expansion does not depend on the headroom', () => {
     expect(highlightLuma(0.5, 4.7, 1)).toBeCloseTo(highlightLuma(0.5, 3.9, 1), 1);
   });
-  it('is monotonic and strength 0 is the identity', () => {
-    let prev = -1;
-    for (let i = 0; i <= 100; i++) {
-      const v = highlightLuma(i / 100, 4, 1);
-      expect(v).toBeGreaterThan(prev);
-      prev = v;
-    }
-    expect(highlightLuma(0.7, 4, 0)).toBeCloseTo(0.7, 12);
+  // fc.double spreads over bit patterns, so nearly every draw is close to 0: these are evenly spread values instead.
+  const range = (min: number, max: number) =>
+    fc.integer({ min: 0, max: 10_000 }).map((i) => min + ((max - min) * i) / 10_000);
+  // Headroom is max(peak / max(SDR white, 80), 1) in the shader: 1 to 4000 / 80. Half the cases sit near 1, where the two
+  // exponents' weights change over.
+  const headrooms = fc.oneof(range(1, 4), range(1, 50));
+  const unit = range(0, 1);
+
+  it('never rises slower than the input, at any headroom and strength', () => {
+    fc.assert(
+      // Neighbouring points: far-apart ones would step over a local dip.
+      fc.property(headrooms, unit, unit, range(0, 0.01), (h, strength, lo, step) => {
+        const hi = Math.min(1, lo + step);
+        expect(highlightLuma(hi, h, strength) - highlightLuma(lo, h, strength)).toBeGreaterThanOrEqual(hi - lo - 1e-9);
+      }),
+    );
+  });
+  it('maps black to black and SDR white to the peak at full strength, and strength 0 is the identity', () => {
+    fc.assert(
+      fc.property(headrooms, unit, unit, (h, strength, y) => {
+        expect(highlightLuma(0, h, strength)).toBe(0);
+        expect(highlightLuma(1, h, 1)).toBeCloseTo(h, 10);
+        expect(highlightLuma(y, h, 0)).toBe(y);
+      }),
+    );
   });
 });

@@ -58,8 +58,8 @@ export interface FakeDevice {
   /** Makes the next create* of this kind throw. */
   failNext: Partial<Record<'buffer' | 'texture' | 'bindGroup' | 'pipeline', Error>>;
   live: () => FakeObject[];
-  /** Pipelines created, by label, with the entry points they use. */
-  pipelines: { label: string; entryPoints: string[] }[];
+  /** Pipelines created, by label, with the entry points they use, their bind-group layout entries and color target count. */
+  pipelines: { label: string; entryPoints: string[]; entries: GPUBindGroupLayoutEntry[]; targets: number }[];
   /** Fires the device's uncapturederror listeners. */
   uncaptured: (message: string) => void;
   /** What getCompilationInfo reports for the next shader modules. */
@@ -100,6 +100,7 @@ export function fakeDevice(): FakeDevice {
     vertex?: GPUProgrammableStage;
     fragment?: GPUProgrammableStage;
     compute?: GPUProgrammableStage;
+    layout?: { layouts: { entries: GPUBindGroupLayoutEntry[] }[] };
   }) => {
     const err = fd.failNext.pipeline;
     if (err) {
@@ -112,7 +113,12 @@ export function fakeDevice(): FakeDevice {
       if (code !== undefined && !hasEntryPoint(code, st.entryPoint ?? ''))
         throw new Error(`${d.label}: no entry point ${st.entryPoint}`);
     }
-    fd.pipelines.push({ label: d.label ?? '', entryPoints: stages.map((st) => st.entryPoint ?? '') });
+    fd.pipelines.push({
+      label: d.label ?? '',
+      entryPoints: stages.map((st) => st.entryPoint ?? ''),
+      entries: (d.layout?.layouts ?? []).flatMap((l) => [...l.entries]),
+      targets: [...((d.fragment as GPUFragmentState | undefined)?.targets ?? [])].length,
+    });
     return { name: d.label };
   };
   const make = (kind: 'buffer' | 'texture', desc: { label?: string; size?: unknown }): FakeObject => {

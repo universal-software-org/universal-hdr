@@ -1,3 +1,4 @@
+import fc from 'fast-check';
 import { describe, expect, it, vi } from 'vitest';
 import { TabBadges } from '../src/background/badge';
 import { BADGE_STYLE, badgeFor, mergeBadges, sameBadge, tierText, type Badge } from '../src/shared/badge';
@@ -164,5 +165,34 @@ describe('TabBadges (background)', () => {
     expect(() => t.report(9, 0, { kind: 'hdr', text: 'LOW' })).not.toThrow();
     const u = new TabBadges({ setBadgeText: vi.fn(), setBadgeBackgroundColor: vi.fn() });
     expect(() => u.report(9, 0, { kind: 'hdr', text: 'LOW' })).not.toThrow();
+  });
+});
+
+describe('mergeBadges, for any reports', () => {
+  const badge = fc.record({
+    kind: fc.constantFrom<Badge['kind']>('hdr', 'sdr', 'bypass', 'off', 'error'),
+    text: fc.constantFrom('LOW', 'LITE', 'MED', 'HIGH', 'MAX', 'OFF', 'ERR', 'HDR'),
+  });
+  const reports = fc.array(fc.option(badge), { maxLength: 6 });
+
+  it('the colour does not depend on the order of the frames, and the badge is one that was reported', () => {
+    fc.assert(
+      fc.property(
+        reports.chain((list) => fc.tuple(fc.constant(list), fc.shuffledSubarray(list, { minLength: list.length }))),
+        ([list, shuffled]) => {
+          const best = mergeBadges(list);
+          expect(mergeBadges(shuffled)?.kind).toBe(best?.kind);
+          if (best) expect(list).toContain(best);
+        },
+      ),
+    );
+  });
+
+  it('merging the overlays of each frame first changes nothing', () => {
+    fc.assert(
+      fc.property(reports, reports, (a, b) => {
+        expect(mergeBadges([mergeBadges(a), mergeBadges(b)])).toBe(mergeBadges([...a, ...b]));
+      }),
+    );
   });
 });

@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 // The overlay's life cycle against a fake WebGPU device (tests/fakegpu.ts): start-up and its refusals, hiding and restoring the video,
 // the passes of a frame, the lazy AI pipelines, device loss and every way an overlay ends. Real rendering is in e2e/render.spec.ts.
+import fc from 'fast-check';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fakeDevice, fakeGpu, pipelineName } from './fakegpu';
 import type { FakeDevice } from './fakegpu';
@@ -814,5 +815,91 @@ describe('settings', () => {
     expect(fd.writes.length).toBeGreaterThan(writes);
     expect(Array.from(fd.writes.at(-1)!.data as Float32Array)).toContain(1500);
     expect(state.settings.peakNits).toBe(1500);
+  });
+});
+
+// Keeps formal/overlay.qnt honest: the real Overlay driven through the model's events in random order, a getGPU() left pending until
+// the sequence grants it, with the model's invariants checked after each.
+describe('any order of device loss, teardown, scrolling and frames', () => {
+  const event = fc.constantFrom(
+    'frame',
+    'frame',
+    'frame',
+    'workDone',
+    'grant',
+    'fail',
+    'lose',
+    'destroy',
+    'offscreen',
+    'onscreen',
+  );
+  const tick = () => new Promise((r) => setImmediate(r)); // a timer would wait a millisecond, thousands of times over
+
+  it('tears down cleanly, never queues more than two frames or draws on a lost device, and never gets stuck', async () => {
+    await fc.assert(
+      fc.asyncProperty(fc.array(event, { maxLength: 30 }), async (events) => {
+        freshGpu();
+        fd.holdWork = true;
+        intersections.length = 0;
+        const waiting: { grant: () => void; fail: () => void }[] = [];
+        gpu.getGPU.mockImplementation(
+          () =>
+            new Promise((resolve, reject) =>
+              waiting.push({ grant: () => resolve(gpu.current), fail: () => reject(new Error('no GPU')) }),
+            ),
+        );
+        const settle = (how: 'grant' | 'fail') => waiting.splice(0).forEach((w) => w[how]());
+        const lost: { device: FakeDevice; frames: number }[] = [];
+        const v = makeVideo();
+        const ov = new Overlay(v);
+        overlays.add(ov);
+        overlayByVideo.set(v, ov);
+        void ov.start();
+        let unfinished = 0;
+
+        for (const e of events) {
+          const before = fd.frames.length;
+          if (e === 'frame') v.frame();
+          else if (e === 'workDone') {
+            fd.finishWork();
+            unfinished = 0;
+          } else if (e === 'grant' || e === 'fail') settle(e);
+          else if (e === 'lose') {
+            lost.push({ device: fd, frames: fd.frames.length });
+            freshGpu();
+            fd.holdWork = true;
+            unfinished = 0;
+            if (overlays.has(ov)) ov.onDeviceLost();
+          } else if (e === 'destroy') ov.destroy('test', false);
+          else intersections.at(-1)?.([{ isIntersecting: e === 'onscreen' }]);
+          await tick();
+
+          if (e !== 'lose') unfinished += fd.frames.length - before;
+          else unfinished = fd.frames.length;
+          expect(unfinished).toBeLessThanOrEqual(2);
+          for (const l of lost) expect(l.device.frames).toHaveLength(l.frames);
+          if (ov.destroyed) {
+            expect(v.style.getPropertyValue('opacity')).toBe('');
+            expect(ov.canvas.isConnected).toBe(false);
+            expect(overlays.has(ov)).toBe(false);
+          }
+        }
+
+        settle('grant');
+        await tick();
+        fd.finishWork();
+        await tick();
+        intersections.at(-1)?.([{ isIntersecting: true }]);
+        await tick();
+        const before = fd.frames.length;
+        v.frame();
+        if (ov.destroyed) expect(fd.frames).toHaveLength(before);
+        else expect(fd.frames.length).toBeGreaterThan(before);
+
+        ov.destroy('next run', false);
+        document.body.innerHTML = '';
+      }),
+      { numRuns: 300 },
+    );
   });
 });

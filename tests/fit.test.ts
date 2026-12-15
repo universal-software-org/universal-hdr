@@ -1,3 +1,4 @@
+import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { emptyLayout, fitLayout } from '../src/content/fit';
 import type { FitInput } from '../src/content/fit';
@@ -62,5 +63,54 @@ describe('fitLayout', () => {
 
   it('a calc() position is centered', () => {
     expect(fit(640, 480, { fit: 'contain', position: 'calc(10% + 5px) 0%' }).x).toBe(240);
+  });
+});
+
+describe('fitLayout, for any canvas, video and CSS', () => {
+  const size = fc.integer({ min: 1, max: 8000 });
+  const token = fc.oneof(
+    fc.constantFrom('left', 'right', 'top', 'bottom', 'center', 'bogus'),
+    fc.integer({ min: -200, max: 300 }).map((n) => `${n}%`),
+    fc.integer({ min: -5000, max: 5000 }).map((n) => `${n}px`),
+  );
+  const input = fc.record({
+    bw: size,
+    bh: size,
+    vw: size,
+    vh: size,
+    cssW: size,
+    cssH: size,
+    fit: fc.constantFrom('fill', 'contain', 'cover', 'none', 'scale-down'),
+    position: fc.tuple(token, token).map((t) => t.join(' ')),
+  });
+
+  it('draws whole pixels inside the canvas and shows a part of the source, or nothing', () => {
+    fc.assert(
+      fc.property(input, (i) => {
+        const L = fitLayout(i, blank());
+        if (L.w === 0) {
+          expect(L).toEqual(EMPTY);
+          return;
+        }
+        expect([L.x, L.y, L.w, L.h].every(Number.isInteger)).toBe(true);
+        expect(L.x >= 0 && L.y >= 0 && L.w > 0 && L.h > 0 && L.x + L.w <= i.bw && L.y + L.h <= i.bh).toBe(true);
+        expect(0 <= L.u0 && L.u0 <= L.u1 && L.u1 <= 1 && 0 <= L.v0 && L.v0 <= L.v1 && L.v1 <= 1).toBe(true);
+      }),
+      { numRuns: 2000 },
+    );
+  });
+
+  it('contain and cover keep the aspect ratio, to the pixel', () => {
+    fc.assert(
+      fc.property(input, fc.constantFrom('contain', 'cover'), (i, mode) => {
+        const L = fitLayout({ ...i, fit: mode }, blank());
+        if (L.w === 0) return;
+        const s = (mode === 'contain' ? Math.min : Math.max)(i.bw / i.vw, i.bh / i.vh);
+        // the source part shown, at the one scale of both axes, is the rectangle drawn (rounding moves each edge by half a pixel)
+        expect(Math.abs((L.u1 - L.u0) * i.vw * s - L.w)).toBeLessThanOrEqual(1 + 1e-6);
+        expect(Math.abs((L.v1 - L.v0) * i.vh * s - L.h)).toBeLessThanOrEqual(1 + 1e-6);
+      }),
+      { numRuns: 2000 },
+    );
   });
 });

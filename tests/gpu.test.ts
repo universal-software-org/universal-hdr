@@ -261,7 +261,7 @@ describe('ensureAi and createAiGpu', () => {
     expect(g).not.toBe(lost);
     fd.pipelines.length = 0;
     await Promise.all([gpu.ensureMicro(g, MICRO_MODEL), gpu.ensureMicro(g, MICRO_MODEL)]);
-    expect(fd.pipelines).toEqual([
+    expect(fd.pipelines).toMatchObject([
       { label: 'uhdr-micro', entryPoints: ['vs_main', `fs_easu_micro_${MICRO_MODEL.hid}`] },
     ]);
     expect(g.micro.get(MICRO_MODEL.hid)).toBeTruthy();

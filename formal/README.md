@@ -8,7 +8,7 @@ Not part of `npm run check` or CI, so run them by hand after changing the code t
 
 ## Running them
 
-Quint needs Node; `verify` also needs Java 17 or newer.
+Quint needs Node; `verify` also needs Java 17 or newer. `scripts/verify-formal.sh` runs both models in about 40 s; the `verify-formal-models` skill (`.claude/skills`) says when and how.
 
     npx @informalsystems/quint@0.35.0 typecheck formal/claim.qnt
     npx @informalsystems/quint@0.35.0 verify formal/claim.qnt --backend=tlc --invariant=safety   # every state, about a second

@@ -191,9 +191,9 @@ export function isProfileActive(s: Settings, display: DisplayRef | null): boolea
   return activeValues(currentProfile(s, display)) !== null;
 }
 
-/** Effective value as the content script would resolve it ('enabled' is always global). */
+/** Effective value as the content script would resolve it (a profile only overrides PROFILE_KEYS; the rest are global). */
 export function getValue<K extends keyof Settings>(s: Settings, display: DisplayRef | null, key: K): Settings[K] {
-  if (key !== 'enabled' && isProfileActive(s, display)) {
+  if ((PROFILE_KEYS as readonly string[]).includes(key) && isProfileActive(s, display)) {
     const raw = (currentProfile(s, display)?.values as Record<string, unknown> | undefined)?.[key];
     const v = validValue(key, raw); // as the content script reads it (validProfileValues)
     if (v !== undefined) return v as Settings[K]; // profile values are keyed by the same names

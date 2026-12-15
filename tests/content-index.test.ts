@@ -83,6 +83,26 @@ afterEach(() => {
 });
 
 describe('startContent', () => {
+  it('keeps the companion report when the remembered displays load after it', async () => {
+    let finishLoad!: () => void;
+    const get = chrome.storage.local.get;
+    chrome.storage.local.get = (key, cb) => {
+      if (key === 'uhdr-companion-displays') finishLoad = () => cb({ [key]: [{ name: 'old' }] });
+      else get(key, cb);
+    };
+    const live = [{ name: 'live' }];
+    chrome.runtime.sendMessage.mockImplementation((msg, cb) => {
+      if (msg.type === 'uhdr-get-companion') cb?.({ type: 'uhdr-companion', state: { ac: true, displays: live } });
+    });
+    vi.stubGlobal('navigator', { userAgent: navigator.userAgent });
+    const { startContent } = await import('../src/content/index');
+    const { state } = await import('../src/content/state');
+    startContent();
+    finishLoad();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(state.rememberedDisplays).toEqual(live);
+  });
+
   it('loads the stored settings and the display, and publishes the status function', async () => {
     const state = await start(true);
     expect(state.settings.hdr).toBe(false);

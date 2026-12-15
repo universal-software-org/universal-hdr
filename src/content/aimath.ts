@@ -57,6 +57,13 @@ export const pixelRate = (srcW: number, srcH: number, fps: number): number =>
   (srcW * srcH * (fps > 0 ? fps : 30)) / 1e6;
 
 /**
+ * Whether a visible source of vw x vh pixels is shown more than AI_MIN_SCALE times its size in both directions. The preset rule and
+ * `aiWanted` both ask here: multiplying and dividing round differently right at the threshold.
+ */
+const scaledUpEnough = (dstW: number, dstH: number, vw: number, vh: number): boolean =>
+  dstW > AI_MIN_SCALE * vw && dstH > AI_MIN_SCALE * vh;
+
+/**
  * What the preset setting means right now. Fixed presets are fixed ('lite' / 'medium' / 'high' / 'max' still only run when the picture is scaled up by more than
  * AI_MIN_SCALE, see `aiWanted`; 'low' is plain EASU). 'auto' is plain EASU unless upscaling clearly, then `pickTier` (autotable.ts) chooses the tier with the best
  * dB per watt that the power state allows (never Max); an integrated GPU gets the battery limits even when plugged in.
@@ -69,8 +76,8 @@ export function resolvePreset(preset: Preset | string, i: PresetInputs): Resolve
   const vh = i.srcH * (i.cropV ?? 1);
   if (!(vw > 0 && vh > 0)) return LOW('no video size yet');
   if (!i.vsr) return LOW('upscaling is off');
+  if (!scaledUpEnough(i.dstW, i.dstH, vw, vh)) return LOW('not upscaled enough');
   const scale = Math.min(i.dstW / vw, i.dstH / vh);
-  if (!(scale > AI_MIN_SCALE)) return LOW('not upscaled enough');
   const mps = pixelRate(i.srcW, i.srcH, i.fps);
   const igpu = i.power === 'plugged' && i.integratedGpu === true;
   const { row } = pickTier(AUTO_TIERS, {
@@ -111,5 +118,5 @@ export function aiWanted(
   if ((upscaler !== 'ai' && upscaler !== 'micro') || !vsr) return false;
   const vw = srcW * cropU;
   const vh = srcH * cropV;
-  return vw > 0 && vh > 0 && dstW > AI_MIN_SCALE * vw && dstH > AI_MIN_SCALE * vh;
+  return vw > 0 && vh > 0 && scaledUpEnough(dstW, dstH, vw, vh);
 }

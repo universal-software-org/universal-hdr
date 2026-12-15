@@ -245,8 +245,11 @@ export function getGPU(): Promise<GpuState> {
       gpuErrorMsg = null;
       return g;
     } catch (err) {
-      gpuPromise = null; // the next call tries again
-      gpuErrorMsg = errMessage(err);
+      // A setup that was released meanwhile leaves alone what a newer one has put there.
+      if (gen === generation) {
+        gpuPromise = null; // the next call tries again
+        gpuErrorMsg = errMessage(err);
+      }
       throw err;
     }
   })();

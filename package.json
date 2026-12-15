@@ -32,6 +32,7 @@
     "@vitest/coverage-v8": "^5.0.5",
     "@webgpu/types": "^0.1.74",
     "esbuild": "^0.28.2",
+    "fast-check": "^4.11.0",
     "happy-dom": "^21.0.3",
     "oxlint": "^1.89.0",
     "oxlint-tsgolint": "^7.0.2005",

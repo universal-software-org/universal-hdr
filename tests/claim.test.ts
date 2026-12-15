@@ -55,3 +55,10 @@ it('takes over a video claimed by a copy that never answers', () => {
   expect(claimVideo(video)).toBe(true);
   expect(video.getAttribute(OWNER_ATTR)).toBe(COPY_ID);
 });
+
+it('leaves no alive marker on the page after asking', () => {
+  otherCopy('other2', () => true);
+  video.setAttribute(OWNER_ATTR, 'other2');
+  expect(claimVideo(video)).toBe(false);
+  expect(document.documentElement.getAttributeNames().filter((n) => n.startsWith('data-uhdr-alive-'))).toEqual([]);
+});

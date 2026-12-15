@@ -32,7 +32,8 @@ export function isLive(id: string): boolean {
   el.removeAttribute(ALIVE_PREFIX + id);
   window.dispatchEvent(new Event(PING_EVENT)); // listeners of every world run before this returns
   const answered = el.hasAttribute(ALIVE_PREFIX + id);
-  el.removeAttribute(ALIVE_PREFIX + id);
+  // Every live copy answered, this one too: take all the answers off the page again.
+  for (const name of el.getAttributeNames()) if (name.startsWith(ALIVE_PREFIX)) el.removeAttribute(name);
   return answered;
 }
 

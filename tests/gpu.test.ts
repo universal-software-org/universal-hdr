@@ -83,6 +83,24 @@ describe('releaseGPU', () => {
     expect(gpu.holdsGPU()).toBe(true);
   });
 
+  it('a setup made stale by a release leaves the newer one in place', async () => {
+    const { gpu } = await load();
+    const stale = gpu.getGPU();
+    gpu.releaseGPU();
+    let grant!: () => void; // the newer setup waits for its device until the stale one has failed
+    adapter!.requestDevice
+      .mockReturnValueOnce(Promise.resolve(fd.device)) // the stale setup's
+      .mockReturnValueOnce(new Promise((r) => (grant = () => r(fd.device))));
+    const current = gpu.getGPU();
+    await expect(stale).rejects.toThrow('GPU released during setup');
+    const again = gpu.getGPU();
+    expect(again).toBe(current); // not a third setup, whose device nothing would ever destroy
+    await vi.waitFor(() => expect(grant).toBeDefined());
+    grant();
+    await again;
+    expect(gpu.gpuStatus.error).toBeNull();
+  });
+
   it('a device still being set up when released is destroyed, not kept', async () => {
     const { gpu } = await load();
     const pending = gpu.getGPU();

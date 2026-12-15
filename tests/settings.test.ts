@@ -1,7 +1,10 @@
+import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import {
   DEFAULTS,
   RANGES,
+  POWER_SOURCES,
+  PRESETS,
   PROFILE_KEYS,
   SETTINGS_KEY,
   currentProfile,
@@ -430,5 +433,68 @@ describe('listProfiles / deleteProfile', () => {
     expect(listProfiles(s).map((e) => e[0])).toEqual(['2', '10']);
     deleteProfile(s, '2');
     expect(listProfiles(s).map((e) => e[0])).toEqual(['10']);
+  });
+});
+
+describe('mergeSettings, for anything that could be in storage', () => {
+  // Arbitrary JSON, mostly under the real keys so that the values get past the key lookup.
+  const keys = [...Object.keys(DEFAULTS), 'batteryEnabled'];
+  const value = fc.oneof(fc.jsonValue(), fc.boolean(), fc.integer({ min: -10_000, max: 10_000 }));
+  const stored: fc.Arbitrary<unknown> = fc.oneof(
+    fc.jsonValue(),
+    fc.dictionary(fc.constantFrom(...keys), value, { maxKeys: keys.length }),
+  );
+
+  it('returns every setting and no other, each of its own type and inside its range', () => {
+    fc.assert(
+      fc.property(stored, (raw) => {
+        const s = mergeSettings(raw);
+        expect(Object.keys(s).sort()).toEqual(Object.keys(DEFAULTS).sort());
+        for (const [k, def] of Object.entries(DEFAULTS)) expect(typeof s[k as keyof Settings], k).toBe(typeof def);
+        for (const [k, { min, max }] of Object.entries(RANGES)) {
+          const v = s[k as keyof Settings] as number;
+          expect(v >= min && v <= max, `${k} = ${v}`).toBe(true);
+        }
+        expect(PRESETS).toContain(s.preset);
+        expect(POWER_SOURCES).toContain(s.powerSource);
+        expect(s.disabledSites.every((h) => typeof h === 'string')).toBe(true);
+        expect(Object.values(s.profiles).every((p) => typeof p.name === 'string')).toBe(true);
+      }),
+      { numRuns: 1000 },
+    );
+  });
+
+  it('changes nothing the second time, and nothing on its way through storage', () => {
+    fc.assert(
+      fc.property(stored, (raw) => {
+        const once = mergeSettings(raw);
+        expect(mergeSettings(JSON.parse(JSON.stringify(once)))).toStrictEqual(once);
+      }),
+      { numRuns: 1000 },
+    );
+  });
+});
+
+describe('popup and content script, for any stored profile', () => {
+  const keys = Object.keys(DEFAULTS).filter((k) => k !== 'disabledSites' && k !== 'profiles');
+  const value = fc.oneof(
+    fc.boolean(),
+    fc.integer({ min: -10_000, max: 10_000 }),
+    fc.constantFrom(...PRESETS),
+    fc.jsonValue(),
+  );
+  const values = fc.dictionary(fc.constantFrom(...keys), value, { maxKeys: keys.length });
+  const profile = fc.record({ name: fc.string(), enabled: fc.boolean(), values });
+
+  it('read the same value of every setting', () => {
+    fc.assert(
+      fc.property(values, profile, fc.boolean(), (global, p, onThatDisplay) => {
+        const s = mergeSettings({ ...global, profiles: { '1': p } });
+        const display = { id: onThatDisplay ? '1' : '2', name: 'monitor' };
+        const content = resolveSettings(s, display.id).settings;
+        for (const k of keys as (keyof Settings)[]) expect(getValue(s, display, k), k).toBe(content[k]);
+      }),
+      { numRuns: 1000, examples: [[{}, { name: '', enabled: true, values: { batteryHdr: false } }, true]] },
+    );
   });
 });

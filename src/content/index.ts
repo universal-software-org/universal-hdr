@@ -163,14 +163,14 @@ const TOP_HOST_WAIT_MS = 1000;
 async function boot(): Promise<void> {
   // The listeners come first, so a change made while the stored values load is not missed (and wins over what the load read).
   let settingsChanged = false;
-  let rememberedChanged = false; // removed (a disconnect)
+  // Replaced by a companion report or a disconnect while the stored list loads: either is newer than what the load read.
+  const rememberedBefore = state.rememberedDisplays;
   try {
     chrome.storage.onChanged.addListener((changes, area) => {
       if (stopped || area !== 'local') return;
       // Disconnect removes the remembered displays: stop using this page's copy of them.
       const remembered = changes[REMEMBERED_DISPLAYS_KEY];
       if (remembered && remembered.newValue === undefined) {
-        rememberedChanged = true;
         forgetRememberedDisplays();
         applyAllSettings();
       }
@@ -240,7 +240,7 @@ async function boot(): Promise<void> {
   }
 
   const remembered = await loadRememberedDisplays();
-  if (!rememberedChanged) state.rememberedDisplays = remembered;
+  if (state.rememberedDisplays === rememberedBefore) state.rememberedDisplays = remembered;
   const stored = await loadSettings();
   if (!settingsChanged) setStoredSettings(stored);
   else recomputeSettings(); // the change's settings, now with the remembered displays (Auto peak)

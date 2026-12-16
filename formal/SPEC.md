@@ -1,6 +1,6 @@
 # What the formal checks promise
 
-Status: **draft, not yet reviewed or locked by the repo owner.** The models in this folder were written from the code, so until someone confirms these rules are the intended ones, a green check only means "the code does what the model says".
+Status: **locked** (approved by the repo owner on 2026-12-15; locked files: `claim.qnt`, `overlay.qnt`, `lean/ToneCurve.lean`, this file). A failing check is reported as a finding with its counterexample. Do not edit a locked file to make a check pass. Changing a rule needs the owner's approval first, recorded in the commit message.
 
 Each rule: the promise in one sentence, the harm if it breaks, and where it is checked. How to run the checks: [README.md](README.md), the agent workflow: `.claude/skills/verify-formal-models/SKILL.md`.
 
@@ -45,6 +45,8 @@ All overlays on a page share one GPU device. It is set up once, lost when the dr
 
 **Not covered:** shadow gamma, the division by `max(y, 1e-5)`, how headroom and strength arise from the settings, Oklab, gamut fitting and the 3D LUT, and GPU float rounding. `tests/shader-numbers.test.ts` pins the shader text and checks the arithmetic in f32 for all 256 gray codes.
 
-## To lock these
+## Changing a locked spec
 
-Read the rules above, say which are wrong or missing, and which of the "not covered" items should become rules. Once you approve, the specs are marked locked: a failing check is then reported as a finding, and the spec is not edited to make it pass.
+- Code changed on purpose, so a model must follow it: ask the owner, update `SPEC.md` and the model together, and show the affected invariants still fail on a broken variant.
+- A check fails on the current code: that is a finding. Report the counterexample in the code's terms; fix the code, or ask the owner whether the rule should change.
+- Check lock state: `python3 ~/.claude/skills/spec-guardrail/scripts/check_spec.py formal/claim.qnt formal/overlay.qnt formal/lean/ToneCurve.lean --locked formal/claim.qnt --locked formal/overlay.qnt --locked formal/lean/ToneCurve.lean --locked formal/SPEC.md` (fails on uncommitted edits to them).

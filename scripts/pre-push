@@ -1,0 +1,9 @@
+#!/bin/sh
+# Link once: ln -s ../../scripts/pre-push .git/hooks/pre-push
+# Refuses a push whose formal/ files hold a proof bypass (sorry, admit, Admitted, axiom, assume): the spec-guardrail check.
+# The model check itself (scripts/verify-formal.sh) needs Java and stays a manual step.
+root=$(git rev-parse --show-toplevel) || exit 1
+cd "$root" || exit 1
+guard=${SPEC_GUARDRAIL:-$HOME/.claude/skills/spec-guardrail/scripts/check_spec.py}
+[ -f "$guard" ] || { echo "pre-push: spec-guardrail not installed ($guard); skipping the proof-bypass check" >&2; exit 0; }
+python3 "$guard" formal/claim.qnt formal/overlay.qnt formal/lean/ToneCurve.lean >/dev/null || { echo "pre-push: proof bypass in formal/: run python3 $guard formal/*.qnt formal/lean/*.lean" >&2; exit 1; }

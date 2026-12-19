@@ -1,9 +1,9 @@
 # Companion app
 
-> **Not ready yet.** The companion app is not released. Until it is, only the sideload build (`npm run package:sideload`) declares the
-> optional `nativeMessaging` permission and shows the Companion app controls; the store and Firefox builds do neither.
+> **Not ready yet.** The companion app is not released. Chromium builds (including the Chrome Web Store build) and Firefox declare the
+> optional `nativeMessaging` permission and show the Companion app controls.
 
-The optional companion app talks to the extension over native messaging and tells it what a browser cannot: whether the PC is plugged in, and each monitor's real peak brightness and SDR white level. It works with Chromium browsers (Chrome, Brave, Edge). It is never required: without it the Power setting uses the browser's own battery information and Peak brightness uses the sliders.
+The optional companion app talks to the extension over native messaging and tells it what a browser cannot: whether the PC is plugged in, and each monitor's real peak brightness and SDR white level. It works with Chromium browsers (Chrome, Brave, Edge, Chromium) and Firefox (power state only, since Firefox has no HDR canvas output). It is never required: without it the Power setting uses the browser's own battery information and Peak brightness uses the sliders.
 
 ## Protocol
 
@@ -25,7 +25,7 @@ The extension asks for the optional `nativeMessaging` permission from the popup'
 
 ## Extension IDs
 
-The app only answers extension IDs it was registered for. The sideload build (`npm run package:sideload`, which carries a fixed key) has a fixed ID, and that is the one allowed by default; for now it is also the only build that can connect. Once other builds declare the permission again, a plain `npm run build` loaded unpacked gets an ID derived from its folder, and a store build gets the store's ID: allow those with `uhdr-native --register <extension-id>` or the extra-ID field next to the Register button in the app. When the app refuses a connection, the popup's Companion app line shows the extension's own ID and this command.
+The app only answers extension IDs it was registered for. By default it allows the sideload build (`npm run package:sideload`, ID `peaoonjgoheokkcgklnhoefmkpoihooo`), the Chrome Web Store build (`epnnbgjjelbmioigmbheeciacbgihoho`), and the Firefox Add-ons build (`universal-hdr@local`). A plain `npm run build` loaded unpacked gets an ID derived from its folder: allow it with `uhdr-native --register <extension-id>` or the extra-ID field next to the Register button in the app. When the app refuses a connection, the popup's Companion app line shows the extension's own ID and this command.
 
 ## Display peak: Auto
 

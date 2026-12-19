@@ -21,7 +21,7 @@ export interface PopupModel {
   tab: Tab;
   version: string;
   platform: Platform;
-  /** This build can offer the companion app (only the sideload build declares the nativeMessaging permission). */
+  /** This build can offer the companion app (its manifest declares the optional nativeMessaging permission). */
   companionOffered: boolean;
   companionStatus: string;
   companionConnected: boolean;

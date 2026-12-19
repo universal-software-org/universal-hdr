@@ -78,9 +78,9 @@ describe('.output/chrome-mv3/', () => {
     });
   });
 
-  it('asks only for system.display as an optional permission (nativeMessaging is in the sideload build only)', () => {
+  it('asks for system.display and nativeMessaging as optional permissions', () => {
     const m = JSON.parse(read('manifest.json'));
-    expect(m.optional_permissions).toEqual(['system.display']);
+    expect(m.optional_permissions).toEqual(['system.display', 'nativeMessaging']);
     expect(m.key).toBeUndefined();
   });
 
@@ -100,6 +100,6 @@ describe('firefox manifest', () => {
       m.browser_specific_settings.gecko.strict_min_version,
     );
     expect(m.minimum_chrome_version).toBeUndefined();
-    expect(m.optional_permissions).toBeUndefined();
+    expect(m.optional_permissions).toEqual(['nativeMessaging']);
   });
 });

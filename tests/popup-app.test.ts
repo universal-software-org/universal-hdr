@@ -18,7 +18,7 @@ let companionRes: Record<string, unknown>;
 let saveError: string | undefined;
 /** Whether chrome.permissions.request grants what it is asked for. */
 let grantRequests: boolean;
-/** The sideload build: the only one whose manifest declares nativeMessaging, so the popup offers the companion app. */
+/** A build whose manifest declares nativeMessaging, so the popup offers the companion app. */
 let sideload: boolean;
 type StorageListener = (changes: Record<string, { newValue?: unknown }>, area: string) => void;
 let storageListeners: StorageListener[];
@@ -216,7 +216,7 @@ describe('popup app', () => {
     expect($(root, 'companionDetail').textContent).toBe('');
   });
 
-  it('a build without nativeMessaging (store, Firefox) shows no companion app', async () => {
+  it('a build without nativeMessaging shows no companion app', async () => {
     sideload = false;
     permissions = new Set();
     companionRes = { type: 'uhdr-companion', status: 'off', state: null, detail: '' };

@@ -77,10 +77,7 @@ interface Companion {
   remembered: CompanionDisplay[];
 }
 
-/**
- * Whether this build can offer the link at all: only the sideload build declares the nativeMessaging permission (the app is not released
- * yet; the store and Firefox builds have nothing to request).
- */
+/** Whether this build can offer the link at all (its manifest declares the optional nativeMessaging permission). */
 const companionOffered = (): boolean =>
   chrome.runtime.getManifest().optional_permissions?.includes('nativeMessaging') ?? false;
 

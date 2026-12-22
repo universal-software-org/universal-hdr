@@ -14,6 +14,15 @@ import { DEFAULTS } from '../src/shared/settings';
 const wgsl = parseWgsl(WGSL);
 let fd: FakeDevice;
 
+/** The source a pipeline was built from: the shared WGSL, or a model's generated compute module. */
+const modules = new Map([[WGSL, wgsl]]);
+const moduleOf = (p: FakeDevice['pipelines'][number]) => {
+  const code = p.code ?? WGSL;
+  const parsed = modules.get(code) ?? parseWgsl(code);
+  modules.set(code, parsed);
+  return parsed;
+};
+
 /** Every pipeline the extension can build, made by the code that builds it. */
 beforeAll(async () => {
   fd = fakeDevice();
@@ -22,7 +31,12 @@ beforeAll(async () => {
     configurable: true,
     value: {
       requestAdapter: () =>
-        Promise.resolve({ info: {}, features: new Set(), requestDevice: () => Promise.resolve(fd.device) }),
+        Promise.resolve({
+          info: {},
+          limits: { maxTextureDimension2D: 8192 },
+          features: new Set(),
+          requestDevice: () => Promise.resolve(fd.device),
+        }),
       getPreferredCanvasFormat: () => 'bgra8unorm',
     },
   });
@@ -33,7 +47,14 @@ beforeAll(async () => {
   const { getGPU, ensureAi, ensureMicro } = await import('../src/content/gpu');
   const g = await getGPU();
   for (const model of AI_MODELS) await ensureAi(g, model);
-  await ensureMicro(g, MICRO_MODEL);
+  // and the AI networks again, as a device with shader-f16 builds them
+  const { createAiGpu } = await import('../src/content/ai');
+  for (const hasFormatsTier1 of [false, true])
+    for (const model of AI_MODELS)
+      await createAiGpu({ ...g, hasF16: true, hasSubgroupSize32: true, hasFormatsTier1 }, model);
+  await ensureMicro(g, MICRO_MODEL); // the fragment pass
+  const { createMicroGpu } = await import('../src/content/micro');
+  await createMicroGpu({ ...g, hasF16: true }, MICRO_MODEL);
 });
 
 /** What a layout entry has to look like for the shader's declaration. */
@@ -54,10 +75,18 @@ function expected(b: Binding): object {
 describe('pipelines match the WGSL', () => {
   it('every global an entry point uses is in its layout, with the matching kind and visibility', () => {
     expect(fd.pipelines.length).toBeGreaterThan(20);
+    expect(fd.pipelines.filter((p) => p.entryPoints.includes('cs_ai_last'))).toHaveLength(2 * AI_MODELS.length);
+    expect(fd.pipelines.map((p) => p.entryPoints.at(-1))).toEqual(
+      expect.arrayContaining([
+        `fs_micro_luma_${MICRO_MODEL.hid}`,
+        'fs_final_micro',
+        `fs_easu_micro_${MICRO_MODEL.hid}`,
+      ]),
+    );
     for (const p of fd.pipelines) {
       for (const entry of p.entryPoints) {
         const stage = entry.startsWith('cs_') ? 4 : entry.startsWith('vs_') ? 1 : 2;
-        for (const b of wgsl.uses(entry)) {
+        for (const b of moduleOf(p).uses(entry)) {
           const got = p.entries.find((e) => e.binding === b.binding);
           expect(got, `${p.label} ${entry}: ${b.name} (binding ${b.binding})`).toMatchObject(expected(b));
           expect(got!.visibility & stage, `${p.label}: visibility of ${b.name}`).toBe(stage);
@@ -72,10 +101,10 @@ describe('pipelines match the WGSL', () => {
     for (const p of fd.pipelines) {
       const key = JSON.stringify(p.entries);
       const l = layouts.get(key) ?? { entries: new Set(p.entries.map((e) => e.binding)), used: new Set<number>() };
-      for (const e of p.entryPoints) for (const b of wgsl.uses(e)) l.used.add(b.binding);
+      for (const e of p.entryPoints) for (const b of moduleOf(p).uses(e)) l.used.add(b.binding);
       layouts.set(key, l);
     }
-    // The resample layout's uniforms aside (fs_easu_ai gets the group of the passes it stands in for), an unused entry is stale.
+    // Uniforms aside (a pass may get the group of the passes it stands in for), an unused entry is stale.
     for (const { entries, used } of layouts.values())
       for (const binding of entries) if (binding !== 0) expect(used, `binding ${binding}`).toContain(binding);
   });
@@ -84,7 +113,7 @@ describe('pipelines match the WGSL', () => {
     expect.hasAssertions();
     for (const p of fd.pipelines) {
       const fragment = p.entryPoints.find((e) => e.startsWith('fs_'));
-      if (fragment) expect(p.targets, `${p.label} ${fragment}`).toBe(wgsl.outputs(fragment));
+      if (fragment) expect(p.targets, `${p.label} ${fragment}`).toBe(moduleOf(p).outputs(fragment));
     }
   });
 

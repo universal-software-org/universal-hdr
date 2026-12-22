@@ -16,8 +16,13 @@
 @group(0) @binding(16) var aiSkip1: texture_2d<f32>;
 @group(0) @binding(17) var aiSkip2: texture_2d<f32>;
 @group(0) @binding(18) var aiSkip3: texture_2d<f32>;
-// Last layer output (4 depth-to-space components per source pixel), read by fs_easu_ai.
+// Last layer output (4 depth-to-space components per source pixel), read by fs_final_ai.
 @group(0) @binding(19) var aiOut: texture_2d<f32>;
+
+// Source luma from the YCbCr prepass (prepassTex, see shaders.wgsl fs_ycc_prepass), edges clamped.
+fn ai_luma(p: vec2<i32>, mx: vec2<i32>) -> f32 {
+  return textureLoad(prepassTex, clamp(p, vec2<i32>(0), mx), 0).r;
+}
 
 struct AiOut2 {
   @location(0) c0: vec4<f32>,
@@ -44,12 +49,12 @@ fn ai_mat(o: u32) -> mat4x4<f32> {
 // Bicubic (a = -0.75, edges clamped) 2x of the source luma: the 4 depth-to-space samples of the source pixel at `fp`, read from the
 // 5x5 source neighbourhood. Residual networks add their correction to this.
 fn ai_bicubic(fp: vec2<i32>) -> vec4<f32> {
-  let sm = vec2<i32>(src_dims()) - vec2<i32>(1);
-  let r0 = array<f32, 5>(luma709(src_load(fp, vec2<i32>(-2, -2), sm)), luma709(src_load(fp, vec2<i32>(-1, -2), sm)), luma709(src_load(fp, vec2<i32>(0, -2), sm)), luma709(src_load(fp, vec2<i32>(1, -2), sm)), luma709(src_load(fp, vec2<i32>(2, -2), sm)));
-  let r1 = array<f32, 5>(luma709(src_load(fp, vec2<i32>(-2, -1), sm)), luma709(src_load(fp, vec2<i32>(-1, -1), sm)), luma709(src_load(fp, vec2<i32>(0, -1), sm)), luma709(src_load(fp, vec2<i32>(1, -1), sm)), luma709(src_load(fp, vec2<i32>(2, -1), sm)));
-  let r2 = array<f32, 5>(luma709(src_load(fp, vec2<i32>(-2, 0), sm)), luma709(src_load(fp, vec2<i32>(-1, 0), sm)), luma709(src_load(fp, vec2<i32>(0, 0), sm)), luma709(src_load(fp, vec2<i32>(1, 0), sm)), luma709(src_load(fp, vec2<i32>(2, 0), sm)));
-  let r3 = array<f32, 5>(luma709(src_load(fp, vec2<i32>(-2, 1), sm)), luma709(src_load(fp, vec2<i32>(-1, 1), sm)), luma709(src_load(fp, vec2<i32>(0, 1), sm)), luma709(src_load(fp, vec2<i32>(1, 1), sm)), luma709(src_load(fp, vec2<i32>(2, 1), sm)));
-  let r4 = array<f32, 5>(luma709(src_load(fp, vec2<i32>(-2, 2), sm)), luma709(src_load(fp, vec2<i32>(-1, 2), sm)), luma709(src_load(fp, vec2<i32>(0, 2), sm)), luma709(src_load(fp, vec2<i32>(1, 2), sm)), luma709(src_load(fp, vec2<i32>(2, 2), sm)));
+  let sm = vec2<i32>(textureDimensions(prepassTex)) - vec2<i32>(1);
+  let r0 = array<f32, 5>(ai_luma(fp + vec2<i32>(-2, -2), sm), ai_luma(fp + vec2<i32>(-1, -2), sm), ai_luma(fp + vec2<i32>(0, -2), sm), ai_luma(fp + vec2<i32>(1, -2), sm), ai_luma(fp + vec2<i32>(2, -2), sm));
+  let r1 = array<f32, 5>(ai_luma(fp + vec2<i32>(-2, -1), sm), ai_luma(fp + vec2<i32>(-1, -1), sm), ai_luma(fp + vec2<i32>(0, -1), sm), ai_luma(fp + vec2<i32>(1, -1), sm), ai_luma(fp + vec2<i32>(2, -1), sm));
+  let r2 = array<f32, 5>(ai_luma(fp + vec2<i32>(-2, 0), sm), ai_luma(fp + vec2<i32>(-1, 0), sm), ai_luma(fp + vec2<i32>(0, 0), sm), ai_luma(fp + vec2<i32>(1, 0), sm), ai_luma(fp + vec2<i32>(2, 0), sm));
+  let r3 = array<f32, 5>(ai_luma(fp + vec2<i32>(-2, 1), sm), ai_luma(fp + vec2<i32>(-1, 1), sm), ai_luma(fp + vec2<i32>(0, 1), sm), ai_luma(fp + vec2<i32>(1, 1), sm), ai_luma(fp + vec2<i32>(2, 1), sm));
+  let r4 = array<f32, 5>(ai_luma(fp + vec2<i32>(-2, 2), sm), ai_luma(fp + vec2<i32>(-1, 2), sm), ai_luma(fp + vec2<i32>(0, 2), sm), ai_luma(fp + vec2<i32>(1, 2), sm), ai_luma(fp + vec2<i32>(2, 2), sm));
   let h0_0 = -0.035156250 * r0[0] + 0.261718750 * r0[1] + 0.878906250 * r0[2] + -0.105468750 * r0[3];
   let h1_0 = -0.105468750 * r0[1] + 0.878906250 * r0[2] + 0.261718750 * r0[3] + -0.035156250 * r0[4];
   let h0_1 = -0.035156250 * r1[0] + 0.261718750 * r1[1] + 0.878906250 * r1[2] + -0.105468750 * r1[3];
@@ -68,52 +73,52 @@ fn ai_bicubic(fp: vec2<i32>) -> vec4<f32> {
 
 // 8 channels
 fn ai_l0_8(pos: vec4<f32>, relu: bool) -> AiOut2 {
-  let mx = vec2<i32>(src_dims()) - vec2<i32>(1);
+  let mx = vec2<i32>(textureDimensions(prepassTex)) - vec2<i32>(1);
   let fp = vec2<i32>(pos.xy);
   var a0 = aiw[18u];
   var a1 = aiw[19u];
   {
-    let y = luma709(src_load(fp, vec2<i32>(-1, -1), mx));
+    let y = ai_luma(fp + vec2<i32>(-1, -1), mx);
     a0 = a0 + aiw[0u] * y;
     a1 = a1 + aiw[9u] * y;
   }
   {
-    let y = luma709(src_load(fp, vec2<i32>(0, -1), mx));
+    let y = ai_luma(fp + vec2<i32>(0, -1), mx);
     a0 = a0 + aiw[1u] * y;
     a1 = a1 + aiw[10u] * y;
   }
   {
-    let y = luma709(src_load(fp, vec2<i32>(1, -1), mx));
+    let y = ai_luma(fp + vec2<i32>(1, -1), mx);
     a0 = a0 + aiw[2u] * y;
     a1 = a1 + aiw[11u] * y;
   }
   {
-    let y = luma709(src_load(fp, vec2<i32>(-1, 0), mx));
+    let y = ai_luma(fp + vec2<i32>(-1, 0), mx);
     a0 = a0 + aiw[3u] * y;
     a1 = a1 + aiw[12u] * y;
   }
   {
-    let y = luma709(src_load(fp, vec2<i32>(0, 0), mx));
+    let y = ai_luma(fp + vec2<i32>(0, 0), mx);
     a0 = a0 + aiw[4u] * y;
     a1 = a1 + aiw[13u] * y;
   }
   {
-    let y = luma709(src_load(fp, vec2<i32>(1, 0), mx));
+    let y = ai_luma(fp + vec2<i32>(1, 0), mx);
     a0 = a0 + aiw[5u] * y;
     a1 = a1 + aiw[14u] * y;
   }
   {
-    let y = luma709(src_load(fp, vec2<i32>(-1, 1), mx));
+    let y = ai_luma(fp + vec2<i32>(-1, 1), mx);
     a0 = a0 + aiw[6u] * y;
     a1 = a1 + aiw[15u] * y;
   }
   {
-    let y = luma709(src_load(fp, vec2<i32>(0, 1), mx));
+    let y = ai_luma(fp + vec2<i32>(0, 1), mx);
     a0 = a0 + aiw[7u] * y;
     a1 = a1 + aiw[16u] * y;
   }
   {
-    let y = luma709(src_load(fp, vec2<i32>(1, 1), mx));
+    let y = ai_luma(fp + vec2<i32>(1, 1), mx);
     a0 = a0 + aiw[8u] * y;
     a1 = a1 + aiw[17u] * y;
   }
@@ -331,61 +336,61 @@ fn ai_last_8(pos: vec4<f32>, base: u32, residual: bool, skip: bool) -> vec4<f32>
 
 // 12 channels
 fn ai_l0_12(pos: vec4<f32>, relu: bool) -> AiOut3 {
-  let mx = vec2<i32>(src_dims()) - vec2<i32>(1);
+  let mx = vec2<i32>(textureDimensions(prepassTex)) - vec2<i32>(1);
   let fp = vec2<i32>(pos.xy);
   var a0 = aiw[27u];
   var a1 = aiw[28u];
   var a2 = aiw[29u];
   {
-    let y = luma709(src_load(fp, vec2<i32>(-1, -1), mx));
+    let y = ai_luma(fp + vec2<i32>(-1, -1), mx);
     a0 = a0 + aiw[0u] * y;
     a1 = a1 + aiw[9u] * y;
     a2 = a2 + aiw[18u] * y;
   }
   {
-    let y = luma709(src_load(fp, vec2<i32>(0, -1), mx));
+    let y = ai_luma(fp + vec2<i32>(0, -1), mx);
     a0 = a0 + aiw[1u] * y;
     a1 = a1 + aiw[10u] * y;
     a2 = a2 + aiw[19u] * y;
   }
   {
-    let y = luma709(src_load(fp, vec2<i32>(1, -1), mx));
+    let y = ai_luma(fp + vec2<i32>(1, -1), mx);
     a0 = a0 + aiw[2u] * y;
     a1 = a1 + aiw[11u] * y;
     a2 = a2 + aiw[20u] * y;
   }
   {
-    let y = luma709(src_load(fp, vec2<i32>(-1, 0), mx));
+    let y = ai_luma(fp + vec2<i32>(-1, 0), mx);
     a0 = a0 + aiw[3u] * y;
     a1 = a1 + aiw[12u] * y;
     a2 = a2 + aiw[21u] * y;
   }
   {
-    let y = luma709(src_load(fp, vec2<i32>(0, 0), mx));
+    let y = ai_luma(fp + vec2<i32>(0, 0), mx);
     a0 = a0 + aiw[4u] * y;
     a1 = a1 + aiw[13u] * y;
     a2 = a2 + aiw[22u] * y;
   }
   {
-    let y = luma709(src_load(fp, vec2<i32>(1, 0), mx));
+    let y = ai_luma(fp + vec2<i32>(1, 0), mx);
     a0 = a0 + aiw[5u] * y;
     a1 = a1 + aiw[14u] * y;
     a2 = a2 + aiw[23u] * y;
   }
   {
-    let y = luma709(src_load(fp, vec2<i32>(-1, 1), mx));
+    let y = ai_luma(fp + vec2<i32>(-1, 1), mx);
     a0 = a0 + aiw[6u] * y;
     a1 = a1 + aiw[15u] * y;
     a2 = a2 + aiw[24u] * y;
   }
   {
-    let y = luma709(src_load(fp, vec2<i32>(0, 1), mx));
+    let y = ai_luma(fp + vec2<i32>(0, 1), mx);
     a0 = a0 + aiw[7u] * y;
     a1 = a1 + aiw[16u] * y;
     a2 = a2 + aiw[25u] * y;
   }
   {
-    let y = luma709(src_load(fp, vec2<i32>(1, 1), mx));
+    let y = ai_luma(fp + vec2<i32>(1, 1), mx);
     a0 = a0 + aiw[8u] * y;
     a1 = a1 + aiw[17u] * y;
     a2 = a2 + aiw[26u] * y;
@@ -688,70 +693,70 @@ fn ai_last_12(pos: vec4<f32>, base: u32, residual: bool, skip: bool) -> vec4<f32
 
 // 16 channels
 fn ai_l0_16(pos: vec4<f32>, relu: bool) -> AiOut4 {
-  let mx = vec2<i32>(src_dims()) - vec2<i32>(1);
+  let mx = vec2<i32>(textureDimensions(prepassTex)) - vec2<i32>(1);
   let fp = vec2<i32>(pos.xy);
   var a0 = aiw[36u];
   var a1 = aiw[37u];
   var a2 = aiw[38u];
   var a3 = aiw[39u];
   {
-    let y = luma709(src_load(fp, vec2<i32>(-1, -1), mx));
+    let y = ai_luma(fp + vec2<i32>(-1, -1), mx);
     a0 = a0 + aiw[0u] * y;
     a1 = a1 + aiw[9u] * y;
     a2 = a2 + aiw[18u] * y;
     a3 = a3 + aiw[27u] * y;
   }
   {
-    let y = luma709(src_load(fp, vec2<i32>(0, -1), mx));
+    let y = ai_luma(fp + vec2<i32>(0, -1), mx);
     a0 = a0 + aiw[1u] * y;
     a1 = a1 + aiw[10u] * y;
     a2 = a2 + aiw[19u] * y;
     a3 = a3 + aiw[28u] * y;
   }
   {
-    let y = luma709(src_load(fp, vec2<i32>(1, -1), mx));
+    let y = ai_luma(fp + vec2<i32>(1, -1), mx);
     a0 = a0 + aiw[2u] * y;
     a1 = a1 + aiw[11u] * y;
     a2 = a2 + aiw[20u] * y;
     a3 = a3 + aiw[29u] * y;
   }
   {
-    let y = luma709(src_load(fp, vec2<i32>(-1, 0), mx));
+    let y = ai_luma(fp + vec2<i32>(-1, 0), mx);
     a0 = a0 + aiw[3u] * y;
     a1 = a1 + aiw[12u] * y;
     a2 = a2 + aiw[21u] * y;
     a3 = a3 + aiw[30u] * y;
   }
   {
-    let y = luma709(src_load(fp, vec2<i32>(0, 0), mx));
+    let y = ai_luma(fp + vec2<i32>(0, 0), mx);
     a0 = a0 + aiw[4u] * y;
     a1 = a1 + aiw[13u] * y;
     a2 = a2 + aiw[22u] * y;
     a3 = a3 + aiw[31u] * y;
   }
   {
-    let y = luma709(src_load(fp, vec2<i32>(1, 0), mx));
+    let y = ai_luma(fp + vec2<i32>(1, 0), mx);
     a0 = a0 + aiw[5u] * y;
     a1 = a1 + aiw[14u] * y;
     a2 = a2 + aiw[23u] * y;
     a3 = a3 + aiw[32u] * y;
   }
   {
-    let y = luma709(src_load(fp, vec2<i32>(-1, 1), mx));
+    let y = ai_luma(fp + vec2<i32>(-1, 1), mx);
     a0 = a0 + aiw[6u] * y;
     a1 = a1 + aiw[15u] * y;
     a2 = a2 + aiw[24u] * y;
     a3 = a3 + aiw[33u] * y;
   }
   {
-    let y = luma709(src_load(fp, vec2<i32>(0, 1), mx));
+    let y = ai_luma(fp + vec2<i32>(0, 1), mx);
     a0 = a0 + aiw[7u] * y;
     a1 = a1 + aiw[16u] * y;
     a2 = a2 + aiw[25u] * y;
     a3 = a3 + aiw[34u] * y;
   }
   {
-    let y = luma709(src_load(fp, vec2<i32>(1, 1), mx));
+    let y = ai_luma(fp + vec2<i32>(1, 1), mx);
     a0 = a0 + aiw[8u] * y;
     a1 = a1 + aiw[17u] * y;
     a2 = a2 + aiw[26u] * y;
@@ -1196,6 +1201,7 @@ fn fs_ai_c16m4ra_l6(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32>
 // MicroSR-1Pass: a kernel-predicting network in the upscale pass itself (entry point fs_easu_micro_<hid>)
 // 4x4 taps around EASU's base texel (row-major from base - 1): luma minus the mean of the 4 nearest, plus (phase - 0.5) = 18 inputs; hid -> hid ReLU;
 // 16 outputs correct the bicubic (a = -0.75) kernel of the phase, re-centred to sum 1. The kernel is applied to the RGB taps, then clamped to the 4 nearest texels' range. No textures between layers.
+// Flat windows (luma range of the 16 taps <= 3/255) skip the network and use the bicubic kernel as is.
 fn micro_cub(x: f32) -> f32 {
   let d = abs(x);
   if (d <= 1.0) {
@@ -1244,6 +1250,16 @@ fn micro_core_12(pos: vec4<f32>) -> vec4<f32> {
   let t13 = luma709(c13);
   let t14 = luma709(c14);
   let t15 = luma709(c15);
+  let tmin = min(min(min(min(t0, t1), min(t2, t3)), min(min(t4, t5), min(t6, t7))), min(min(min(t8, t9), min(t10, t11)), min(min(t12, t13), min(t14, t15))));
+  let tmax = max(max(max(max(t0, t1), max(t2, t3)), max(max(t4, t5), max(t6, t7))), max(max(max(t8, t9), max(t10, t11)), max(max(t12, t13), max(t14, t15))));
+  let wx = vec4<f32>(micro_cub(-1.0 - pp.x), micro_cub(-pp.x), micro_cub(1.0 - pp.x), micro_cub(2.0 - pp.x));
+  let wy = vec4<f32>(micro_cub(-1.0 - pp.y), micro_cub(-pp.y), micro_cub(1.0 - pp.y), micro_cub(2.0 - pp.y));
+  // Deringing range: the 4 nearest texels.
+  let lo = min(min(c5, c6), min(c9, c10));
+  let hi = max(max(c5, c6), max(c9, c10));
+  if (tmax - tmin <= 3.0 / 255.0) {
+    return vec4<f32>(clamp(wy[0] * (wx[0] * c0 + wx[1] * c1 + wx[2] * c2 + wx[3] * c3) + wy[1] * (wx[0] * c4 + wx[1] * c5 + wx[2] * c6 + wx[3] * c7) + wy[2] * (wx[0] * c8 + wx[1] * c9 + wx[2] * c10 + wx[3] * c11) + wy[3] * (wx[0] * c12 + wx[1] * c13 + wx[2] * c14 + wx[3] * c15), lo, hi), 1.0);
+  }
   let m = (t5 + t6 + t9 + t10) * 0.25;
   let x0 = vec4<f32>(t0 - m, t1 - m, t2 - m, t3 - m);
   let x1 = vec4<f32>(t4 - m, t5 - m, t6 - m, t7 - m);
@@ -1260,15 +1276,11 @@ fn micro_core_12(pos: vec4<f32>) -> vec4<f32> {
   let k1 = ai_mat(114u) * q0 + ai_mat(118u) * q1 + ai_mat(122u) * q2 + aiw[151u];
   let k2 = ai_mat(126u) * q0 + ai_mat(130u) * q1 + ai_mat(134u) * q2 + aiw[152u];
   let k3 = ai_mat(138u) * q0 + ai_mat(142u) * q1 + ai_mat(146u) * q2 + aiw[153u];
-  let wx = vec4<f32>(micro_cub(-1.0 - pp.x), micro_cub(-pp.x), micro_cub(1.0 - pp.x), micro_cub(2.0 - pp.x));
-  let wy = vec4<f32>(micro_cub(-1.0 - pp.y), micro_cub(-pp.y), micro_cub(1.0 - pp.y), micro_cub(2.0 - pp.y));
   let r0 = wy[0] * wx + k0;
   let r1 = wy[1] * wx + k1;
   let r2 = wy[2] * wx + k2;
   let r3 = wy[3] * wx + k3;
   let corr = ((r0.x + r0.y + r0.z + r0.w) + (r1.x + r1.y + r1.z + r1.w) + (r2.x + r2.y + r2.z + r2.w) + (r3.x + r3.y + r3.z + r3.w) - 1.0) * 0.0625;
-  let lo = min(min(c5, c6), min(c9, c10));
-  let hi = max(max(c5, c6), max(c9, c10));
   return vec4<f32>(clamp((r0[0] - corr) * c0 + (r0[1] - corr) * c1 + (r0[2] - corr) * c2 + (r0[3] - corr) * c3 + (r1[0] - corr) * c4 + (r1[1] - corr) * c5 + (r1[2] - corr) * c6 + (r1[3] - corr) * c7 + (r2[0] - corr) * c8 + (r2[1] - corr) * c9 + (r2[2] - corr) * c10 + (r2[3] - corr) * c11 + (r3[0] - corr) * c12 + (r3[1] - corr) * c13 + (r3[2] - corr) * c14 + (r3[3] - corr) * c15, lo, hi), 1.0);
 }
 

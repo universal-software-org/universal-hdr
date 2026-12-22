@@ -117,7 +117,8 @@ def micro_forward(y, m, oh, ow):
 
     Per output pixel, EASU addressing: sp = (o + 0.5) / out * in - 0.5, base = floor(sp), phase = sp - base. The 16 taps of the 4x4 window
     (row-major from base - 1) minus the mean of the 4 nearest, plus (phase - 0.5): 18 inputs -> hid ReLU -> hid ReLU -> 16 kernel corrections
-    added to the bicubic (a = -0.75) kernel of the phase, re-centred to sum 1; the output is the kernel applied to the taps, clamped to the min / max of the 4 nearest."""
+    added to the bicubic (a = -0.75) kernel of the phase, re-centred to sum 1; the output is the kernel applied to the taps, clamped to the min / max of the 4 nearest.
+    A window whose taps span at most 3/255 skips the network: the bicubic kernel alone."""
     g = m["hid"] // 4
     v = np.fromfile(AI + m["file"], "<f4").reshape(-1, 4).astype(np.float64)
     assert len(v) == micro_vec4s(g), (m["id"], len(v))
@@ -155,8 +156,10 @@ def micro_forward(y, m, oh, ow):
     d = np.arange(-1, 3)
     kx = np.stack([cubic(float(dd) - p) for p in px for dd in d]).reshape(ow, 4)  # (ow, 4)
     ky = np.stack([cubic(float(dd) - p) for p in py for dd in d]).reshape(oh, 4)
-    k = (ky[:, None, :, None] * kx[None, :, None, :]).reshape(oh, ow, 16) + np.concatenate(corr, -1)
+    bicubic = (ky[:, None, :, None] * kx[None, :, None, :]).reshape(oh, ow, 16)
+    k = bicubic + np.concatenate(corr, -1)
     k = k - (k.sum(-1, keepdims=True) - 1) / 16
+    k = np.where(np.ptp(taps, axis=-1, keepdims=True) <= 3 / 255, bicubic, k)
     out = (k * taps).sum(-1)
     return np.clip(out, taps[..., [5, 6, 9, 10]].min(-1), taps[..., [5, 6, 9, 10]].max(-1))  # deringing: the 4 nearest texels' range
 

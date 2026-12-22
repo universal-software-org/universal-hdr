@@ -118,7 +118,7 @@ describe('rcas in f32', () => {
       'return (lobe * (b + d + f + h) + e) * rcpL;',
     ])
       expect(body('rcas')).toContain(line);
-    expect(body('fs_final')).toContain('let amount = exp2(-(1.0 - sharp) * 2.0) * min(1.0, sharp * 20.0);');
+    expect(body('sharpen')).toContain('let amount = exp2(-(1.0 - sharp) * 2.0) * min(1.0, sharp * 20.0);');
   });
 
   type Rgb = [number, number, number];

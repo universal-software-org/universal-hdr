@@ -4,8 +4,9 @@
 // Universal HDR + VSR shaders.
 // Pass A (fs_easu): external video texture -> rgba16float intermediate (gamma space), FSR1 EASU, Lanczos3 or bilinear.
 // Compute (cs_hist, cs_stats, optional): intermediate -> share of flat, near-white, not strongly coloured cells -> smoothed scene stats used by Adaptive HDR.
-// Optional AI upscaler (fs_ai_* + fs_easu_ai): a small CNN (see shared/ai/models.json) on luma at source resolution -> 2x luma, which fs_easu_ai
-// resamples to the destination and swaps in for the luma of the EASU result (chroma is kept).
+// Lite (MicroSR) with shader-f16, instead of pass A and B: fs_ycc_prepass, the luma network (micro.ts) -> destination-size luma, and fs_final_micro.
+// Optional AI upscaler, instead of pass A and B: fs_ycc_prepass (source -> YCbCr at source size), a small CNN on the luma (fs_ai_*, see
+// shared/ai/models.json) -> 2x luma, and fs_final_ai, which puts the source's chroma back and does pass B's work straight from those two.
 // Pass B (fs_final): intermediate -> de-band -> RCAS -> dither -> black floor -> tone_tail (linearize, Oklab grade + inverse tone map) -> canvas (scRGB linear).
 // tone_tail comes from the host prelude: the desktop host runs grade_and_tonemap directly, the web host uses a 3D LUT of tone_color.
 
@@ -36,20 +37,32 @@ struct Params {
 @group(0) @binding(1) var samp: sampler;
 // binding(2) srcTex and the src_raw_dims / ext_load / ext_sample helpers come from the host prelude.
 @group(0) @binding(3) var midTex: texture_2d<f32>;
+// AI upscaler only: the source as BT.709 YCbCr (fs_ycc_prepass, rgb10a2unorm, source size). The network reads the luma (.r) and fs_final_ai the
+// chroma (.gb), so the video texture is read once per source pixel.
+@group(0) @binding(5) var prepassTex: texture_2d<f32>;
+// Zero chroma as stored in prepassTex: exactly representable in 10 bits, so grey stays grey.
+const YCC_NEUTRAL: f32 = 512.0 / 1023.0;
 // Scene stats written by cs_stats: [1].x = valid flag, [1].y = smoothed share of the picture that is flat, near-white and not strongly coloured
 // (UI-style white: pages, slides, subtitle boxes); [0] is unused.
 @group(0) @binding(4) var<storage, read> stats: array<vec4<f32>, 2>;
 @group(0) @binding(7) var<storage, read_write> hist: array<atomic<u32>, 64>;
 @group(0) @binding(8) var<storage, read_write> statsRW: array<vec4<f32>, 2>;
 
+// uv covers the render target, 0..1 from its top left, whatever its size. Only fs_ycc_prepass reads it.
+struct VsOut {
+  @builtin(position) pos: vec4<f32>,
+  @location(0) uv: vec2<f32>,
+};
+
 @vertex
-fn vs_main(@builtin(vertex_index) vi: u32) -> @builtin(position) vec4<f32> {
+fn vs_main(@builtin(vertex_index) vi: u32) -> VsOut {
   var p = array<vec2<f32>, 3>(
     vec2<f32>(-1.0, -1.0),
     vec2<f32>(3.0, -1.0),
     vec2<f32>(-1.0, 3.0)
   );
-  return vec4<f32>(p[vi], 0.0, 1.0);
+  // NDC y points up, texture v down.
+  return VsOut(vec4<f32>(p[vi], 0.0, 1.0), p[vi] * vec2<f32>(0.5, -0.5) + vec2<f32>(0.5));
 }
 
 fn luma709(c: vec3<f32>) -> f32 {
@@ -236,24 +249,54 @@ fn ai_y2(p: vec2<i32>, mx2: vec2<i32>) -> f32 {
   return clamp(t[(q.y & 1) * 2 + (q.x & 1)], 0.0, 1.0);
 }
 
-// fs_easu followed by the AI luma swap: result = base + (Y_ai - luma(base)), i.e. the AI luma with the base's chroma.
+// The source at its own size as BT.709 YCbCr (chroma offset by YCC_NEUTRAL): one filtered read of the video texture per source pixel.
+// By uv, not pos / src_dims(): the decoded frame can for a moment differ in size from the target (videoWidth changing first in a
+// rendition switch), and the whole of it must still cover the whole target.
 @fragment
-fn fs_easu_ai(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
-  let base = easu_core(pos).rgb;
-  let sdim = src_dims();
+fn fs_ycc_prepass(@location(0) uv: vec2<f32>) -> @location(0) vec4<f32> {
+  let c = ext_sample(uv);
+  let y = luma709(c);
+  let cb = (c.b - y) / 1.8556 + YCC_NEUTRAL;
+  let cr = (c.r - y) / 1.5748 + YCC_NEUTRAL;
+  return vec4<f32>(y, cb, cr, 1.0);
+}
+
+// Set by fs_final_ai_r16: aiOut is then the doubled luma itself (r16float, twice the source size, clamped by the network) and the
+// texture unit filters it; otherwise it holds the four samples of each source pixel in one texel.
+var<private> aiOutIsLuma: bool = false;
+
+// The doubled luma, bilinearly, at `local` (destination pixels). Positions outside the picture repeat its edge.
+fn ai_y2_sample(local: vec2<f32>) -> f32 {
+  let sdim = textureDimensions(prepassTex);
   let rectSize = P.srcRect.zw - P.srcRect.xy;
-  let uv = P.srcRect.xy + (pos.xy / P.dstRect.zw) * rectSize;
-  let s2 = uv * sdim * 2.0 - vec2<f32>(0.5);
+  let p = clamp(local, vec2<f32>(0.5), P.dstRect.zw - vec2<f32>(0.5));
+  let uv = P.srcRect.xy + (p / P.dstRect.zw) * rectSize;
+  if (aiOutIsLuma) {
+    // Half a texel of the 2x picture in from its edges.
+    let inset = vec2<f32>(0.25) / vec2<f32>(sdim);
+    return textureSampleLevel(aiOut, samp, clamp(uv, inset, vec2<f32>(1.0) - inset), 0.0).r;
+  }
+  let s2 = uv * vec2<f32>(sdim) * 2.0 - vec2<f32>(0.5);
   let b2 = floor(s2);
   let fr = s2 - b2;
   let ib = vec2<i32>(b2);
   let mx2 = vec2<i32>(sdim) * 2 - vec2<i32>(1);
-  let y2 = mix(
+  return mix(
     mix(ai_y2(ib, mx2), ai_y2(ib + vec2<i32>(1, 0), mx2), fr.x),
     mix(ai_y2(ib + vec2<i32>(0, 1), mx2), ai_y2(ib + vec2<i32>(1, 1), mx2), fr.x),
     fr.y);
-  let outc = clamp(base + vec3<f32>(y2 - luma709(base)), vec3<f32>(0.0), vec3<f32>(1.0));
-  return vec4<f32>(outc, 1.0);
+}
+
+// The AI luma at `local` with the chroma offset `ch` (RGB minus luma).
+fn ai_rgb(local: vec2<f32>, ch: vec3<f32>) -> vec3<f32> {
+  return clamp(vec3<f32>(ai_y2_sample(local)) + ch, vec3<f32>(0.0), vec3<f32>(1.0));
+}
+
+// The source's chroma (RGB minus luma) at `local`, bilinearly from the prepass.
+fn chroma_at(local: vec2<f32>) -> vec3<f32> {
+  let uv = P.srcRect.xy + (local / P.dstRect.zw) * (P.srcRect.zw - P.srcRect.xy);
+  let cbcr = textureSampleLevel(prepassTex, samp, uv, 0.0).gb - vec2<f32>(YCC_NEUTRAL);
+  return vec3<f32>(1.5748 * cbcr.y, (-0.2126 * 1.5748 * cbcr.y - 0.0722 * 1.8556 * cbcr.x) / 0.7152, 1.8556 * cbcr.x);
 }
 
 // Final pass helpers.
@@ -444,6 +487,17 @@ fn deband_threshold_codes(eL: f32) -> f32 {
   return thrCodes;
 }
 
+// Bilateral de-band: neighbours are weighted by luma similarity to the center and drop to zero
+// at ~2.5/255 (8-bit codes), so 1-2 code band steps are smoothed while real edges stay intact.
+// easu_luma spans 0..2, hence the 0.5 in invThr to normalize the difference to 0..1.
+fn deband_cross(e0: vec3<f32>, b: vec3<f32>, d: vec3<f32>, f: vec3<f32>, h: vec3<f32>, eL: f32, invThr: f32) -> vec3<f32> {
+  let wb = clamp(1.0 - abs(easu_luma(b) - eL) * invThr, 0.0, 1.0);
+  let wd = clamp(1.0 - abs(easu_luma(d) - eL) * invThr, 0.0, 1.0);
+  let wf = clamp(1.0 - abs(easu_luma(f) - eL) * invThr, 0.0, 1.0);
+  let wh = clamp(1.0 - abs(easu_luma(h) - eL) * invThr, 0.0, 1.0);
+  return (e0 + b * wb + d * wd + f * wf + h * wh) / (1.0 + wb + wd + wf + wh);
+}
+
 // Codec mosquito noise on flat bright areas forms blobs several pixels wide, which the 5-tap kernel cannot average
 // out. On bright pixels, also gather a wider ring (radius 2, 4 and 6) with the same luma-similarity weights, and blend
 // it in by `hiW`.
@@ -467,26 +521,65 @@ fn deband_wide(ip: vec2<i32>, mx: vec2<i32>, e: vec3<f32>, eL: f32, invThr: f32,
   return mix(e, ew, min(1.0, hiW * 1.5));
 }
 
-// Direct-path wide de-band: 4 symmetric stochastic taps at a per-pixel hashed angle and radius (2..6) instead of 20 fixed
-// texture_external loads (each of which runs NV12->RGB). Symmetric opposing pairs keep linear ramps unbiased while covering the full ring.
-fn deband_wide_direct(fp: vec2<i32>, mx: vec2<i32>, pos: vec2<f32>, e: vec3<f32>, eL: f32, invThr: f32, hiW: f32) -> vec3<f32> {
+// The stochastic wide ring: 4 symmetric taps at a per-pixel hashed angle and radius (2..6), as two offsets to add and subtract.
+// Symmetric opposing pairs keep linear ramps unbiased while covering the full ring.
+fn deband_ring(pos: vec2<f32>) -> mat2x2<f32> {
   let ang = hash12(pos + vec2<f32>(31.0, 73.0)) * 6.2831853;
   let r1 = 2.0 + 4.0 * hash12(pos + vec2<f32>(97.0, 13.0));
   let r2 = 2.0 + 4.0 * hash12(pos + vec2<f32>(41.0, 89.0));
   let ca = cos(ang);
   let sa = sin(ang);
-  let d1 = vec2<i32>(round(vec2<f32>(ca, sa) * r1));
-  let d2 = vec2<i32>(round(vec2<f32>(-sa, ca) * r2));
-  let c0 = ext_load(fp + d1, mx);
-  let c1 = ext_load(fp - d1, mx);
-  let c2 = ext_load(fp + d2, mx);
-  let c3 = ext_load(fp - d2, mx);
+  return mat2x2<f32>(round(vec2<f32>(ca, sa) * r1), round(vec2<f32>(-sa, ca) * r2));
+}
+
+fn deband_blend(c0: vec3<f32>, c1: vec3<f32>, c2: vec3<f32>, c3: vec3<f32>, e: vec3<f32>, eL: f32, invThr: f32, hiW: f32) -> vec3<f32> {
   let w0 = clamp(1.0 - abs(easu_luma(c0) - eL) * invThr, 0.0, 1.0);
   let w1 = clamp(1.0 - abs(easu_luma(c1) - eL) * invThr, 0.0, 1.0);
   let w2 = clamp(1.0 - abs(easu_luma(c2) - eL) * invThr, 0.0, 1.0);
   let w3 = clamp(1.0 - abs(easu_luma(c3) - eL) * invThr, 0.0, 1.0);
   let ew = (e + c0 * w0 + c1 * w1 + c2 * w2 + c3 * w3) / (1.0 + w0 + w1 + w2 + w3);
   return mix(e, ew, min(1.0, hiW * 1.5));
+}
+
+// Direct-path wide de-band: the ring in source texels, instead of 20 fixed texture_external loads (each of which runs NV12->RGB).
+fn deband_wide_direct(fp: vec2<i32>, mx: vec2<i32>, pos: vec2<f32>, e: vec3<f32>, eL: f32, invThr: f32, hiW: f32) -> vec3<f32> {
+  let ring = deband_ring(pos);
+  let d1 = vec2<i32>(ring[0]);
+  let d2 = vec2<i32>(ring[1]);
+  return deband_blend(ext_load(fp + d1, mx), ext_load(fp - d1, mx), ext_load(fp + d2, mx), ext_load(fp - d2, mx), e, eL, invThr, hiW);
+}
+
+// The same ring for the AI final pass, in destination pixels, of the AI luma with the center's chroma.
+fn deband_wide_ai(local: vec2<f32>, pos: vec2<f32>, ch: vec3<f32>, e: vec3<f32>, eL: f32, invThr: f32, hiW: f32) -> vec3<f32> {
+  let ring = deband_ring(pos);
+  return deband_blend(ai_rgb(local + ring[0], ch), ai_rgb(local - ring[0], ch), ai_rgb(local + ring[1], ch), ai_rgb(local - ring[1], ch), e, eL, invThr, hiW);
+}
+
+// aiOut holds the upscaled luma of the picture itself here, one texel per destination pixel (micro.ts): texel `ip` with the chroma offset `ch`.
+fn micro_rgb(ip: vec2<i32>, mx: vec2<i32>, ch: vec3<f32>) -> vec3<f32> {
+  return clamp(vec3<f32>(textureLoad(aiOut, clamp(ip, vec2<i32>(0), mx), 0).r) + ch, vec3<f32>(0.0), vec3<f32>(1.0));
+}
+
+// The same ring for MicroSR's final pass.
+fn deband_wide_micro(ip: vec2<i32>, mx: vec2<i32>, pos: vec2<f32>, ch: vec3<f32>, e: vec3<f32>, eL: f32, invThr: f32, hiW: f32) -> vec3<f32> {
+  let ring = deband_ring(pos);
+  let d1 = vec2<i32>(ring[0]);
+  let d2 = vec2<i32>(ring[1]);
+  return deband_blend(micro_rgb(ip + d1, mx, ch), micro_rgb(ip - d1, mx, ch), micro_rgb(ip + d2, mx, ch), micro_rgb(ip - d2, mx, ch), e, eL, invThr, hiW);
+}
+
+// RCAS of a final pass, when upscaling and the sharpness setting ask for it.
+fn sharpen(b: vec3<f32>, d: vec3<f32>, e: vec3<f32>, f: vec3<f32>, h: vec3<f32>, eL: f32, hiW: f32) -> vec3<f32> {
+  let sharp = P.flags.w;
+  if (P.flags.x > 0.5 && sharp > 0.001) {
+    let amount = exp2(-(1.0 - sharp) * 2.0) * min(1.0, sharp * 20.0);
+    // RCAS works on the raw neighbours and would re-sharpen the noise just smoothed away: back it off on flat bright areas.
+    let rg = max(max(easu_luma(b), easu_luma(d)), max(max(easu_luma(f), easu_luma(h)), eL))
+      - min(min(easu_luma(b), easu_luma(d)), min(min(easu_luma(f), easu_luma(h)), eL));
+    let flat = 1.0 - smoothstep(0.03, 0.12, rg);
+    return rcas(b, d, e, f, h, amount * (1.0 - 0.9 * hiW * flat));
+  }
+  return e;
 }
 
 // How strongly to dither a pixel (1 = full). The highlight expansion that follows is steepest near white and would amplify the
@@ -539,34 +632,85 @@ fn fs_final(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
   let f = mid_load(ip, vec2<i32>(1, 0), mx);
   let h = mid_load(ip, vec2<i32>(0, 1), mx);
 
-  // Bilateral de-band: neighbours are weighted by luma similarity to the center and drop to zero
-  // at ~2.5/255 (8-bit codes), so 1-2 code band steps are smoothed while real edges stay intact.
-  // easu_luma spans 0..2, hence the 0.5 to normalize the difference to 0..1.
   let eL = easu_luma(e0);
   let thrCodes = deband_threshold_codes(eL);
   let invThr = 0.5 * 255.0 / thrCodes;
-  let wb = clamp(1.0 - abs(easu_luma(b) - eL) * invThr, 0.0, 1.0);
-  let wd = clamp(1.0 - abs(easu_luma(d) - eL) * invThr, 0.0, 1.0);
-  let wf = clamp(1.0 - abs(easu_luma(f) - eL) * invThr, 0.0, 1.0);
-  let wh = clamp(1.0 - abs(easu_luma(h) - eL) * invThr, 0.0, 1.0);
-  var e = (e0 + b * wb + d * wd + f * wf + h * wh) / (1.0 + wb + wd + wf + wh);
+  var e = deband_cross(e0, b, d, f, h, eL, invThr);
   let hiW = clamp((thrCodes - DEBAND_BASE_CODES) / DEBAND_HI_SPAN, 0.0, 1.0);
   if (thrCodes > DEBAND_BASE_CODES + 0.1) {
     e = deband_wide(ip, mx, e, eL, invThr, hiW);
   }
-  var col = e;
 
-  let sharp = P.flags.w;
-  if (P.flags.x > 0.5 && sharp > 0.001) {
-    let amount = exp2(-(1.0 - sharp) * 2.0) * min(1.0, sharp * 20.0);
-    // RCAS works on the raw neighbours and would re-sharpen the noise just smoothed away: back it off on flat bright areas.
-    let rg = max(max(easu_luma(b), easu_luma(d)), max(max(easu_luma(f), easu_luma(h)), eL))
-      - min(min(easu_luma(b), easu_luma(d)), min(min(easu_luma(f), easu_luma(h)), eL));
-    let flat = 1.0 - smoothstep(0.03, 0.12, rg);
-    col = rcas(b, d, e, f, h, amount * (1.0 - 0.9 * hiW * flat));
+  return final_finish(sharpen(b, d, e, f, h, eL, hiW), pos.xy);
+}
+
+// The AI upscaler's final pass: the doubled luma resampled to the destination with the source's chroma, then fs_final's de-band (the wide ring
+// as in fs_final_direct), RCAS and tail.
+fn final_ai(pos: vec4<f32>) -> vec4<f32> {
+  let local = pos.xy - P.dstRect.xy;
+  if (local.x < 0.0 || local.y < 0.0 || local.x >= P.dstRect.z || local.y >= P.dstRect.w) {
+    return vec4<f32>(0.0, 0.0, 0.0, 1.0);
   }
 
-  return final_finish(col, pos.xy);
+  let ch = chroma_at(local);
+
+  let e0 = ai_rgb(local, ch);
+  let b = ai_rgb(local + vec2<f32>(0.0, -1.0), ch);
+  let d = ai_rgb(local + vec2<f32>(-1.0, 0.0), ch);
+  let f = ai_rgb(local + vec2<f32>(1.0, 0.0), ch);
+  let h = ai_rgb(local + vec2<f32>(0.0, 1.0), ch);
+
+  let eL = easu_luma(e0);
+  let thrCodes = deband_threshold_codes(eL);
+  let invThr = 0.5 * 255.0 / thrCodes;
+  var e = deband_cross(e0, b, d, f, h, eL, invThr);
+  let hiW = clamp((thrCodes - DEBAND_BASE_CODES) / DEBAND_HI_SPAN, 0.0, 1.0);
+  if (thrCodes > DEBAND_BASE_CODES + 0.1) {
+    e = deband_wide_ai(local, pos.xy, ch, e, eL, invThr, hiW);
+  }
+
+  return final_finish(sharpen(b, d, e, f, h, eL, hiW), pos.xy);
+}
+
+@fragment
+fn fs_final_ai(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
+  return final_ai(pos);
+}
+
+// final_ai from the r16float 2x luma that the compute network writes where the device can (`texture-formats-tier1`).
+@fragment
+fn fs_final_ai_r16(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
+  aiOutIsLuma = true;
+  return final_ai(pos);
+}
+
+// MicroSR's final pass (f16 path, micro.ts): the upscaled luma, loaded 1:1, with the source's chroma, then as final_ai.
+@fragment
+fn fs_final_micro(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
+  let local = pos.xy - P.dstRect.xy;
+  if (local.x < 0.0 || local.y < 0.0 || local.x >= P.dstRect.z || local.y >= P.dstRect.w) {
+    return vec4<f32>(0.0, 0.0, 0.0, 1.0);
+  }
+
+  let ip = vec2<i32>(floor(local));
+  let mx = vec2<i32>(textureDimensions(aiOut)) - vec2<i32>(1);
+  let ch = chroma_at(local);
+  let e0 = micro_rgb(ip, mx, ch);
+  let b = micro_rgb(ip + vec2<i32>(0, -1), mx, ch);
+  let d = micro_rgb(ip + vec2<i32>(-1, 0), mx, ch);
+  let f = micro_rgb(ip + vec2<i32>(1, 0), mx, ch);
+  let h = micro_rgb(ip + vec2<i32>(0, 1), mx, ch);
+
+  let eL = easu_luma(e0);
+  let thrCodes = deband_threshold_codes(eL);
+  let invThr = 0.5 * 255.0 / thrCodes;
+  var e = deband_cross(e0, b, d, f, h, eL, invThr);
+  let hiW = clamp((thrCodes - DEBAND_BASE_CODES) / DEBAND_HI_SPAN, 0.0, 1.0);
+  if (thrCodes > DEBAND_BASE_CODES + 0.1) {
+    e = deband_wide_micro(ip, mx, pos.xy, ch, e, eL, invThr, hiW);
+  }
+
+  return final_finish(sharpen(b, d, e, f, h, eL, hiW), pos.xy);
 }
 
 // Single-pass final shader for HDR without upscaling: reads srcTex directly and avoids the intermediate rgba16float pass.
@@ -592,11 +736,7 @@ fn fs_final_direct(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> 
   let eL = easu_luma(e0);
   let thrCodes = deband_threshold_codes(eL);
   let invThr = 0.5 * 255.0 / thrCodes;
-  let wb = clamp(1.0 - abs(easu_luma(b) - eL) * invThr, 0.0, 1.0);
-  let wd = clamp(1.0 - abs(easu_luma(d) - eL) * invThr, 0.0, 1.0);
-  let wf = clamp(1.0 - abs(easu_luma(f) - eL) * invThr, 0.0, 1.0);
-  let wh = clamp(1.0 - abs(easu_luma(h) - eL) * invThr, 0.0, 1.0);
-  var e = (e0 + b * wb + d * wd + f * wf + h * wh) / (1.0 + wb + wd + wf + wh);
+  var e = deband_cross(e0, b, d, f, h, eL, invThr);
   let hiW = clamp((thrCodes - DEBAND_BASE_CODES) / DEBAND_HI_SPAN, 0.0, 1.0);
   if (thrCodes > DEBAND_BASE_CODES + 0.1) {
     e = deband_wide_direct(fp, mx, pos.xy, e, eL, invThr, hiW);

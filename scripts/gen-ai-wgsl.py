@@ -42,10 +42,11 @@ def archs():
 def gen_micro(w):
     """MicroSR-1Pass: one fragment pass that replaces fs_easu. Per output pixel it reads the 4x4 source window at EASU's position, runs
     18 -> hid -> hid -> 16 (ReLU) on the luma taps and the phase, and applies the resulting normalised 4x4 kernel (bicubic + learned correction)
-    to the RGB taps, so chroma needs no second upscaler. The result is clamped per channel to the min / max of the 4 nearest texels (EASU's deringing). Weights at the start of `aiw` (layout: scripts/ai_ref.py micro_forward)."""
+    to the RGB taps, so chroma needs no second upscaler. The result is clamped per channel to the min / max of the 4 nearest texels (EASU's deringing). A window whose luma spans at most 3 codes skips the network: the bicubic kernel alone, same clamp. Weights at the start of `aiw` (layout: scripts/ai_ref.py micro_forward)."""
     w("// MicroSR-1Pass: a kernel-predicting network in the upscale pass itself (entry point fs_easu_micro_<hid>)")
     w("// 4x4 taps around EASU's base texel (row-major from base - 1): luma minus the mean of the 4 nearest, plus (phase - 0.5) = 18 inputs; hid -> hid ReLU;")
     w("// 16 outputs correct the bicubic (a = -0.75) kernel of the phase, re-centred to sum 1. The kernel is applied to the RGB taps, then clamped to the 4 nearest texels' range. No textures between layers.")
+    w("// Flat windows (luma range of the 16 taps <= 3/255) skip the network and use the bicubic kernel as is.")
     w("fn micro_cub(x: f32) -> f32 {")
     w("  let d = abs(x);")
     w("  if (d <= 1.0) {")
@@ -70,6 +71,25 @@ def gen_micro(w):
             w(f"  let c{k} = src_load(fp, vec2<i32>({k % 4 - 1}, {k // 4 - 1}), mx);")
         for k in range(16):
             w(f"  let t{k} = luma709(c{k});")
+
+        def fold(op, a, b):
+            """op over t{a} .. t{b-1} as a balanced tree."""
+            if b - a == 1:
+                return f"t{a}"
+            mid = (a + b) // 2
+            return f"{op}({fold(op, a, mid)}, {fold(op, mid, b)})"
+
+        w(f"  let tmin = {fold('min', 0, 16)};")
+        w(f"  let tmax = {fold('max', 0, 16)};")
+        w("  let wx = vec4<f32>(micro_cub(-1.0 - pp.x), micro_cub(-pp.x), micro_cub(1.0 - pp.x), micro_cub(2.0 - pp.x));")
+        w("  let wy = vec4<f32>(micro_cub(-1.0 - pp.y), micro_cub(-pp.y), micro_cub(1.0 - pp.y), micro_cub(2.0 - pp.y));")
+        w("  // Deringing range: the 4 nearest texels.")
+        w("  let lo = min(min(c5, c6), min(c9, c10));")
+        w("  let hi = max(max(c5, c6), max(c9, c10));")
+        w("  if (tmax - tmin <= 3.0 / 255.0) {")
+        rows = " + ".join(f"wy[{r}] * (" + " + ".join(f"wx[{c}] * c{r * 4 + c}" for c in range(4)) + ")" for r in range(4))
+        w(f"    return vec4<f32>(clamp({rows}, lo, hi), 1.0);")
+        w("  }")
         w("  let m = (t5 + t6 + t9 + t10) * 0.25;")
         for j in range(4):
             w(f"  let x{j} = vec4<f32>(t{4 * j} - m, t{4 * j + 1} - m, t{4 * j + 2} - m, t{4 * j + 3} - m);")
@@ -83,14 +103,10 @@ def gen_micro(w):
         for og in range(4):
             terms = " + ".join(f"ai_mat({o3 + (og * g + ig) * 4}u) * q{ig}" for ig in range(g))
             w(f"  let k{og} = {terms} + aiw[{o3 + 16 * g + og}u];")
-        w("  let wx = vec4<f32>(micro_cub(-1.0 - pp.x), micro_cub(-pp.x), micro_cub(1.0 - pp.x), micro_cub(2.0 - pp.x));")
-        w("  let wy = vec4<f32>(micro_cub(-1.0 - pp.y), micro_cub(-pp.y), micro_cub(1.0 - pp.y), micro_cub(2.0 - pp.y));")
         for r in range(4):
             w(f"  let r{r} = wy[{r}] * wx + k{r};")
         w("  let corr = ((r0.x + r0.y + r0.z + r0.w) + (r1.x + r1.y + r1.z + r1.w) + (r2.x + r2.y + r2.z + r2.w) + (r3.x + r3.y + r3.z + r3.w) - 1.0) * 0.0625;")
         terms = " + ".join(f"(r{k // 4}[{k % 4}] - corr) * c{k}" for k in range(16))
-        w("  let lo = min(min(c5, c6), min(c9, c10));")
-        w("  let hi = max(max(c5, c6), max(c9, c10));")
         w(f"  return vec4<f32>(clamp({terms}, lo, hi), 1.0);")
         w("}")
         w("")
@@ -118,8 +134,13 @@ def gen():
         w(f"@group(0) @binding({11 + i}) var aiIn{i}: texture_2d<f32>;")
     for i in range(4):
         w(f"@group(0) @binding({15 + i}) var aiSkip{i}: texture_2d<f32>;")
-    w("// Last layer output (4 depth-to-space components per source pixel), read by fs_easu_ai.")
+    w("// Last layer output (4 depth-to-space components per source pixel), read by fs_final_ai.")
     w("@group(0) @binding(19) var aiOut: texture_2d<f32>;")
+    w("")
+    w("// Source luma from the YCbCr prepass (prepassTex, see shaders.wgsl fs_ycc_prepass), edges clamped.")
+    w("fn ai_luma(p: vec2<i32>, mx: vec2<i32>) -> f32 {")
+    w("  return textureLoad(prepassTex, clamp(p, vec2<i32>(0), mx), 0).r;")
+    w("}")
     w("")
     for n in sorted({ch // 4 for ch in chans}):
         w(f"struct AiOut{n} {{")
@@ -135,9 +156,9 @@ def gen():
     w("// Bicubic (a = -0.75, edges clamped) 2x of the source luma: the 4 depth-to-space samples of the source pixel at `fp`, read from the")
     w("// 5x5 source neighbourhood. Residual networks add their correction to this.")
     w("fn ai_bicubic(fp: vec2<i32>) -> vec4<f32> {")
-    w("  let sm = vec2<i32>(src_dims()) - vec2<i32>(1);")
+    w("  let sm = vec2<i32>(textureDimensions(prepassTex)) - vec2<i32>(1);")
     for r in range(-2, 3):
-        w(f"  let r{r + 2} = array<f32, 5>(" + ", ".join(f"luma709(src_load(fp, vec2<i32>({c}, {r}), sm))" for c in range(-2, 3)) + ");")
+        w(f"  let r{r + 2} = array<f32, 5>(" + ", ".join(f"ai_luma(fp + vec2<i32>({c}, {r}), sm)" for c in range(-2, 3)) + ");")
     for r in range(5):
         for d in range(2):
             terms = " + ".join(f"{f(BIC[d, c])} * r{r}[{c}]" for c in range(5) if abs(BIC[d, c]) > 1e-9)
@@ -157,13 +178,13 @@ def gen():
         acc = [f"a{i}" for i in range(g)]
         w(f"// {ch} channels")
         w(f"fn ai_l0_{ch}(pos: vec4<f32>, relu: bool) -> {out_t} {{")
-        w("  let mx = vec2<i32>(src_dims()) - vec2<i32>(1);")
+        w("  let mx = vec2<i32>(textureDimensions(prepassTex)) - vec2<i32>(1);")
         w("  let fp = vec2<i32>(pos.xy);")
         for og in range(g):
             w(f"  var a{og} = aiw[{9 * g + og}u];")
         for t, (dx, dy) in enumerate(TAPS):
             w("  {")
-            w(f"    let y = luma709(src_load(fp, vec2<i32>({dx}, {dy}), mx));")
+            w(f"    let y = ai_luma(fp + vec2<i32>({dx}, {dy}), mx);")
             for og in range(g):
                 w(f"    a{og} = a{og} + aiw[{og * 9 + t}u] * y;")
             w("  }")

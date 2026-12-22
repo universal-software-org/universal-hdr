@@ -1,8 +1,8 @@
 # Formal checks
 
-Not part of `npm run check` or CI, so run them by hand after changing the code they model.
+Quint/TLC safety checks, SHA-256 spec-lock verification (`formal/spec.lock`), and the 11/11 mutation-break suite run in CI (`formal` job in `.github/workflows/ci.yml`). Lean 4 is run locally when changing the highlight curve.
 
-- [SPEC.md](SPEC.md): what each check promises, in plain words (draft, awaiting review).
+- [SPEC.md](SPEC.md): what each check promises, in plain words (locked in `formal/spec.lock`).
 - `claim.qnt`: a [Quint](https://quint.sh/) model of how two installed copies share a page's videos (`src/content/claim.ts`).
 - `overlay.qnt`: a Quint model of the overlays and the GPU device they share (`overlay.ts`, `gpu.ts`): device loss, teardown during startup, the idle release.
 - `lean/ToneCurve.lean`: a Lean 4 + Mathlib proof that the HDR highlight curve never dips, over real numbers (not GPU floats).

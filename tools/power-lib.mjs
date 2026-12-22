@@ -6,15 +6,22 @@
 // result tables (single run, or repeated alternated rounds with a noise check).
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import path from 'node:path';
 
 const FIELDS = 'power.draw,clocks.sm,clocks.mem,utilization.gpu,pstate';
+
+/** typeperf.exe from PATH, else from System32 (WSL can be set up without the Windows PATH). */
+const typeperf = () =>
+  (process.env.PATH || '').split(path.delimiter).some((d) => d && fs.existsSync(path.join(d, 'typeperf.exe')))
+    ? 'typeperf.exe'
+    : '/mnt/c/Windows/System32/typeperf.exe';
 
 /** Intel: one `typeperf` process streaming the RAPL counters (milliwatts) once a second; `watts` is the whole package, `gfx` the graphics part. */
 let intel = null;
 function intelSampler() {
   if (intel) return intel;
   const cols = ['DRAM', 'PKG', 'PP0', 'PP1'];
-  const proc = spawn('typeperf.exe', [...cols.map((c) => `\\Energy Meter(RAPL_Package0_${c})\\Power`), '-si', '1'], {
+  const proc = spawn(typeperf(), [...cols.map((c) => `\\Energy Meter(RAPL_Package0_${c})\\Power`), '-si', '1'], {
     stdio: ['ignore', 'pipe', 'ignore'],
   });
   intel = { proc, rows: [], buf: '' };
@@ -183,22 +190,31 @@ export function printRepeatTable(rounds, dbGain = {}) {
   const n = rounds.length;
   const pad = (s, k) => String(s).padEnd(k);
   const at = (r, label) => rounds[r].find((x) => x.label === label);
+  const hasGfx = at(0, labels[0]).gfx !== undefined;
   const base = stats(rounds.map((_, r) => at(r, labels[0]).watts));
+  const baseGfx = hasGfx ? stats(rounds.map((_, r) => at(r, labels[0]).gfx)) : null;
   console.log(
-    `\n${n} rounds, order alternated. Baseline "${labels[0]}": ${base.mean.toFixed(1)} W, sd ${base.sd.toFixed(1)} W between rounds.`,
+    `\n${n} rounds, order alternated. Baseline "${labels[0]}": ${base.mean.toFixed(1)} W pkg (sd ${base.sd.toFixed(1)} W)${baseGfx ? `, ${baseGfx.mean.toFixed(2)} W gfx (sd ${baseGfx.sd.toFixed(2)} W)` : ''} between rounds.`,
   );
-  console.log(`${pad('label', 10)}${pad('mean W', 9)}${pad('delta W', 9)}${pad('+-sd', 7)}${pad('verdict', 14)}W/dB`);
+  console.log(
+    `${pad('label', 10)}${pad('pkg W', 8)}${pad('dPkg', 8)}${pad('+-sd', 6)}${pad('pkg verdict', 14)}${hasGfx ? pad('gfx W', 8) + pad('dGfx', 8) + pad('+-sd', 7) + pad('gfx verdict', 14) : ''}${hasGfx ? 'gfx W/dB' : 'W/dB'}`,
+  );
   for (const label of labels) {
     const w = stats(rounds.map((_, r) => at(r, label).watts));
+    const g = hasGfx ? stats(rounds.map((_, r) => at(r, label).gfx)) : null;
     if (label === labels[0]) {
-      console.log(`${pad(label, 10)}${pad(w.mean.toFixed(1), 9)}${pad('-', 9)}${pad('', 7)}`);
+      console.log(
+        `${pad(label, 10)}${pad(w.mean.toFixed(1), 8)}${pad('-', 8)}${pad('', 6)}${pad('', 14)}${g ? pad(g.mean.toFixed(2), 8) + pad('-', 8) : ''}`,
+      );
       continue;
     }
     const d = stats(rounds.map((_, r) => at(r, label).watts - at(r, labels[0]).watts));
     const real = n >= 3 && Math.abs(d.mean) > (2 * d.sd) / Math.sqrt(n);
-    const perDb = dbGain[label] > 0 ? (d.mean / dbGain[label]).toFixed(2) : '';
+    const dg = hasGfx ? stats(rounds.map((_, r) => at(r, label).gfx - at(r, labels[0]).gfx)) : null;
+    const realG = dg ? n >= 3 && Math.abs(dg.mean) > (2 * dg.sd) / Math.sqrt(n) : false;
+    const perDb = dbGain[label] > 0 ? ((dg ? dg.mean : d.mean) / dbGain[label]).toFixed(2) : '';
     console.log(
-      `${pad(label, 10)}${pad(w.mean.toFixed(1), 9)}${pad((d.mean >= 0 ? '+' : '') + d.mean.toFixed(1), 9)}${pad(d.sd.toFixed(1), 7)}${pad(n < 3 ? 'n < 3' : real ? 'above noise' : 'within noise', 14)}${perDb}`,
+      `${pad(label, 10)}${pad(w.mean.toFixed(1), 8)}${pad((d.mean >= 0 ? '+' : '') + d.mean.toFixed(1), 8)}${pad(d.sd.toFixed(1), 6)}${pad(n < 3 ? 'n < 3' : real ? 'above noise' : 'within noise', 14)}${dg ? pad(g.mean.toFixed(2), 8) + pad((dg.mean >= 0 ? '+' : '') + dg.mean.toFixed(2), 8) + pad(dg.sd.toFixed(2), 7) + pad(n < 3 ? 'n < 3' : realG ? 'above noise' : 'within noise', 14) : ''}${perDb}`,
     );
   }
 }

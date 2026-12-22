@@ -7,7 +7,9 @@
 //
 // Usage: node tools/power-auto/run.mjs [--clip file.mp4] [--dst-width 2721] [--seconds 30] [--warmup 8] [--labels off,low,medium,high,max]
 //        labels also: disabled (extension off), passthru (canvas, no HDR), hdr (= off)
-//        [--csv out.csv] [--gpu 0] [--repeats 3] [--db low=2.1,medium=3.4]
+//        [--csv out.csv] [--gpu 0] [--repeats 3] [--db low=2.1,medium=3.4] [--timing]
+// --timing: also report the mean GPU ms per stage (ai / resample / final / total) for each label, from the content script's `uhdr-timing` log
+//        (starts Chrome with --enable-webgpu-developer-features). Logs every 60 measured frames, so use --seconds 5 or more.
 // --repeats N: run all labels N times, the order reversed every other round, and report each label's delta over the first label of the same
 //        round with a within-noise check (an offload is only credited with a saving above that noise). Default 1 (the plain table).
 // --db: quality gain of a label over the first one in dB (from tools/vsr-harness.mjs); adds a W per dB column to the repeats table.
@@ -49,6 +51,7 @@ const labels = arg('labels', 'off,low,medium,high,max')
   .filter(Boolean);
 const csvPath = arg('csv', '');
 const gpu = arg('gpu', '0');
+const timing = process.argv.includes('--timing');
 const repeats = Number(arg('repeats', 1));
 const dbGain = Object.fromEntries(
   arg('db', '')
@@ -71,6 +74,8 @@ const wslTemp = execFileSync('wslpath', ['-u', winTemp], { encoding: 'utf8' }).t
 const profile = `${winTemp}\\uhdr-power-profile`;
 const extWin = `${winTemp}\\uhdr-power-ext`;
 const extWsl = path.join(wslTemp, 'uhdr-power-ext');
+const profileWsl = path.join(wslTemp, 'uhdr-power-profile');
+fs.rmSync(profileWsl, { recursive: true, force: true });
 
 // The extension, copied somewhere Windows Chrome can read.
 const extSrc = arg('ext', '') ? path.resolve(arg('ext', '')) : path.join(root, '.output/chrome-mv3'); // --ext: an already built extension folder (e.g. an older build to compare)
@@ -110,9 +115,11 @@ if (!clip) {
     if (r.status !== 0) throw new Error('ffmpeg could not make the test clip');
   }
 }
-const page = `<!doctype html><meta charset=utf-8><style>html,body{margin:0;background:#000;overflow:hidden}</style>
+// The content script reads the timing switch from the page's localStorage when it takes its GPU device, so it is set by the page itself.
+const timingScript = `<script>localStorage.${timing ? "setItem('uhdr-timing', '1')" : "removeItem('uhdr-timing')"}</script>`;
+const page = `<!doctype html><meta charset=utf-8>${timingScript}<style>html,body{margin:0;background:#000;overflow:hidden}</style>
 <video id=v src="/clip.mp4" muted loop autoplay playsinline></video>
-<script>const v=document.getElementById('v');v.style.width=(${dstWidth}/devicePixelRatio)+'px';v.play();</script>`;
+<script>const v=document.getElementById('v');v.style.width=(${dstWidth}/devicePixelRatio)+'px';const go=()=>v.play().catch(()=>{});v.addEventListener('canplay',go);v.addEventListener('pause',go);go();setInterval(()=>{if(v.paused)go();},1000);</script>`;
 const server = http
   .createServer((req, res) => {
     if (req.url === '/' || req.url === '/index.html')
@@ -140,6 +147,7 @@ const child = spawn(
     `--remote-debugging-port=${CDP_PORT}`,
     `--remote-allow-origins=*`,
     '--enable-unsafe-extension-debugging', // lets the DevTools protocol load the unpacked extension (--load-extension is ignored by current Chrome)
+    ...(timing ? ['--enable-webgpu-developer-features'] : []),
     ...(process.env.CHROME_ARGS || '').split(' ').filter(Boolean),
     '--no-first-run',
     '--no-default-browser-check',
@@ -199,8 +207,10 @@ async function connect() {
   });
   let nextId = 1;
   const pending = new Map();
+  const listeners = [];
   ws.onmessage = (ev) => {
     const msg = JSON.parse(ev.data);
+    if (msg.method) for (const l of listeners) l(msg);
     const p = pending.get(msg.id);
     if (!p) return;
     pending.delete(msg.id);
@@ -214,7 +224,7 @@ async function connect() {
         const timer = setTimeout(() => {
           pending.delete(id);
           reject(new Error(`${method} timed out`));
-        }, 15000);
+        }, 45000);
         pending.set(id, {
           resolve: (v) => {
             clearTimeout(timer);
@@ -227,6 +237,7 @@ async function connect() {
         });
         ws.send(JSON.stringify({ id, method, params, sessionId }));
       }),
+    onEvent: (listener) => listeners.push(listener),
     close: () => ws.close(),
   };
 }
@@ -252,24 +263,60 @@ try {
     );
   }
   if (!worker) throw new Error('the extension loaded but its service worker never started');
-  const { sessionId } = await cdp.call('Target.attachToTarget', { targetId: worker.targetId, flatten: true });
+  const { sessionId } = await cdp.call('Target.attachToTarget', {
+    targetId: worker.targetId,
+    flatten: true,
+  });
+  const evaluate = (expression) =>
+    cdp.call('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }, sessionId).then((r) => {
+      if (r.exceptionDetails) throw new Error(JSON.stringify(r.exceptionDetails));
+      return r.result.value;
+    });
   const set = (values) =>
-    cdp
-      .call(
-        'Runtime.evaluate',
-        {
-          expression: `chrome.storage.local.get('uhdr').then((r) => chrome.storage.local.set({ uhdr: { ...(r.uhdr || {}), ...${JSON.stringify(values)} } }))`,
-          awaitPromise: true,
-          returnByValue: true,
-        },
-        sessionId,
-      )
-      .then((r) => {
-        if (r.exceptionDetails) throw new Error(JSON.stringify(r.exceptionDetails));
-      });
-  await cdp.call('Target.createTarget', { url: `http://localhost:${HTTP_PORT}/` });
+    evaluate(
+      `chrome.storage.local.get('uhdr').then((r) => chrome.storage.local.set({ uhdr: { ...(r.uhdr || {}), ...${JSON.stringify(values)} } }))`,
+    );
+  // Without this, Auto power detection can keep the neural presets from running; set before the page so the GPU is picked with it too.
+  await set({ powerSource: 'plugged' });
+  const { targetId } = await cdp.call('Target.createTarget', {
+    url: `http://localhost:${HTTP_PORT}/`,
+  });
+  await cdp.call('Target.activateTarget', { targetId });
+
+  // --timing: the content script's console lines, collected per label while sampling.
+  let timings = null;
+  const byLabel = new Map();
+  if (timing) {
+    const page = await cdp.call('Target.attachToTarget', {
+      targetId,
+      flatten: true,
+    });
+    const re = /GPU ms per frame over \d+: ai (\S+) resample (\S+) final (\S+) total (\S+)/;
+    cdp.onEvent((msg) => {
+      if (msg.sessionId !== page.sessionId || msg.method !== 'Runtime.consoleAPICalled') return;
+      const m = re.exec(msg.params.args[0]?.value ?? '');
+      if (m) timings?.push(m.slice(1).map(Number)); // '-' (the stage did not run) becomes NaN
+    });
+    await cdp.call('Runtime.enable', {}, page.sessionId);
+  }
   console.log('Chrome and the extension are up; letting the video start...');
   await sleep(6000);
+
+  /** Warns when the overlay is not doing what the label asks for, so its numbers are not mistaken for that preset's. */
+  async function checkOverlay(label) {
+    if (label === 'disabled' || label.startsWith('x:')) return;
+    const status = await evaluate(
+      `chrome.tabs.query({ url: 'http://localhost/*' }).then(([tab]) => chrome.scripting.executeScript({ target: { tabId: tab.id }, func: () => globalThis.__uhdrStatus?.() })).then(([r]) => r.result)`,
+    );
+    const o = status?.overlays?.[0];
+    const warn = (why) => console.log(`Warning: "${label}": ${why}`);
+    if (!o) return warn(`no overlay attached (${status?.gpuError ?? status?.failures?.[0]?.reason ?? 'no status'})`);
+    if (o.state !== 'running') warn(`the overlay is ${o.state}`);
+    if (!LABELS[label] && label !== 'low' && o.tier === 'low')
+      warn(
+        `fell back to ${o.upscaler} (canvas ${o.w}x${o.h}, src ${o.srcW}x${o.srcH})${o.upscalerNote ? ` (${o.upscalerNote.text})` : ''}`,
+      );
+  }
 
   const all = [];
   const rounds = [];
@@ -282,14 +329,26 @@ try {
         LABELS[label] ??
           (label.startsWith('x:')
             ? { enabled: true, hdr: false, vsr: false, dbgSkip: label.slice(2) }
-            : { enabled: true, hdr: true, vsr: true, preset: label }),
+            : {
+                enabled: true,
+                hdr: true,
+                vsr: true,
+                preset: label,
+                powerSource: 'plugged',
+              }),
       );
       console.log(
         `${repeats > 1 ? `round ${round + 1}/${repeats} ` : ''}"${label}": warming up ${warmup}s, sampling ${seconds}s`,
       );
       await sleep(2000); // the content script applies the change on storage.onChanged
       await collect(warmup, gpu);
+      await checkOverlay(label);
+      if (timing) {
+        if (!byLabel.has(label)) byLabel.set(label, []);
+        timings = byLabel.get(label);
+      }
       const rows = await collect(seconds, gpu);
+      timings = null;
       for (const r of rows) all.push({ label, round, ...r });
       results.push(summarize(label, rows));
     }
@@ -298,9 +357,21 @@ try {
   const results = rounds[0];
   if (repeats > 1) printRepeatTable(rounds, dbGain);
   else printTable(results);
-  if (results.length > 1 && Math.max(...results.slice(1).map((r) => Math.abs(r.watts - results[0].watts))) < 1) {
+  if (timing) {
+    const cell = (v) => String(v).padEnd(10);
+    console.log(`\nMean GPU ms per frame\n${['preset', 'ai', 'resample', 'final', 'total'].map(cell).join('')}`);
+    for (const label of labels) {
+      const rows = byLabel.get(label) ?? [];
+      const col = (i) => {
+        const v = rows.map((r) => r[i]).filter(Number.isFinite);
+        return v.length ? (v.reduce((x, y) => x + y, 0) / v.length).toFixed(3) : '-';
+      };
+      console.log([label, col(0), col(1), col(2), col(3)].map(cell).join(''));
+    }
+  }
+  if (results.length > 1 && Math.max(...results.slice(1).map((r) => Math.abs(r.watts - results[0].watts))) < 0.2) {
     console.log(
-      '\nWarning: no preset differed from the first by 1 W. The extension may not have applied the settings (is the video visible and playing?).',
+      '\nWarning: no preset differed from the first by 0.2 W. The extension may not have applied the settings (is the video visible and playing?).',
     );
   }
   if (csvPath) writeCsv(csvPath, all);

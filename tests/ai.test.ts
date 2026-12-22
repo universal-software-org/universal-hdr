@@ -219,18 +219,28 @@ describe('presets', () => {
   const row = (power: 'plugged' | 'battery' | 'unknown', h: number, scale: number) =>
     `${pick(power, h, 30, scale)}/${pick(power, h, 60, scale)}`;
 
-  it('auto plugged in picks by quality per watt: High for small or slow sources, Medium and Lite for larger ones', () => {
+  it('auto plugged in picks by quality per watt: High for small or slow sources, Medium for larger ones', () => {
     expect([480, 720, 1080, 1440].map((h) => row('plugged', h, 1.4))).toEqual([
       'high/high',
       'high/high',
       'high/medium',
-      'medium/lite',
+      'medium/medium',
     ]);
     expect([480, 720, 1080].map((h) => row('plugged', h, 2))).toEqual(['high/high', 'high/medium', 'medium/medium']);
     expect([480, 720].map((h) => row('plugged', h, 3))).toEqual(['high/high', 'high/medium']);
-    expect(row('plugged', 1440, 1.5)).toBe('medium/lite');
+    expect(row('plugged', 1440, 1.5)).toBe('medium/medium');
     expect(row('plugged', 1440, 2)).toBe('medium/medium'); // a 4K display: High on 1440p is not worth the power
     expect(tier({ srcW: 320, srcH: 180, dstW: 3840, dstH: 2160, fps: 24 })).toBe('high'); // tiny video: still not Max
+    // With shader-f16, plugged-in integrated GPUs lift the Lite cap (Medium at 1080p, High at 720p30) while battery stays capped at Lite.
+    expect(tier({ power: 'plugged', integratedGpu: true, fastF16: true, dstW: 2721, dstH: 1530, fps: 30 })).toBe(
+      'medium',
+    );
+    expect(
+      tier({ power: 'plugged', integratedGpu: true, fastF16: true, srcW: 1280, srcH: 720, dstW: 1792, dstH: 1008 }),
+    ).toBe('high');
+    expect(tier({ power: 'battery', integratedGpu: true, fastF16: true, dstW: 2721, dstH: 1530, fps: 30 })).toBe(
+      'lite',
+    );
   });
 
   it('auto on battery: Lite is the ceiling, Low once the work is not worth the battery', () => {

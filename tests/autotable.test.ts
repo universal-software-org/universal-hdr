@@ -30,11 +30,12 @@ describe('auto table', () => {
     expect(AUTO_TIERS.find((r) => r.tier === 'max')!.auto).toBe(false);
   });
 
-  it('cost follows the model shape: C1F8 1512 + EASU, MicroSR-12 568 per output pixel', () => {
+  it('cost follows the model shape: C1F8 1512, C2F12 4428 (no EASU), MicroSR-12 568 per output pixel', () => {
     const row = (t: string) => AUTO_TIERS.find((r) => r.tier === t)!;
-    expect(costPerSourcePx(row('medium'), 1) - costPerSourcePx(row('low'), 1)).toBe(1512);
+    expect(costPerSourcePx(row('medium'), 1)).toBe(1512);
+    expect(costPerSourcePx(row('medium'), 2)).toBe(1512);
     expect(costPerSourcePx(row('lite'), 2)).toBe(568 * 4);
-    expect(costPerSourcePx(row('high'), 1) - costPerSourcePx(row('low'), 1)).toBe(4428);
+    expect(costPerSourcePx(row('high'), 1)).toBe(4428);
   });
 
   it('gain interpolates in log(scale) and clamps outside the listed range', () => {
@@ -120,6 +121,14 @@ describe('pickTier', () => {
       },
     ];
     expect(pickTier(t, { scale: 2, srcPixelsPerSec: 62e6, power: 'battery' }).row.tier).toBe('lite');
+  });
+
+  it('fastF16 scales LAMBDA down to match the faster compute/luma paths', () => {
+    const base = pickTier(AUTO_TIERS, { scale: 1.4, srcPixelsPerSec: 124e6, power: 'plugged', fastF16: false }).row
+      .tier;
+    const fast = pickTier(AUTO_TIERS, { scale: 1.4, srcPixelsPerSec: 124e6, power: 'plugged', fastF16: true }).row.tier;
+    expect(order.indexOf(fast)).toBeGreaterThanOrEqual(order.indexOf(base));
+    expect(fast).toBe('high');
   });
 
   it('hysteresis keeps the running tier slightly past its limit', () => {

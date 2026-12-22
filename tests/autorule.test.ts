@@ -26,6 +26,7 @@ const inputs: fc.Arbitrary<PresetInputs> = fc
     fps: fc.oneof(fc.constant(0), range(10, 120)),
     power: fc.constantFrom<PowerState>('battery', 'plugged', 'unknown'),
     integratedGpu: fc.boolean(),
+    fastF16: fc.boolean(),
   })
   .map(({ scaleW, scaleH, ...i }) => ({
     ...i,

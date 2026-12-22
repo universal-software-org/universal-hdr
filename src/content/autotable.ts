@@ -105,10 +105,16 @@ export function integratedGpu(info: GpuInfo | null): boolean {
 }
 
 /**
- * The least dB gained per extra GMAC/s (over the next tier down) that is worth taking. Measured power is about 28 GMAC/s per W on an RTX 3090 and about 90 on an Arc
- * (docs/power.md), so 0.0012 is about 0.03 dB per W extra, and the battery value asks five times that.
+ * The least dB gained per extra GMAC/s (over the next tier down) that is worth taking. Measured power on the fragment path is about 28 GMAC/s
+ * per W on an RTX 3090 and about 90 on an Arc (docs/power.md), so 0.0012 is about 0.03 dB per W extra, and the battery value asks five times that.
  */
 export const LAMBDA: Readonly<Record<PowerState, number>> = { plugged: 0.0012, unknown: 0.006, battery: 0.006 };
+
+/**
+ * Multiplier on LAMBDA when the device runs the `shader-f16` compute / luma paths (~2.5-3x more GMAC/s per W on Intel Arc B390, docs/power.md),
+ * preserving the same dB-per-watt threshold.
+ */
+export const FAST_F16_FACTOR = 0.4;
 
 /** Hysteresis: the tier that ran last time is kept until its step is this much less efficient than LAMBDA. */
 export const KEEP_FACTOR = 1.15;
@@ -116,7 +122,7 @@ export const KEEP_FACTOR = 1.15;
 /** Hysteresis only applies while the scale changed by less than this factor: a resize or fullscreen starts fresh, only fps jitter keeps the running tier. */
 export const SAME_SCALE = 1.05;
 
-/** The EASU pass that the doubling networks still run (their output is resampled with it), multiply-adds per output pixel. A rough figure. */
+/** Plain EASU (Low tier) multiply-adds per output pixel. A rough figure; AI doublers no longer run EASU (they use `fs_final_ai` directly). */
 export const EASU_MACS_PER_OUTPUT_PX = 300;
 
 /** Multiply-adds per source pixel for the row at upscale factor s (the networks run on the source grid; MicroSR and EASU on the output grid). */
@@ -131,8 +137,8 @@ export function costPerSourcePx(row: TierRow, s: number): number {
   }
   const m = modelList.models.find((x) => x.id === row.model);
   if (!m) throw new Error(`autotable: unknown model ${row.model}`);
-  // L0 9C, (mid + 1) hidden 9C^2, last 36C, per source pixel; then the EASU resample
-  return 9 * m.ch + (m.mid + 1) * 9 * m.ch * m.ch + 36 * m.ch + EASU_MACS_PER_OUTPUT_PX * s2;
+  // L0 9C, (mid + 1) hidden 9C^2, last 36C, per source pixel (fused final pass replaces EASU)
+  return 9 * m.ch + (m.mid + 1) * 9 * m.ch * m.ch + 36 * m.ch;
 }
 
 /** dB gain over EASU at upscale factor s. */
@@ -159,6 +165,10 @@ export interface PickInput {
   /** Source pixels per second (width x height x fps). */
   srcPixelsPerSec: number;
   power: PowerState;
+  /** The device runs the fast `shader-f16` compute / luma paths (~2.5-3x more GMAC/s per W). */
+  fastF16?: boolean;
+  /** Optional ceiling override (e.g. plugged-in `shader-f16` integrated GPUs use the battery LAMBDA but allow up to `high`). */
+  maxTier?: Tier;
   /** The tier chosen last time (hysteresis) and the scale it was chosen at: it is only kept while the scale is about the same (see SAME_SCALE). */
   prev?: Tier;
   prevScale?: number;
@@ -179,7 +189,7 @@ export interface Pick {
 export function pickTier(table: readonly TierRow[], inp: PickInput, gates = POWER_GATES, lambda = LAMBDA): Pick {
   const gate = gates[inp.power];
   const lo = table.findIndex((r) => r.tier === gate.min);
-  const hi = table.findIndex((r) => r.tier === gate.max);
+  const hi = table.findIndex((r) => r.tier === (inp.maxTier ?? gate.max));
   const s = inp.scale;
   const cand = table.slice(Math.max(lo, 0), hi < 0 ? table.length : hi + 1).filter((r) => r.auto && r.gains.length > 0);
   const cost = (r: TierRow): number => costPerSourcePx(r, s);
@@ -196,11 +206,12 @@ export function pickTier(table: readonly TierRow[], inp: PickInput, gates = POWE
     Math.max(s, inp.prevScale) / Math.min(s, inp.prevScale) < SAME_SCALE
       ? inp.prev
       : undefined;
+  const effLambda = lambda[inp.power] * (inp.fastF16 ? FAST_F16_FACTOR : 1);
   let cur = live[0] ?? table[0]!;
   for (const r of live.slice(1)) {
     const dg = gain(r) - gain(cur);
     const dc = ((cost(r) - cost(cur)) * inp.srcPixelsPerSec) / 1e9;
-    const need = lambda[inp.power] / (keep === r.tier ? KEEP_FACTOR : 1);
+    const need = effLambda / (keep === r.tier ? KEEP_FACTOR : 1);
     if (dg > 0 && dg >= need * dc) cur = r;
     else break;
   }

@@ -25,11 +25,13 @@ try {
     '4K': [3840, 2160],
   };
   const scales = [1.4, 2, 3];
-  for (const [label, power, integratedGpu] of [
-    ['plugged', 'plugged', false],
-    ['plugged, integrated GPU', 'plugged', true],
-    ['battery', 'battery', false],
-    ['unknown', 'unknown', false],
+  for (const [label, power, integratedGpu, fastF16] of [
+    ['plugged (shader-f16)', 'plugged', false, true],
+    ['plugged, integrated GPU (shader-f16)', 'plugged', true, true],
+    ['battery (shader-f16)', 'battery', false, true],
+    ['plugged (fallback, no f16)', 'plugged', false, false],
+    ['plugged, integrated GPU (fallback, no f16)', 'plugged', true, false],
+    ['battery (fallback, no f16)', 'battery', false, false],
   ]) {
     console.log(`\n${label} (each cell: 30 fps / 60 fps)`);
     console.log('source  ' + scales.map((s) => `${s}x`.padEnd(16)).join(''));
@@ -46,6 +48,7 @@ try {
             fps,
             power,
             integratedGpu,
+            fastF16,
           }).tier;
         return `${pick(30)} / ${pick(60)}`.padEnd(16);
       });

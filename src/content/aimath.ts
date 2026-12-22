@@ -25,8 +25,10 @@ export interface PresetInputs {
   /** Frame rate used for the pixel rate; 30 when unknown (paused). */
   fps: number;
   power: PowerState;
-  /** The page runs on an integrated GPU (`integratedGpu` in autotable.ts): Auto then keeps to the battery limits when plugged in. */
+  /** The page runs on an integrated GPU (`integratedGpu` in autotable.ts): Auto then uses the stricter battery LAMBDA even when plugged in. */
   integratedGpu?: boolean;
+  /** The device supports `shader-f16` (compute SIMD32 / fast Lite luma paths), ~2.5-3x more GMAC/s per W. */
+  fastF16?: boolean;
   /** The tier Auto picked last time (hysteresis). */
   prev?: Tier;
   /** The upscale factor `prev` was chosen at; Auto only keeps `prev` while the scale is about the same. */
@@ -84,6 +86,10 @@ export function resolvePreset(preset: Preset | string, i: PresetInputs): Resolve
     scale,
     srcPixelsPerSec: mps * 1e6,
     power: igpu ? 'battery' : i.power,
+    fastF16: i.fastF16,
+    // On `shader-f16` integrated GPUs (e.g. Intel Arc B390, Apple Silicon), plugged-in Medium/High sit at 0.6-2.3 W, so lift the Lite cap
+    // while keeping the stricter battery LAMBDA (and keeping actual battery capped at Lite).
+    ...(igpu && i.fastF16 ? { maxTier: 'high' as const } : {}),
     prev: i.prev,
     prevScale: i.prevScale,
   });

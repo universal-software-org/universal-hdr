@@ -36,6 +36,7 @@ export class UpscalerPolicy {
       fps: video.paused ? 30 : fps,
       power: state.power,
       integratedGpu: integratedGpu(gpuStatus.adapterInfo),
+      fastF16: gpuStatus.hasF16,
       prev: prevTier,
       prevScale: this.lastScale,
     });

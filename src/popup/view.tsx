@@ -19,6 +19,7 @@ export type Check = 'enabled' | 'hdr' | 'vsr' | 'batteryVsr' | 'batteryHdr';
 /** What the popup shows, computed by app.tsx. */
 export interface PopupModel {
   tab: Tab;
+  title: string;
   version: string;
   platform: Platform;
   /** This build can offer the companion app (its manifest declares the optional nativeMessaging permission). */
@@ -568,7 +569,7 @@ function AboutTab({ m }: { m: PopupModel }) {
       <section>
         <h2>About</h2>
         <p class="tight">
-          Universal HDR + VSR{' '}
+          {m.title}{' '}
           <span class="val" data-testid="aboutVersion">
             {m.version && `v${m.version}`}
           </span>
@@ -624,7 +625,7 @@ export function PopupView({ m, on }: { m: PopupModel; on: PopupActions }) {
   const tabs: Tab[] = ['Settings', 'About'];
   return (
     <>
-      <h1>Universal HDR + VSR</h1>
+      <h1>{m.title}</h1>
       <div class="tabs" role="tablist">
         {tabs.map((t) => (
           <button

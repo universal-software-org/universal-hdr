@@ -406,9 +406,11 @@ function Popup({ loaded }: { loaded: Loaded }) {
     companion.status === 'missing'
       ? ` (This extension's ID is ${chrome.runtime.id}; the app must allow it: uhdr-native --register ${chrome.runtime.id})`
       : '';
+  const manifest = chrome.runtime.getManifest();
   const m: PopupModel = {
     tab,
-    version: chrome.runtime.getManifest().version,
+    title: manifest.name || 'Universal HDR + VSR',
+    version: manifest.version,
     platform: detectPlatform(),
     companionOffered: companionOffered(),
     companionStatus: COMPANION_TEXT[companion.access ? companion.status : 'off'],

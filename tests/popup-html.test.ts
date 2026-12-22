@@ -14,6 +14,7 @@ const html = readFileSync(path.join(import.meta.dirname, '../src/entrypoints/pop
 function model(over: Partial<PopupModel> = {}): PopupModel {
   return {
     tab: 'Settings',
+    title: 'Universal HDR + VSR',
     version: '1.0.0',
     platform: 'windows',
     companionOffered: true,

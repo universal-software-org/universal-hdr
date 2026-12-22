@@ -36,6 +36,7 @@ export class FrameResources {
   readonly uniformBuffer: GPUBuffer;
   readonly histBuffer: GPUBuffer;
   readonly statsBuffer: GPUBuffer;
+  readonly statsBindGroup: GPUBindGroup;
   /** What the tone-map LUT was last built for ('' = not built since it was made). */
   toneLutKey = '';
   mid: MidTarget | null = null;
@@ -65,6 +66,15 @@ export class FrameResources {
       this.statsBuffer = this.own(
         device.createBuffer({ label: 'uhdr-stats', size: 32, usage: GPUBufferUsage.STORAGE }),
       );
+      this.statsBindGroup = device.createBindGroup({
+        label: 'uhdr-stats-bg',
+        layout: g.layoutStats,
+        entries: [
+          { binding: B.UNIFORMS, resource: { buffer: this.uniformBuffer } },
+          { binding: B.HIST, resource: { buffer: this.histBuffer } },
+          { binding: B.STATS_RW, resource: { buffer: this.statsBuffer } },
+        ],
+      });
       if (probe) this.probe = this.own(new PixelProbe(device, g.canvasFormat));
     } catch (err) {
       this.destroy(); // what was created before the failure
@@ -80,6 +90,11 @@ export class FrameResources {
   /** The bind group of the pass that builds the tone-map LUT (made with the LUT, which starts unbuilt: toneLutKey ''). */
   get toneLutBindGroup(): GPUBindGroup {
     return this.ensureToneLut().bindGroup;
+  }
+
+  /** View of the tone-map LUT for the direct single-pass final shader. */
+  get toneLutView(): GPUTextureView {
+    return this.ensureToneLut().view;
   }
 
   private ensureToneLut(): { texture: GPUTexture; view: GPUTextureView; bindGroup: GPUBindGroup } {
@@ -139,10 +154,8 @@ export class FrameResources {
         label: 'uhdr-compute-bg',
         layout: this.g.layoutCompute,
         entries: [
-          { binding: B.UNIFORMS, resource: { buffer: this.uniformBuffer } },
           { binding: B.MID, resource: view },
           { binding: B.HIST, resource: { buffer: this.histBuffer } },
-          { binding: B.STATS_RW, resource: { buffer: this.statsBuffer } },
         ],
       });
       this.mid = { w, h, texture, view, bindGroupFinal, bindGroupCompute };
@@ -153,14 +166,19 @@ export class FrameResources {
     }
   }
 
+  /** Frees the intermediate upscaled target (used when switching from VSR to the direct single-pass HDR path). */
+  releaseMid(): void {
+    free(this.mid?.texture);
+    this.mid = null;
+  }
+
   /**
    * Frees the textures sized by the video or the picture (the destination target, the AI feature maps) and the tone-map
    * LUT, which are most of an overlay's GPU memory; the next frame makes them again. For an overlay whose video is offscreen, so that a page full of videos only
    * holds them for the ones on screen.
    */
   releaseFrameSized(): void {
-    free(this.mid?.texture); // before the LUT: its bind group refers to it
-    this.mid = null;
+    this.releaseMid(); // before the LUT: its bind group refers to it
     free(this.toneLut?.texture);
     this.toneLut = null;
     this.toneLutKey = '';

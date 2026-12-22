@@ -467,6 +467,28 @@ fn deband_wide(ip: vec2<i32>, mx: vec2<i32>, e: vec3<f32>, eL: f32, invThr: f32,
   return mix(e, ew, min(1.0, hiW * 1.5));
 }
 
+// Direct-path wide de-band: 4 symmetric stochastic taps at a per-pixel hashed angle and radius (2..6) instead of 20 fixed
+// texture_external loads (each of which runs NV12->RGB). Symmetric opposing pairs keep linear ramps unbiased while covering the full ring.
+fn deband_wide_direct(fp: vec2<i32>, mx: vec2<i32>, pos: vec2<f32>, e: vec3<f32>, eL: f32, invThr: f32, hiW: f32) -> vec3<f32> {
+  let ang = hash12(pos + vec2<f32>(31.0, 73.0)) * 6.2831853;
+  let r1 = 2.0 + 4.0 * hash12(pos + vec2<f32>(97.0, 13.0));
+  let r2 = 2.0 + 4.0 * hash12(pos + vec2<f32>(41.0, 89.0));
+  let ca = cos(ang);
+  let sa = sin(ang);
+  let d1 = vec2<i32>(round(vec2<f32>(ca, sa) * r1));
+  let d2 = vec2<i32>(round(vec2<f32>(-sa, ca) * r2));
+  let c0 = ext_load(fp + d1, mx);
+  let c1 = ext_load(fp - d1, mx);
+  let c2 = ext_load(fp + d2, mx);
+  let c3 = ext_load(fp - d2, mx);
+  let w0 = clamp(1.0 - abs(easu_luma(c0) - eL) * invThr, 0.0, 1.0);
+  let w1 = clamp(1.0 - abs(easu_luma(c1) - eL) * invThr, 0.0, 1.0);
+  let w2 = clamp(1.0 - abs(easu_luma(c2) - eL) * invThr, 0.0, 1.0);
+  let w3 = clamp(1.0 - abs(easu_luma(c3) - eL) * invThr, 0.0, 1.0);
+  let ew = (e + c0 * w0 + c1 * w1 + c2 * w2 + c3 * w3) / (1.0 + w0 + w1 + w2 + w3);
+  return mix(e, ew, min(1.0, hiW * 1.5));
+}
+
 // How strongly to dither a pixel (1 = full). The highlight expansion that follows is steepest near white and would amplify the
 // noise there, so it fades out on bright pixels while HDR is active.
 fn dither_amplitude(col: vec3<f32>) -> f32 {
@@ -474,6 +496,32 @@ fn dither_amplitude(col: vec3<f32>) -> f32 {
     return 1.0 - 0.8 * smoothstep(0.55, 0.9, luma709(col));
   }
   return 1.0;
+}
+
+// Shared tail of fs_final and fs_final_direct: dither, black floor, tone map and canvas encoding.
+fn final_finish(col_in: vec3<f32>, pos: vec2<f32>) -> vec4<f32> {
+  // Triangular-PDF dither, +-1 LSB of 8-bit, in gamma space.
+  let n1 = hash12(pos);
+  let n2 = hash12(pos + vec2<f32>(17.0, 59.0));
+  let ditherAmp = dither_amplitude(col_in);
+  var col = clamp(col_in + vec3<f32>(ditherAmp * (n1 + n2 - 1.0) / 255.0), vec3<f32>(0.0), vec3<f32>(1.0));
+
+  // Black floor: remove the video pedestal.
+  let bf = P.grade.x;
+  col = max((col - vec3<f32>(bf)) / (1.0 - bf), vec3<f32>(0.0));
+
+  let hdrActive = P.flags.y > 0.5 && P.flags.z > 0.5;
+  var outc = tone_tail(col, hdrActive);
+  if (!hdrActive) {
+    outc = min(outc, vec3<f32>(1.0));
+  }
+  if (P.misc.x > 0.5) {
+    return vec4<f32>(linear_to_srgb(outc), 1.0);
+  }
+  // misc.z: linear output scale for hosts whose float surface is absolute (scRGB: 1.0 = 80 nits, so paper
+  // white = paperWhite / 80). 0 (web: the browser maps 1.0 to the SDR white level) means no scaling.
+  let outScale = select(1.0, P.misc.z, P.misc.z > 0.0);
+  return vec4<f32>(outc * outScale, 1.0);
 }
 
 @fragment
@@ -518,28 +566,43 @@ fn fs_final(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     col = rcas(b, d, e, f, h, amount * (1.0 - 0.9 * hiW * flat));
   }
 
-  // Triangular-PDF dither, +-1 LSB of 8-bit, in gamma space.
-  let n1 = hash12(pos.xy);
-  let n2 = hash12(pos.xy + vec2<f32>(17.0, 59.0));
-  let ditherAmp = dither_amplitude(col);
-  col = clamp(col + vec3<f32>(ditherAmp * (n1 + n2 - 1.0) / 255.0), vec3<f32>(0.0), vec3<f32>(1.0));
+  return final_finish(col, pos.xy);
+}
 
-  // Black floor: remove the video pedestal.
-  let bf = P.grade.x;
-  col = max((col - vec3<f32>(bf)) / (1.0 - bf), vec3<f32>(0.0));
+// Single-pass final shader for HDR without upscaling: reads srcTex directly and avoids the intermediate rgba16float pass.
+@fragment
+fn fs_final_direct(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
+  let local = pos.xy - P.dstRect.xy;
+  if (local.x < 0.0 || local.y < 0.0 || local.x >= P.dstRect.z || local.y >= P.dstRect.w) {
+    return vec4<f32>(0.0, 0.0, 0.0, 1.0);
+  }
 
-  let hdrActive = P.flags.y > 0.5 && P.flags.z > 0.5;
-  var outc = tone_tail(col, hdrActive);
-  if (!hdrActive) {
-    outc = min(outc, vec3<f32>(1.0));
+  let rectSize = P.srcRect.zw - P.srcRect.xy;
+  let uv = P.srcRect.xy + (local / P.dstRect.zw) * rectSize;
+  let sdim = src_dims();
+  let fp = vec2<i32>(floor(uv * sdim));
+  let mx = vec2<i32>(sdim) - vec2<i32>(1);
+
+  let e0 = ext_sample(uv);
+  let b = ext_load(fp + vec2<i32>(0, -1), mx);
+  let d = ext_load(fp + vec2<i32>(-1, 0), mx);
+  let f = ext_load(fp + vec2<i32>(1, 0), mx);
+  let h = ext_load(fp + vec2<i32>(0, 1), mx);
+
+  let eL = easu_luma(e0);
+  let thrCodes = deband_threshold_codes(eL);
+  let invThr = 0.5 * 255.0 / thrCodes;
+  let wb = clamp(1.0 - abs(easu_luma(b) - eL) * invThr, 0.0, 1.0);
+  let wd = clamp(1.0 - abs(easu_luma(d) - eL) * invThr, 0.0, 1.0);
+  let wf = clamp(1.0 - abs(easu_luma(f) - eL) * invThr, 0.0, 1.0);
+  let wh = clamp(1.0 - abs(easu_luma(h) - eL) * invThr, 0.0, 1.0);
+  var e = (e0 + b * wb + d * wd + f * wf + h * wh) / (1.0 + wb + wd + wf + wh);
+  let hiW = clamp((thrCodes - DEBAND_BASE_CODES) / DEBAND_HI_SPAN, 0.0, 1.0);
+  if (thrCodes > DEBAND_BASE_CODES + 0.1) {
+    e = deband_wide_direct(fp, mx, pos.xy, e, eL, invThr, hiW);
   }
-  if (P.misc.x > 0.5) {
-    return vec4<f32>(linear_to_srgb(outc), 1.0);
-  }
-  // misc.z: linear output scale for hosts whose float surface is absolute (scRGB: 1.0 = 80 nits, so paper
-  // white = paperWhite / 80). 0 (web: the browser maps 1.0 to the SDR white level) means no scaling.
-  let outScale = select(1.0, P.misc.z, P.misc.z > 0.0);
-  return vec4<f32>(outc * outScale, 1.0);
+
+  return final_finish(e, pos.xy);
 }
 
 // Scene analysis (compute): share of a 64x36 grid of the intermediate that is flat, near-white and not strongly coloured (UI-style white)
@@ -569,6 +632,43 @@ fn cs_hist(@builtin(local_invocation_id) lid: vec3<u32>) {
       let uv = (vec2<f32>(f32(lid.x), f32(gy)) + vec2<f32>(0.5) + o) / vec2<f32>(64.0, 36.0);
       let ip = clamp(vec2<i32>(uv * dims), vec2<i32>(0), mx);
       let c = textureLoad(midTex, ip, 0).rgb;
+      let yl = clamp(dot(c, vec3<f32>(0.2126, 0.7152, 0.0722)), 0.0, 1.0);
+      ymin = min(ymin, yl);
+      ymax = max(ymax, yl);
+      mean = mean + 0.25 * c;
+    }
+    let spread = max(mean.r, max(mean.g, mean.b)) - min(mean.r, min(mean.g, mean.b));
+    if (ymin >= 0.93 && ymax - ymin <= 0.02 && spread <= 0.3) {
+      found = found + 1u;
+    }
+  }
+  atomicAdd(&lcount, found);
+  workgroupBarrier();
+  if (lid.x == 0u) {
+    atomicAdd(&hist[0], atomicLoad(&lcount));
+  }
+}
+
+@compute @workgroup_size(64)
+fn cs_hist_direct(@builtin(local_invocation_id) lid: vec3<u32>) {
+  if (lid.x == 0u) {
+    atomicStore(&lcount, 0u);
+  }
+  workgroupBarrier();
+  let idim = src_raw_dims();
+  let dims = vec2<f32>(idim);
+  let mx = vec2<i32>(idim) - vec2<i32>(1);
+  let rectSize = P.srcRect.zw - P.srcRect.xy;
+  var found = 0u;
+  for (var gy = 0u; gy < 36u; gy = gy + 1u) {
+    var ymin = 1.0;
+    var ymax = 0.0;
+    var mean = vec3<f32>(0.0);
+    for (var k = 0u; k < 4u; k = k + 1u) {
+      let o = vec2<f32>(select(-0.25, 0.25, (k & 1u) != 0u), select(-0.25, 0.25, (k & 2u) != 0u));
+      let cell = (vec2<f32>(f32(lid.x), f32(gy)) + vec2<f32>(0.5) + o) / vec2<f32>(64.0, 36.0);
+      let uv = P.srcRect.xy + cell * rectSize;
+      let c = ext_load(vec2<i32>(uv * dims), mx);
       let yl = clamp(dot(c, vec3<f32>(0.2126, 0.7152, 0.0722)), 0.0, 1.0);
       ymin = min(ymin, yl);
       ymax = max(ymax, yl);

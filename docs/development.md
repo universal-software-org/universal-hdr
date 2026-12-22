@@ -6,8 +6,9 @@
     npm run check       # format, tsc --noEmit (strict), lint, vitest with coverage floors, the build, and the e2e tests
     npm run test:unit   # the unit tests without the build test (fast; writes nothing)
     npm run test:e2e    # just the e2e tests (builds first; needs `npx playwright install chromium` once)
-    npm run build       # just build .output/chrome-mv3/ (WXT)
-    npm run dev         # rebuild on save and reload the loaded extension
+    npm run build          # just build .output/chrome-mv3/ (WXT)
+    npm run build:sideload # sideload build with stable key and "(Sideload)" name for side-by-side installs
+    npm run dev            # rebuild on save and reload the loaded extension
 
 Load the extension: `chrome://extensions` -> Developer mode -> Load unpacked -> select the `.output/chrome-mv3/` folder.
 After `npm run build`, reload it there; with `npm run dev` running it reloads itself (load the folder once; WXT does not start a browser from WSL).
@@ -45,7 +46,7 @@ from before this existed cannot be taken over, so already-open pages that still 
 
 ## AI upscaler
 
-The popup's "Upscaler" dropdown is a preset: **Auto** (default), **Low**, **Lite**, **Medium**, **High**, **Max**. Low is plain EASU (no AI). Lite is a tiny one-pass network that replaces EASU itself
+The popup's "Upscaler" dropdown is a preset: **Auto** (default), **Low**, **Lite**, **Medium**, **High**, **Max**. When upscaling (VSR) is off, HDR runs on a single-pass direct path (`fs_final_direct`, `cs_hist_direct` at ~10 Hz) with no intermediate `rgba16float` texture and the canvas backing store capped to native video resolution (see [`power.md`](power.md#single-pass-direct-hdr-and-irreducible-floor-intel-arc-b390)). When VSR is on, Low is plain EASU (no AI). Lite is a tiny one-pass network that replaces EASU itself
 (`fs_easu_micro_12`). Medium, High and Max run a small neural net on the luma channel before the normal upscale (`src/content/ai.ts`, passes `fs_ai_*` / `fs_easu_ai` in `shared/shaders_ai.wgsl`).
 The AI presets only run when the picture is scaled up by more than 1.3x and fall back to EASU while their pipelines build. Preset -> model is `presets` and `micro` in `shared/ai/models.json`; the architectures are described in [`shared/ai/README.md`](../shared/ai/README.md):
 

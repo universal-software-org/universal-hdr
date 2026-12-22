@@ -816,6 +816,30 @@ describe('settings', () => {
     expect(Array.from(fd.writes.at(-1)!.data as Float32Array)).toContain(1500);
     expect(state.settings.peakNits).toBe(1500);
   });
+
+  it('uses the single-pass direct HDR path with no intermediate texture and native-res canvas when VSR is off', async () => {
+    setStoredSettings({ preset: 'low', powerSource: 'plugged', hdr: true, vsr: false, adaptive: 1 });
+    const { ov, v } = await startOverlay();
+    // Video is 320x180 shown at 960x540: without VSR the canvas stays at native 320x180 and skips mid/EASU.
+    expect([ov.canvas.width, ov.canvas.height]).toEqual([320, 180]);
+    expect(fd.live().some((o) => o.label === 'uhdr-mid')).toBe(false);
+    expect(lastFrame()).toEqual(['toneLut', 'stats', 'finalDirect']);
+    // Immediate next frame skips both toneLut and amortized stats, running only the single direct pass.
+    v.frame();
+    expect(lastFrame()).toEqual(['finalDirect']);
+    // Turning VSR back on restores full display resolution and the two-pass pipeline.
+    setStoredSettings({ preset: 'low', powerSource: 'plugged', hdr: true, vsr: true, adaptive: 0 });
+    ov.applySettings();
+    expect([ov.canvas.width, ov.canvas.height]).toEqual([960, 540]);
+    expect(fd.live().some((o) => o.label === 'uhdr-mid')).toBe(true);
+    expect(lastFrame()).toEqual(['easu', 'final']);
+    // Turning VSR off again frees the intermediate texture and caps canvas size back to native.
+    setStoredSettings({ preset: 'low', powerSource: 'plugged', hdr: true, vsr: false, adaptive: 0 });
+    ov.applySettings();
+    expect([ov.canvas.width, ov.canvas.height]).toEqual([320, 180]);
+    expect(fd.live().some((o) => o.label === 'uhdr-mid')).toBe(false);
+    expect(lastFrame()).toEqual(['finalDirect']);
+  });
 });
 
 // Keeps formal/overlay.qnt honest: the real Overlay driven through the model's events in random order, a getGPU() left pending until

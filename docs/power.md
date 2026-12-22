@@ -5,7 +5,7 @@ What the extension costs in power, how to measure it, and what was tried to cut 
 ## Summary
 
 - **Cost:** on the desktop GPU the SDR to HDR step costs about +4 W over a plain `<video>`, and the upscaler tiers add +1 W (Low) to +20 W (Max) on top. Full table in [What each feature costs](#what-each-feature-costs).
-- **Where the SDR to HDR cost sits:** in the two full-size passes running at all (about +0.8 W even with trivial shaders), not in any one piece of shader math. The HDR conversion itself is about +0.4 W. No single final-pass stage saves more than 0.3 W, which is within noise.
+- **Where the SDR to HDR cost sits:** previously in two full-size `rgba16float` passes running even when VSR was off (about +0.8 W even with trivial shaders). With VSR off, the web host now uses a single-pass direct path (`fs_final_direct` + 10 Hz `cs_hist_direct`) with no intermediate `mid` texture, a canvas backing store capped to native video resolution (so the OS compositor handles display scaling in hardware), and a 4-tap symmetric stochastic wide de-band ring. On an Intel Arc B390 laptop (1080p30 at 2721 px, five alternated rounds), this cut HDR-only GPU power overhead by 41% (`+0.63 ± 0.06 W` to `+0.38 ± 0.02 W` `gfx`) and cut the remaining overhead above the irreducible 1-tap WebGPU HDR canvas floor (`+0.26 W` `gfx`) by 68%. The HDR tone-map math itself costs about `+0.01 W`.
 - **Tone map as a 3D LUT:** shipped for the web host only. It cut the final pass by 40% in GPU time but power by only about 0.3 W. The desktop host (`shared/prelude_texture.wgsl`) still evaluates the grade directly, so a host built on the shared shaders gets no power change from it.
 - **Canvas:** presenting a bare canvas cost about nothing on the second desktop setup, for every canvas format Chrome offered. Only `rgba16float` can carry HDR there.
 - **NPU offload:** not worth building. On an Intel laptop the NPU used about 40% less power than the vendor runtime's GPU backend, but our own WebGPU shaders were about as efficient as the NPU on Medium and more efficient on High, before a browser NPU path adds copies and a frame of delay. Not measured: Apple's Neural Engine and older Intel parts.
@@ -63,6 +63,20 @@ Measured as power instead (`hdr` over the extension off, five alternated rounds 
 In the same kind of session `passthru` was +1.9 W; with both passes reduced to one texture read it was +0.8 W, with only the final pass trivial +0.8 W and with only the upscale pass trivial +1.5 W. So the cost is the full-size passes running at all (about a 0.8 W floor), and the HDR conversion on top of `passthru` is only about +0.4 W.
 
 Power does not follow GPU time linearly: about 2 W per ms when whole passes are removed, about 0.7 W per ms for the LUT, probably because of GPU clock states. At 30 fps the final pass is on the GPU for about 2% of the time, so trimming stages is not worth the quality cost. The structural options left are fusing the upscale and final pass (saves the intermediate texture round trip, at most about 0.4 to 0.8 W by these numbers) or doing less work per frame.
+
+### Single-pass direct HDR and irreducible floor (Intel Arc B390)
+
+Measured on an Intel Arc B390 laptop (Windows Edge under WSL, `tools/power-auto/run.mjs` methodology, Intel RAPL `PKG`/`PP0`/`PP1`, 1080p30 shown at 2721 px):
+
+- **Irreducible WebGPU HDR canvas floor** (3 alternated rounds, 1920×1080 `rgba16float` `srgb-linear` extended canvas):
+  - `disabled` (plain `<video>`, hardware MPO plane): `0.053 W` `gfx`, `0.000 ms`
+  - Bare `rgba16float` canvas cleared at 30 fps (no video import, no shader): `0.241 W` `gfx` (`+0.188 W` `gfx`, plus ~`0.25–0.30 W` uncore/DWM)
+  - 1-tap `importExternalTexture` copy (no HDR math, no de-band): `0.315 W` `gfx` (`+0.262 W` `gfx`, `0.357 ms`)
+  - 1-tap HDR (dither + black floor + 65³ 3D LUT + `tone_ratio`): `0.324 W` `gfx` (`+0.271 W` `gfx`, `0.435 ms` — the HDR math itself is `+0.009 W`)
+- **Before vs after** (5 alternated rounds in one browser session, `disabled` vs old 2-pass `main` at 2721×1531 vs new single-pass `direct` at 1919×1080):
+  - GPU (`PP1`): `+0.63 ± 0.06 W` → **`+0.38 ± 0.02 W`** (`-0.26 ± 0.08 W`, `-41%`; `-68%` of everything above the `+0.26 W` 1-tap floor)
+  - GPU pass time (`uhdr-timing`): `1.096 ms` (final pass alone, plus EASU pass + `mid` target + 30 Hz compute) → **`0.735 ms`** total
+  - Quiet-round total package (`PKG`): `+1.51 W` → **`+0.59 W`** (`-0.92 W`, `-61%`, including `-0.24 W` uncore/memory from dropping the 33 MB `mid` texture and halving the swapchain). Package power across all 5 rounds had high CPU variance from Windows background tasks (`sd 5.3–5.8 W`), so `PP1` (`gfx`) and quiet-round deltas carry the signal.
 
 ### Tone-map LUT
 

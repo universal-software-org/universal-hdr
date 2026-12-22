@@ -43,6 +43,8 @@ const MAX_MISSED_IMPORTS = 120;
 const MAX_FRAMES_IN_FLIGHT = 2;
 /** A second device loss within this long destroys the overlay (a GPU that keeps failing); a later one is recovered from like the first. */
 export const DEVICE_LOSS_WINDOW_MS = 60_000;
+/** Minimum interval between Adaptive HDR scene analyses (smoothing tau is 200 ms, so ~10 Hz is indistinguishable while skipping most compute passes). */
+const STATS_INTERVAL_MS = 100;
 
 /** Where an overlay is in its life: being set up (start), drawing, or gone for good (destroy). */
 type Phase = 'starting' | 'running' | 'destroyed';
@@ -121,6 +123,9 @@ export class Overlay {
 
   private lastVW = 0;
   private lastVH = 0;
+  /** Full device-pixel size of the video's box; without VSR the canvas backing store is capped to native video resolution. */
+  private displayW = 1;
+  private displayH = 1;
   private resyncPending = false;
   private placeStamp = 0;
   private hover = false; // pointer over a video with native controls
@@ -182,8 +187,9 @@ export class Overlay {
       removeStaleCanvases(video);
       video.after(this.canvas);
       const dpr = window.devicePixelRatio || 1;
-      this.canvas.width = Math.max(1, Math.min(MAX_DIM, Math.round(this.placement.cssW * dpr)));
-      this.canvas.height = Math.max(1, Math.min(MAX_DIM, Math.round(this.placement.cssH * dpr)));
+      this.displayW = Math.max(1, Math.min(MAX_DIM, Math.round(this.placement.cssW * dpr)));
+      this.displayH = Math.max(1, Math.min(MAX_DIM, Math.round(this.placement.cssH * dpr)));
+      this.syncCanvasSize();
 
       await this.initGPU();
       if (this.destroyed) return;
@@ -327,14 +333,31 @@ export class Overlay {
       w = entry.contentRect.width * dpr;
       h = entry.contentRect.height * dpr;
     }
-    w = Math.max(1, Math.min(MAX_DIM, Math.round(w)));
-    h = Math.max(1, Math.min(MAX_DIM, Math.round(h)));
-    if (this.canvas.width !== w) this.canvas.width = w;
-    if (this.canvas.height !== h) this.canvas.height = h;
+    this.displayW = Math.max(1, Math.min(MAX_DIM, Math.round(w)));
+    this.displayH = Math.max(1, Math.min(MAX_DIM, Math.round(h)));
+    this.syncCanvasSize();
     this.applyCanvasStyle();
     this.updateLayout();
     this.writeUniforms();
     this.renderOnce();
+  }
+
+  /**
+   * Sizes the canvas backing store: full display device pixels when upscaling (VSR on), or capped to the native video resolution
+   * when VSR is off so the compositor handles any display scaling in hardware without shading redundant pixels.
+   */
+  private syncCanvasSize(): boolean {
+    let w = this.displayW;
+    let h = this.displayH;
+    if (!state.settings.vsr && this.video.videoWidth > 0 && this.video.videoHeight > 0) {
+      const scale = Math.min(1, this.video.videoWidth / w, this.video.videoHeight / h);
+      w = Math.max(1, Math.round(w * scale));
+      h = Math.max(1, Math.round(h * scale));
+    }
+    if (this.canvas.width === w && this.canvas.height === h) return false;
+    this.canvas.width = w;
+    this.canvas.height = h;
+    return true;
   }
 
   /** Every event listener the overlay keeps while attached: one list, so attach and detach cannot drift apart. */
@@ -518,6 +541,7 @@ export class Overlay {
 
   applySettings(): void {
     if (this.destroyed || this.starting) return;
+    if (this.syncCanvasSize()) this.updateLayout();
     this.writeUniforms();
     this.renderOnce();
   }
@@ -658,6 +682,7 @@ export class Overlay {
     if (this.lastVW !== video.videoWidth || this.lastVH !== video.videoHeight) {
       this.lastVW = video.videoWidth;
       this.lastVH = video.videoHeight;
+      this.syncCanvasSize();
       this.updateLayout();
       this.writeUniforms();
     }
@@ -716,7 +741,7 @@ export class Overlay {
     this.hist.microRan = up.kind === 'micro';
   }
 
-  /** Records and submits one frame: upscale, tone LUT, analysis and the final pass into the canvas. */
+  /** Records and submits one frame: direct single-pass HDR when VSR is off, or upscale + final pass when VSR is on. */
   private encodeFrame(
     res: FrameResources,
     external: GPUExternalTexture,
@@ -727,28 +752,75 @@ export class Overlay {
     const device = g.device;
     const L = this.layout;
     const encoder = device.createCommandEncoder({ label: 'uhdr-frame' });
-    const mid = res.ensureMid(L.w, L.h);
-    const adaptActive = this.prepareStages();
+    const { adaptActive, runStats } = this.prepareStages();
     const timer = g.timer && g.timer.free ? g.timer : null;
-    // The external texture is only valid within this task: the passes that read it get fresh bind groups every frame.
-    const up = this.chooseUpscaler(g);
-    this.encodeUpscale(encoder, res, up, mid.view, external);
-    this.encodeToneLut(encoder, res);
-    if (adaptActive) {
-      const cp = encoder.beginComputePass({ label: 'uhdr-analyze' });
-      cp.setBindGroup(0, mid.bindGroupCompute);
-      cp.setPipeline(g.histPipeline);
-      cp.dispatchWorkgroups(1);
-      cp.setPipeline(g.statsPipeline);
-      cp.dispatchWorkgroups(1);
-      cp.end();
+    const direct = !state.settings.vsr;
+    let up: Upscale = { kind: 'easu' };
+
+    if (direct) {
+      res.releaseMid();
+      if (res.ai.ready) res.ai.release();
+      this.wantedBuild = '';
+      this.encodeToneLut(encoder, res);
+      if (runStats) {
+        const histBg = device.createBindGroup({
+          label: 'uhdr-hist-direct-bg',
+          layout: g.layoutComputeDirect,
+          entries: [
+            { binding: B.UNIFORMS, resource: { buffer: res.uniformBuffer } },
+            { binding: B.EXTERNAL, resource: external },
+            { binding: B.HIST, resource: { buffer: res.histBuffer } },
+          ],
+        });
+        const cp = encoder.beginComputePass({ label: 'uhdr-analyze' });
+        cp.setBindGroup(0, histBg);
+        cp.setPipeline(g.histDirectPipeline);
+        cp.dispatchWorkgroups(1);
+        cp.setBindGroup(0, res.statsBindGroup);
+        cp.setPipeline(g.statsPipeline);
+        cp.dispatchWorkgroups(1);
+        cp.end();
+      }
+      const finalBg = device.createBindGroup({
+        label: 'uhdr-final-direct-bg',
+        layout: g.layoutFinalDirect,
+        entries: [
+          { binding: B.UNIFORMS, resource: { buffer: res.uniformBuffer } },
+          { binding: B.SAMPLER, resource: g.sampler },
+          { binding: B.EXTERNAL, resource: external },
+          { binding: B.STATS, resource: { buffer: res.statsBuffer } },
+          { binding: B.TONE_LUT, resource: res.toneLutView },
+        ],
+      });
+      fullscreenPass(encoder, {
+        targets: [canvasView],
+        pipeline: g.finalDirectPipeline,
+        bindGroup: finalBg,
+        timestampWrites: timer ? timer.writes() : undefined,
+      });
+    } else {
+      const mid = res.ensureMid(L.w, L.h);
+      // The external texture is only valid within this task: the passes that read it get fresh bind groups every frame.
+      up = this.chooseUpscaler(g);
+      this.encodeUpscale(encoder, res, up, mid.view, external);
+      this.encodeToneLut(encoder, res);
+      if (runStats) {
+        const cp = encoder.beginComputePass({ label: 'uhdr-analyze' });
+        cp.setBindGroup(0, mid.bindGroupCompute);
+        cp.setPipeline(g.histPipeline);
+        cp.dispatchWorkgroups(1);
+        cp.setBindGroup(0, res.statsBindGroup);
+        cp.setPipeline(g.statsPipeline);
+        cp.dispatchWorkgroups(1);
+        cp.end();
+      }
+      fullscreenPass(encoder, {
+        targets: [canvasView],
+        pipeline: g.finalPipeline,
+        bindGroup: mid.bindGroupFinal,
+        timestampWrites: timer ? timer.writes() : undefined,
+      });
     }
-    fullscreenPass(encoder, {
-      targets: [canvasView],
-      pipeline: g.finalPipeline,
-      bindGroup: mid.bindGroupFinal,
-      timestampWrites: timer ? timer.writes() : undefined,
-    });
 
     timer?.resolve(encoder);
     const probed = res.probe?.copy(encoder, canvasTexture, L) ?? false;
@@ -794,23 +866,29 @@ export class Overlay {
   }
 
   /**
-   * Whether the scene analysis runs this frame, following the uniforms actually uploaded (the shader's single source of truth), and the
-   * bookkeeping it needs first: the reset flag and the time since the last analysis.
+   * Whether the scene analysis is active and due on this frame, following the uniforms actually uploaded (the shader's single source of
+   * truth), and the bookkeeping it needs first: the reset flag and the time since the last analysis.
    */
-  private prepareStages(): boolean {
+  private prepareStages(): { adaptActive: boolean; runStats: boolean } {
     const u = this.uniforms;
     const adaptActive =
       (u[U.ADAPTIVE] as number) > 0 && (u[U.HDR] as number) > 0.5 && (u[U.HDR_AVAILABLE] as number) > 0.5;
     if (adaptActive) {
       if (!this.hist.statsRan) this.hist.resetStats = true;
       const t = performance.now();
-      this.hist.statsDt =
-        this.hist.statsRan && this.hist.statsStamp > 0 ? Math.min((t - this.hist.statsStamp) / 1000, 0.25) : 0;
-      this.hist.statsStamp = t;
+      const runStats = this.hist.resetStats || !this.hist.statsRan || t - this.hist.statsStamp >= STATS_INTERVAL_MS;
+      if (runStats) {
+        this.hist.statsDt =
+          this.hist.statsRan && this.hist.statsStamp > 0 ? Math.min((t - this.hist.statsStamp) / 1000, 0.25) : 0;
+        this.hist.statsStamp = t;
+        this.writeUniforms();
+      } else if (u[U.RESET_STATS] !== 0) {
+        this.writeUniforms();
+      }
+      return { adaptActive: true, runStats };
     }
-    // Re-upload when the reset flag changed or (adaptive on) every analysis, since the frame interval changes.
-    if (adaptActive || u[U.RESET_STATS] !== (this.hist.resetStats ? 1 : 0)) this.writeUniforms();
-    return adaptActive;
+    if (u[U.RESET_STATS] !== (this.hist.resetStats ? 1 : 0)) this.writeUniforms();
+    return { adaptActive: false, runStats: false };
   }
 
   /**
@@ -931,7 +1009,8 @@ export class Overlay {
 
   status(): OverlayStatus {
     const ran = this.hist.aiRan || this.hist.microRan;
-    const note = upscalerNote(this.policy.resolved, state.settings.preset, state.settings.vsr, ran, this.buildError());
+    const resolved = state.settings.vsr ? this.policy.resolved : this.policy.resolve(this.video, this.layout, this.fps);
+    const note = upscalerNote(resolved, state.settings.preset, state.settings.vsr, ran, this.buildError());
     let st = 'running';
     if (this.suspended) st = 'suspended (video fullscreen)';
     else if (this.sourceBypass) st = 'bypassed (native HDR source)';
@@ -951,10 +1030,10 @@ export class Overlay {
       colorSpace: this.encodeSrgb ? 'srgb (fallback)' : 'srgb-linear',
       encoding: this.encodeSrgb ? 'sRGB curve' : 'linear',
       upscalerNote: note,
-      upscaler: upscalerStatus(this.policy.resolved, state.settings.preset, ran, !!this.buildError()),
+      upscaler: upscalerStatus(resolved, state.settings.preset, ran, !!this.buildError()),
       hdrOn: !!state.settings.hdr,
       vsrOn: !!state.settings.vsr,
-      tier: this.policy.resolved && (this.hist.aiRan || this.hist.microRan) ? this.policy.resolved.tier : 'low',
+      tier: resolved && (this.hist.aiRan || this.hist.microRan) ? resolved.tier : 'low',
       adaptive: this.uniforms[U.ADAPTIVE] as number,
       ...(this.res?.probe ? { probe: this.res.probe.values } : {}),
     };

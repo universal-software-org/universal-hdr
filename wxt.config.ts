@@ -19,10 +19,18 @@ export default defineConfig({
   webExt: { disabled: true }, // WXT cannot start Windows Chrome from WSL: load .output/chrome-mv3 once, `npm run dev` then reloads it
   // not minified, like the old esbuild output: easier store review and readable stack traces
   vite: () => ({ build: { target: 'chrome120', minify: false }, plugins: [virtualAssets()] }),
+  hooks: {
+    'build:manifestGenerated': (_wxt, manifest) => {
+      // WXT copies popup/index.html <title> into action.default_title after manifest(), so re-apply the sideload label here.
+      if (process.env.UHDR_SIDELOAD && manifest.action) manifest.action.default_title = manifest.name;
+    },
+  },
   manifest: ({ browser }) => {
     const firefox = browser === 'firefox';
+    const sideload = !!process.env.UHDR_SIDELOAD;
+    const name = sideload ? 'Universal HDR + VSR (Sideload)' : 'Universal HDR + VSR';
     return {
-      name: 'Universal HDR + VSR',
+      name,
       description:
         'SDR-to-HDR inverse tone mapping and AI/FSR super resolution for any HTML5 video, powered by WebGPU.',
       ...(firefox
@@ -44,10 +52,10 @@ export default defineConfig({
       host_permissions: ['<all_urls>'],
       icons: { 16: 'icons/icon-16.png', 48: 'icons/icon-48.png', 128: 'icons/icon-128.png' },
       action: {
-        default_title: 'Universal HDR + VSR',
+        default_title: name,
         default_icon: { 16: 'icons/icon-16.png', 48: 'icons/icon-48.png' },
       },
-      ...(process.env.UHDR_SIDELOAD ? { key: fs.readFileSync('static/sideload-key.pub', 'utf8').trim() } : {}),
+      ...(sideload ? { key: fs.readFileSync('static/sideload-key.pub', 'utf8').trim() } : {}),
     };
   },
 });

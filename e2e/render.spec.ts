@@ -31,6 +31,14 @@ test('EASU: the overlay replaces the video with the upscaled picture', async () 
   await expectPicture(page);
 });
 
+test('HDR without VSR: single-pass direct path draws the picture at native video resolution', async () => {
+  await store({ preset: 'low', hdr: true, vsr: false, adaptive: 1 });
+  const page = await openPage();
+  const ov = await running('Low (EASU)');
+  expect(ov).toMatchObject({ w: 320, h: 180, vsrOn: false, hdrOn: true, sourceHdr: false });
+  await expectPicture(page);
+});
+
 for (const [preset, label] of [
   ['lite', 'Lite'],
   ['medium', 'Medium'],

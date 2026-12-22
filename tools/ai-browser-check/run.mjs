@@ -3,7 +3,10 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 // Runs the extension's AI upscaler (src/content/ai.ts + the real shared WGSL) in a real Chrome and checks it:
 //   - the WGSL compiles in the browser (Tint) and the AI pipelines build,
+//   - the prepass covers its whole target with a decoded frame of another size,
 //   - six output pixels per model match the golden values from `python3 scripts/ai_ref.py --write-golden` (shared/ai/golden.json) (tolerance 0.01),
+//   - Lite's f16 luma pass matches golden_micro.json, and it and its final pass match the fragment path (tolerance 0.004),
+//   - the compute path's sparse runs (only changed tiles) equal dense ones exactly, and its final passes match the fragment one,
 //   - prints ms/frame for 1080p -> 4K.
 // Usage (WSL with Windows Chrome; WebGPU needs a real GPU):  node tools/ai-browser-check/run.mjs
 // Env: CHROME = path to chrome.exe (default: /mnt/c/Program Files/Google/Chrome/Application/chrome.exe).
@@ -99,8 +102,19 @@ function cleanup() {
 const text = await result;
 cleanup();
 console.log(text);
-const err = /GOLDEN_MAX_ERR ([0-9.]+)/.exec(text);
-if (/ERROR:|UNCAPTURED:|wgsl error/.test(text) || !err || Number(err[1]) > 0.01) {
+const within = (name, limit) => {
+  const m = new RegExp(`${name} ([0-9.]+)`).exec(text);
+  return !!m && Number(m[1]) <= limit;
+};
+const microPassed =
+  !/features: .*shader-f16/.test(text) || (within('MICRO_MAX_ERR', 0.004) && within('MICRO_FINAL_MAX_ERR', 0.004));
+const pass =
+  within('PREPASS_UV_MAX_ERR', 2) &&
+  within('GOLDEN_MAX_ERR', 0.01) &&
+  within('SPARSE_MAX_ERR', 0) &&
+  within('FINAL_MAX_ERR', 0.01) &&
+  microPassed;
+if (/ERROR:|UNCAPTURED:|wgsl error/.test(text) || !pass) {
   console.error('FAILED');
   process.exit(1);
 }

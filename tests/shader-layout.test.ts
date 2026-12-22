@@ -7,7 +7,7 @@ import WEIGHTS from 'virtual:ai-weights';
 import { fakeDevice } from './fakegpu';
 import type { FakeDevice } from './fakegpu';
 import { parseWgsl, type Binding } from './wgsl';
-import { AI_MODELS, MICRO_MODEL } from '../src/content/aimodels';
+import { AI_MAX_VEC4S, AI_MODELS, MICRO_MODEL } from '../src/content/aimodels';
 import { packUniforms, U, UNIFORM_FLOATS } from '../src/content/uniforms';
 import { DEFAULTS } from '../src/shared/settings';
 
@@ -170,6 +170,7 @@ describe('uniforms match the Params struct', () => {
 
   it('every named offset is the float of its struct component', () => {
     expect(fields.length * 4).toBe(UNIFORM_FLOATS);
+    expect(Number(/var<uniform> aiw: array<vec4<f32>, (\d+)>/.exec(WGSL)?.[1])).toBe(AI_MAX_VEC4S);
     for (const [name, path] of Object.entries(PATHS)) expect(U[name as keyof typeof U], name).toBe(slot(path));
   });
 

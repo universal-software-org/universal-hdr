@@ -35,7 +35,7 @@ Edit `shared/shaders.wgsl` (or `shared/prelude_web.wgsl`), then `npm run build` 
 The WGSL and the AI weights are embedded into `background.js` by the Vite plugin in `scripts/assets.mjs` (virtual modules `virtual:wgsl` /
 `virtual:ai-weights`), which sends them to each frame's content script the first time it sets up the GPU. Shader compile errors surface in the page
 console as `WGSL compile error: ...` and in the popup status as a WebGPU error. If you change the uniform layout,
-update `src/content/uniforms.ts` (named indices in `U`, golden vectors in `tests/uniforms.test.ts`).
+update `src/content/uniforms.ts` (named indices in `U`, ABI test in `tests/shared.test.ts`).
 
 ## Updating the extension
 

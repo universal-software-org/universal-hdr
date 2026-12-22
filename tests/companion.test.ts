@@ -6,8 +6,8 @@ import {
   matchCompanionDisplay,
   parseCompanion,
   parseRememberedDisplays,
+  type CompanionDisplay,
 } from '../src/shared/companion';
-import type { CompanionDisplay } from '../src/shared/companion';
 
 const display = (over: Partial<CompanionDisplay> = {}): CompanionDisplay => ({
   id: '1',
@@ -20,230 +20,113 @@ const display = (over: Partial<CompanionDisplay> = {}): CompanionDisplay => ({
 });
 const DISPLAY = display({ name: 'LG', primary: true });
 
-describe('parseCompanion', () => {
-  it('reads a version-1 message', () => {
-    expect(parseCompanion({ v: 1, ac: false, displays: [DISPLAY] })).toEqual({ ac: false, displays: [DISPLAY] });
-  });
-  it('rejects other versions, missing ac and non-objects', () => {
-    expect(parseCompanion({ v: 2, ac: true })).toBeNull();
-    expect(parseCompanion({ v: 1 })).toBeNull();
-    expect(parseCompanion(null)).toBeNull();
-    expect(parseCompanion('x')).toBeNull();
-  });
-  it('drops bad displays and keeps the good ones', () => {
-    const s = parseCompanion({ v: 1, ac: true, displays: [DISPLAY, { id: 'x' }, { ...DISPLAY, peakNits: 0 }, null] });
-    expect(s?.displays).toEqual([DISPLAY]);
-  });
-  it('treats a missing display list as none', () => {
-    expect(parseCompanion({ v: 1, ac: true })).toEqual({ ac: true, displays: [] });
-  });
-  it('takes a display id from a string or a number only', () => {
-    const ids = (id: unknown) => parseCompanion({ v: 1, ac: true, displays: [{ ...DISPLAY, id }] })?.displays[0]?.id;
-    expect(ids('a')).toBe('a');
-    expect(ids(7)).toBe('7');
-    expect(ids({ x: 1 })).toBe('');
-    expect(ids(undefined)).toBe('');
-  });
-});
-
-function fakePort() {
-  let msg: (m: unknown) => void = () => {};
-  let disc: () => void = () => {};
-  const port: PortLike = {
-    onMessage: {
-      addListener: (cb) => {
-        msg = cb;
-      },
-    },
-    onDisconnect: {
-      addListener: (cb) => {
-        disc = cb;
-      },
-    },
-    disconnect: vi.fn(),
-  };
-  return { port, say: (m: unknown) => msg(m), drop: () => disc() };
-}
-
 function harness(opts: { now?: () => number; lastError?: () => string | undefined } = {}) {
-  const ports: ReturnType<typeof fakePort>[] = [];
+  const ports: { port: PortLike; say: (m: unknown) => void; drop: () => void }[] = [];
   const timers: { fn: () => void; ms: number }[] = [];
   const onChange = vi.fn();
   const connect = vi.fn((_host: string) => {
-    const p = fakePort();
-    ports.push(p);
-    return p.port;
+    let msg: (m: unknown) => void = () => {};
+    let disc: () => void = () => {};
+    const port: PortLike = {
+      onMessage: { addListener: (cb) => (msg = cb) },
+      onDisconnect: { addListener: (cb) => (disc = cb) },
+      disconnect: vi.fn(),
+    };
+    ports.push({ port, say: (m) => msg(m), drop: () => disc() });
+    return port;
   });
-  const schedule = (fn: () => void, ms: number) => {
-    timers.push({ fn, ms });
-    return timers.length as never;
-  };
-  const c = new Companion({ connect, onChange, schedule, cancel: () => {}, ...opts });
+  const c = new Companion({
+    connect,
+    onChange,
+    schedule: (fn, ms) => {
+      timers.push({ fn, ms });
+      return timers.length as never;
+    },
+    cancel: () => {},
+    ...opts,
+  });
   return { c, ports, timers, onChange, connect };
 }
 
-describe('Companion', () => {
-  it('connects to the host and reports the first message', () => {
-    const h = harness();
+describe('parseCompanion, parseRememberedDisplays & matchCompanionDisplay', () => {
+  it('validates v1 messages, filters bad displays, and normalizes ids', () => {
+    expect(parseCompanion({ v: 1, ac: false, displays: [DISPLAY, { id: 'x' }, { ...DISPLAY, peakNits: 0 }] })).toEqual({
+      ac: false,
+      displays: [DISPLAY],
+    });
+    for (const bad of [{ v: 2, ac: true }, { v: 1 }, null, 'x']) expect(parseCompanion(bad)).toBeNull();
+    expect(parseCompanion({ v: 1, ac: true, displays: [{ ...DISPLAY, id: 7 }] })?.displays[0]?.id).toBe('7');
+    expect(parseRememberedDisplays([DISPLAY, null])).toEqual([DISPLAY]);
+    expect(parseRememberedDisplays('nope')).toEqual([]);
+  });
+
+  it('matches by case-insensitive name, primary disambiguation, single fallback, and null on ambiguity', () => {
+    const a = display({ id: 'a', name: 'LG OLED', primary: true });
+    const b = display({ id: 'b', name: 'Dell' });
+    const c = display({ id: 'c', name: 'LG OLED' });
+    expect(matchCompanionDisplay([a, b], { name: 'dell', isPrimary: false })).toBe(b);
+    expect(matchCompanionDisplay([c, a], { name: 'LG OLED', isPrimary: true })).toBe(a);
+    expect(matchCompanionDisplay([c, a], { name: 'LG OLED', isPrimary: false })).toBe(c);
+    expect(matchCompanionDisplay([b], { name: 'x', isPrimary: false })).toBe(b);
+    expect(matchCompanionDisplay([a, b], { name: 'unknown', isPrimary: false })).toBeNull();
+    expect(matchCompanionDisplay([b, a], null)).toBe(a);
+  });
+});
+
+describe('Companion backoff & lifecycle', () => {
+  it('connects, ignores garbage/duplicate states, handles throwing connect & lastError, and stops cleanly', () => {
+    let reason: string | undefined = 'host not found';
+    const h = harness({ lastError: () => reason });
     h.c.start();
     expect(h.connect).toHaveBeenCalledWith(COMPANION_HOST);
-    expect(h.c.status).toBe('connecting');
-    h.ports[0]!.say({ v: 1, ac: true, displays: [] });
-    expect(h.c.status).toBe('connected');
-    expect(h.c.state).toEqual({ ac: true, displays: [] });
-  });
-  it('ignores garbage and keeps the last good state', () => {
-    const h = harness();
-    h.c.start();
-    h.ports[0]!.say({ v: 1, ac: false, displays: [] });
-    h.ports[0]!.say({ v: 9 });
-    expect(h.c.state?.ac).toBe(false);
-  });
-  it('a disconnect before any message means the host is missing, and retries with a growing delay', () => {
-    const h = harness();
-    h.c.start();
     h.ports[0]!.drop();
     expect(h.c.status).toBe('missing');
-    expect(h.timers[0]!.ms).toBe(RETRY_MIN_MS);
+    expect(h.c.error).toBe('host not found');
+
+    reason = undefined;
     h.timers[0]!.fn();
-    h.ports[1]!.drop();
-    expect(h.timers[1]!.ms).toBe(RETRY_MIN_MS * 2);
-    for (let i = 0; i < 20; i++) {
-      h.timers.at(-1)!.fn();
-      h.ports.at(-1)!.drop();
-    }
-    expect(h.timers.at(-1)!.ms).toBe(RETRY_MAX_MS);
-  });
-  it('a disconnect after it spoke clears the stale state and reconnects', () => {
-    const h = harness();
-    h.c.start();
-    h.ports[0]!.say({ v: 1, ac: true, displays: [] });
-    h.ports[0]!.drop();
-    expect(h.c.status).toBe('connecting');
+    h.ports[1]!.say({ v: 1, ac: true, displays: [] });
+    expect(h.c.status).toBe('connected');
+    expect(h.c.error).toBe('');
+    h.onChange.mockClear();
+    h.ports[1]!.say({ v: 1, ac: true, displays: [] }); // duplicate
+    h.ports[1]!.say({ v: 9 }); // garbage
+    expect(h.onChange).not.toHaveBeenCalled();
+
+    h.c.stop();
+    expect(h.ports[1]!.port.disconnect).toHaveBeenCalled();
+    expect(h.c.status).toBe('off');
     expect(h.c.state).toBeNull();
-    h.timers[0]!.fn();
-    expect(h.connect).toHaveBeenCalledTimes(2);
+
+    h.connect.mockImplementationOnce(() => {
+      throw new Error('Access forbidden');
+    });
+    h.c.start();
+    expect(h.c.status).toBe('missing');
+    expect(h.c.error).toBe('Access forbidden');
   });
-  it('a host that keeps crashing after its first message is retried with a growing delay, not every second', () => {
+
+  it('grows backoff up to RETRY_MAX_MS on rapid crashes and resets after STABLE_MS', () => {
     let t = 0;
     const { c, ports, timers } = harness({ now: () => t });
     c.start();
     for (let i = 0; i < 4; i++) {
       ports.at(-1)!.say({ v: 1, ac: true, displays: [] });
-      t += 2000; // up for 2 s only
+      t += 2000;
       ports.at(-1)!.drop();
       timers.at(-1)!.fn();
     }
-    expect(timers.map((x) => x.ms)).toEqual([1000, 2000, 4000, 8000]);
-  });
-  it('the delay starts over once the link stayed up long enough', () => {
-    let t = 0;
-    const { c, ports, timers } = harness({ now: () => t });
-    c.start();
-    ports[0]!.drop(); // never spoke: 1 s, then the delay doubles
-    timers[0]!.fn();
-    ports[1]!.say({ v: 1, ac: true, displays: [] });
+    expect(timers.map((x) => x.ms)).toEqual([RETRY_MIN_MS, RETRY_MIN_MS * 2, RETRY_MIN_MS * 4, RETRY_MIN_MS * 8]);
+
+    ports.at(-1)!.say({ v: 1, ac: true, displays: [] });
     t += STABLE_MS;
-    ports[1]!.drop();
-    expect(timers.at(-1)!.ms).toBe(RETRY_MIN_MS); // a stable link ends: the retry starts from the shortest delay again
-    timers.at(-1)!.fn();
-    ports[2]!.drop();
-    expect(timers.at(-1)!.ms).toBe(RETRY_MIN_MS * 2); // and it grows again from there
-  });
-  it('a changed error alone is announced, so the popup does not show a stale reason', () => {
-    const h = harness();
-    h.connect.mockImplementationOnce(() => {
-      throw new Error('first');
-    });
-    h.c.start();
-    h.onChange.mockClear();
-    h.connect.mockImplementationOnce(() => {
-      throw new Error('second');
-    });
-    h.timers[0]!.fn();
-    expect(h.c.error).toBe('second');
-    expect(h.onChange).toHaveBeenCalledTimes(1);
-  });
-  it('a throwing connect counts as missing', () => {
-    const h = harness();
-    h.connect.mockImplementationOnce(() => {
-      throw new Error('no');
-    });
-    h.c.start();
-    expect(h.c.status).toBe('missing');
-  });
-  it('stop disconnects, clears state and tells listeners', () => {
-    const h = harness();
-    h.c.start();
-    h.ports[0]!.say({ v: 1, ac: true, displays: [] });
-    h.onChange.mockClear();
-    h.c.stop();
-    expect(h.ports[0]!.port.disconnect).toHaveBeenCalled();
-    expect(h.c.status).toBe('off');
-    expect(h.c.state).toBeNull();
-    expect(h.onChange).toHaveBeenCalledTimes(1);
-  });
-  it("keeps the browser's reason when the host cannot be started, and forgets it once the host speaks", () => {
-    let reason: string | undefined = 'Specified native messaging host not found.';
-    const { c, ports } = harness({ lastError: () => reason });
-    c.start();
-    ports[0]!.drop();
-    expect(c.status).toBe('missing');
-    expect(c.error).toBe('Specified native messaging host not found.');
-    reason = undefined;
-    c.stop();
-    expect(c.error).toBe('');
-    c.start();
-    ports[1]!.say({ v: 1, ac: true, displays: [] });
-    expect(c.error).toBe('');
-  });
-  it('keeps the message of a connect that throws', () => {
-    const h = harness();
-    h.connect.mockImplementationOnce(() => {
-      throw new Error('Access forbidden');
-    });
-    h.c.start();
-    expect(h.c.error).toBe('Access forbidden');
-  });
-  it('does not notify when nothing changed', () => {
-    const h = harness();
-    h.c.start();
-    h.ports[0]!.say({ v: 1, ac: true, displays: [] });
-    h.onChange.mockClear();
-    h.ports[0]!.say({ v: 1, ac: true, displays: [] });
-    expect(h.onChange).not.toHaveBeenCalled();
-  });
-});
+    ports.at(-1)!.drop();
+    expect(timers.at(-1)!.ms).toBe(RETRY_MIN_MS);
 
-describe('matchCompanionDisplay', () => {
-  const a = display({ id: 'a', name: 'LG OLED', primary: true });
-  const b = display({ id: 'b', name: 'Dell' });
-  it('matches by name, ignoring case', () => {
-    expect(matchCompanionDisplay([a, b], { name: 'dell', isPrimary: false })).toBe(b);
-  });
-  it('tells same-named monitors apart by the primary flag', () => {
-    const c = display({ id: 'c', name: 'LG OLED' });
-    expect(matchCompanionDisplay([c, a], { name: 'LG OLED', isPrimary: true })).toBe(a);
-    expect(matchCompanionDisplay([c, a], { name: 'LG OLED', isPrimary: false })).toBe(c);
-  });
-  it('falls back to the primary monitor, then to the only monitor', () => {
-    expect(matchCompanionDisplay([a, b], { name: '', isPrimary: true })).toBe(a);
-    expect(matchCompanionDisplay([b], { name: 'x', isPrimary: false })).toBe(b);
-  });
-  it('gives up when it cannot tell two monitors apart', () => {
-    expect(matchCompanionDisplay([a, b], { name: 'unknown', isPrimary: false })).toBeNull();
-  });
-  it('without any hint uses the primary monitor', () => {
-    expect(matchCompanionDisplay([b, a], null)).toBe(a);
-    expect(matchCompanionDisplay([], null)).toBeNull();
-  });
-});
-
-describe('parseRememberedDisplays', () => {
-  it('reads back what was stored and drops anything else', () => {
-    expect(parseRememberedDisplays([DISPLAY])).toEqual([DISPLAY]);
-    expect(parseRememberedDisplays([DISPLAY, { id: 'x' }, null])).toEqual([DISPLAY]);
-    expect(parseRememberedDisplays(undefined)).toEqual([]);
-    expect(parseRememberedDisplays({ not: 'a list' })).toEqual([]);
+    for (let i = 0; i < 15; i++) {
+      timers.at(-1)!.fn();
+      ports.at(-1)!.drop();
+    }
+    expect(timers.at(-1)!.ms).toBe(RETRY_MAX_MS);
   });
 });

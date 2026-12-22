@@ -25,7 +25,7 @@ Auto chooses between tiers using the table `AUTO_TIERS` in `src/content/autotabl
 2. its gains: run `run_open_bench.sh` in tiny-video-sr with the new tier (`TIERS=NAME=PATH...`), then `python3 auto_table_row.py runs/scale_open_v1_by/summary.json NAME` prints the gains;
 3. a row in `AUTO_TIERS` in cost order (`auto: false` keeps it manual-only), and, if it should be allowed in a power state, an update to `POWER_GATES`.
 
-`tests/autotable.test.ts` checks the table against `models.json`; `node scripts/auto-map.mjs` shows what Auto picks afterwards.
+`tests/autorule.test.ts` checks the table against `models.json`; `node scripts/auto-map.mjs` shows what Auto picks afterwards.
 
 ## Licence
 

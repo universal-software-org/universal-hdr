@@ -3,6 +3,7 @@
 // with the model's invariants checked after each.
 import fc from 'fast-check';
 import { beforeAll, expect, it, vi } from 'vitest';
+import { restoreLeftovers } from '../src/content/placement';
 
 type Claim = typeof import('../src/content/claim');
 type Status = 'running' | 'orphaned' | 'stopped' | 'destroyed';
@@ -57,8 +58,27 @@ it('keeps one working driver per video, backed by its claim, and no stale claim 
           expect(live.length).toBeLessThanOrEqual(1);
           for (const o of live) expect(el.getAttribute(o.claim.OWNER_ATTR)).toBe(o.claim.COPY_ID);
         });
+        expect(document.documentElement.getAttributeNames().filter((n) => n.startsWith('data-uhdr-alive-'))).toEqual(
+          [],
+        );
       }
     }),
     { numRuns: 500 },
   );
+});
+
+it('restoreLeftovers leaves another live copy canvas alone and removes dead ones', () => {
+  const [a, b] = copies as [(typeof copies)[0], (typeof copies)[0]];
+  a.status = 'running';
+  b.status = 'running';
+  const v = document.createElement('video');
+  const c = document.createElement('canvas');
+  c.setAttribute('data-uhdr', b.claim.COPY_ID);
+  document.body.replaceChildren(v, c);
+  expect(a.claim.canvasOfOther(c)).toBe(true);
+  restoreLeftovers(document);
+  expect(c.isConnected).toBe(true);
+  b.status = 'destroyed';
+  restoreLeftovers(document);
+  expect(c.isConnected).toBe(false);
 });

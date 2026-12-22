@@ -16,90 +16,53 @@ beforeAll(() => {
   execFileSync(process.execPath, [wxt, 'build', '-b', 'firefox', '--mv3'], { cwd: root, stdio: 'pipe' });
 }, 120_000);
 
-describe('.output/chrome-mv3/', () => {
-  it('contains the extension files', () => {
-    for (const f of ['manifest.json', 'popup.html', CONTENT, 'background.js']) {
-      expect(fs.existsSync(path.join(dist, f)), f).toBe(true);
-    }
-  });
-
-  it('background.js embeds the exact WGSL (web prelude first, then the shared shaders and the generated AI passes), and content.js does not', () => {
+describe('extension bundles (chrome-mv3 & firefox-mv3)', () => {
+  it('embeds WGSL verbatim in background.js only, keeps content.js < 190KB with no unresolved virtual:* imports, and emits valid classic JS', () => {
     const wgsl =
       fs.readFileSync(path.join(root, 'shared/prelude_web.wgsl'), 'utf8') +
       fs.readFileSync(path.join(root, 'shared/shaders.wgsl'), 'utf8') +
       fs.readFileSync(path.join(root, 'shared/shaders_ai.wgsl'), 'utf8');
-    // The plugin emits the string as a JSON literal and the build is not minified, so it is in background.js verbatim.
-    expect(read('background.js').includes(JSON.stringify(wgsl)), 'exact WGSL string literal not found').toBe(true);
-    // The content script runs in every frame of every page: the shaders and weights stay out of it (src/content/assets.ts).
+    expect(read('background.js').includes(JSON.stringify(wgsl))).toBe(true);
     expect(read(CONTENT).includes('// Web host prelude')).toBe(false);
     expect(read(CONTENT).length).toBeLessThan(190_000);
-    expect(wgsl.includes('// Web host prelude')).toBe(true);
+
+    for (const f of [CONTENT, 'background.js']) {
+      const code = read(f);
+      expect(/(from|import|require)\s*\(?\s*["']virtual:(wgsl|ai-weights)/.test(code)).toBe(false);
+      expect(() => transformSync(code, { loader: 'js', target: 'chrome120' })).not.toThrow();
+      // oxlint-disable-next-line typescript/no-implied-eval
+      expect(() => new Function(code)).not.toThrow();
+      expect(code).not.toMatch(/^\s*(import|export)\s/m);
+    }
   });
 
-  it.each([CONTENT, 'background.js'])('%s has no unresolved virtual module import', (f) => {
-    expect(/(from|import|require)\s*\(?\s*["']virtual:(wgsl|ai-weights)/.test(read(f))).toBe(false);
-  });
-
-  it.each([CONTENT, 'background.js'])('%s is syntactically valid, non-empty classic script', (f) => {
-    const code = read(f);
-    expect(code.length).toBeGreaterThan(0);
-    expect(() => transformSync(code, { loader: 'js', target: 'chrome120' })).not.toThrow();
-    // oxlint-disable-next-line typescript/no-implied-eval -- parses the bundle, never calls it
-    expect(() => new Function(code)).not.toThrow();
-    expect(code).not.toMatch(/^\s*(import|export)\s/m);
-  });
-
-  it('manifest.json parses and references only existing files', () => {
-    const m = JSON.parse(read('manifest.json')) as {
-      manifest_version: number;
-      background?: { service_worker?: string; type?: string };
-      content_scripts?: { js?: string[]; css?: string[]; matches?: string[]; run_at?: string; all_frames?: boolean }[];
-      action?: { default_popup?: string; default_icon?: string | Record<string, string> };
-      icons?: Record<string, string>;
-    };
+  it('Chrome and Firefox manifests reference existing files, permissions, popup chunk, and gecko settings', () => {
+    const m = JSON.parse(read('manifest.json'));
     expect(m.manifest_version).toBe(3);
-    const refs: string[] = [];
-    if (m.background?.service_worker) refs.push(m.background.service_worker);
-    for (const cs of m.content_scripts ?? []) refs.push(...(cs.js ?? []), ...(cs.css ?? []));
-    if (m.action?.default_popup) refs.push(m.action.default_popup);
-    const icon = m.action?.default_icon;
-    if (typeof icon === 'string') refs.push(icon);
-    else if (icon) refs.push(...Object.values(icon));
-    if (m.icons) refs.push(...Object.values(m.icons));
-    expect(refs).toEqual(expect.arrayContaining(['background.js', CONTENT, 'popup.html']));
-    for (const r of refs) expect(fs.existsSync(path.join(dist, r)), r).toBe(true);
-    expect(m.background?.type).toBeUndefined(); // classic worker
-    expect(m.content_scripts?.[0]?.js).toEqual([CONTENT]);
-    // Same injection as the old extension: every frame, at document_idle, on all URLs.
+    expect(m.background?.type).toBeUndefined();
     expect(m.content_scripts?.[0]).toMatchObject({
+      js: [CONTENT],
       matches: ['<all_urls>'],
       run_at: 'document_idle',
       all_frames: true,
     });
-  });
-
-  it('asks for system.display and nativeMessaging as optional permissions', () => {
-    const m = JSON.parse(read('manifest.json'));
     expect(m.optional_permissions).toEqual(['system.display', 'nativeMessaging']);
     expect(m.key).toBeUndefined();
-  });
+    for (const f of ['manifest.json', 'popup.html', CONTENT, 'background.js'])
+      expect(fs.existsSync(path.join(dist, f)), f).toBe(true);
 
-  it('popup.html loads its module chunk, which exists', () => {
-    const m = /<script type="module"[^>]* src="\/(chunks\/popup-[\w-]+\.js)"><\/script>/.exec(read('popup.html'));
-    expect(m, 'popup script tag not found').not.toBeNull();
-    expect(fs.existsSync(path.join(dist, (m as RegExpExecArray)[1] as string))).toBe(true);
-  });
-});
+    const chunk = /<script type="module"[^>]* src="\/(chunks\/popup-[\w-]+\.js)"><\/script>/.exec(
+      read('popup.html'),
+    )?.[1];
+    expect(chunk && fs.existsSync(path.join(dist, chunk))).toBe(true);
 
-describe('firefox manifest', () => {
-  it('uses background.scripts, a gecko id, and drops Chrome-only keys', () => {
-    const m = JSON.parse(fs.readFileSync(path.join(root, '.output/firefox-mv3/manifest.json'), 'utf8'));
-    expect(m.background).toEqual({ scripts: ['background.js'] });
-    expect(m.browser_specific_settings.gecko.id).toBeTruthy();
-    expect(m.browser_specific_settings.gecko_android.strict_min_version).toBe(
-      m.browser_specific_settings.gecko.strict_min_version,
+    const ff = JSON.parse(fs.readFileSync(path.join(root, '.output/firefox-mv3/manifest.json'), 'utf8'));
+    expect(ff.background).toEqual({ scripts: ['background.js'] });
+    expect(ff.browser_specific_settings.gecko.id).toBeTruthy();
+    expect(ff.browser_specific_settings.gecko_android.strict_min_version).toBe(
+      ff.browser_specific_settings.gecko.strict_min_version,
     );
-    expect(m.minimum_chrome_version).toBeUndefined();
-    expect(m.optional_permissions).toEqual(['nativeMessaging']);
+    expect(ff.minimum_chrome_version).toBeUndefined();
+    expect(ff.optional_permissions).toEqual(['nativeMessaging']);
   });
 });

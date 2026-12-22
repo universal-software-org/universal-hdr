@@ -1,6 +1,6 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
-import { emptyLayout, fitLayout } from '../src/content/fit';
+import { cappedCanvasSize, emptyLayout, fitLayout } from '../src/content/fit';
 import type { FitInput } from '../src/content/fit';
 import type { Layout } from '../src/content/uniforms';
 
@@ -113,4 +113,27 @@ describe('fitLayout, for any canvas, video and CSS', () => {
       { numRuns: 2000 },
     );
   });
+});
+
+describe('cappedCanvasSize', () => {
+  it.each([
+    ['contain', 1920, 1080, 1920, 800, 1920, 1080, [1920, 1080], [1920, 800]],
+    ['contain', 1920, 1080, 1080, 1920, 1920, 1080, [1920, 1080], [608, 1080]],
+    ['contain', 3840, 2160, 1440, 1080, 3840, 2160, [1920, 1080], [1440, 1080]],
+    ['contain', 2721, 1531, 1920, 1080, 1088, 612, [1920, 1080], [1920, 1080]],
+    ['scale-down', 1920, 1080, 640, 360, 1920, 1080, [1920, 1080], [640, 360]],
+    ['scale-down', 1920, 1080, 640, 360, 960, 540, [960, 540], [640, 360]],
+    ['none', 1920, 1080, 640, 360, 1920, 1080, [1920, 1080], [640, 360]],
+    ['none', 1920, 1080, 640, 360, 960, 540, [960, 540], [640, 360]],
+    ['fill', 1920, 1080, 1920, 800, 1920, 1080, [1920, 800], [1920, 800]],
+    ['cover', 1920, 1080, 1920, 800, 1920, 1080, [1422, 800], [1422, 800]],
+  ] as const)(
+    '%s %dx%d with src %dx%d (css %dx%d) never shrinks the picture below native',
+    (mode, dispW, dispH, vw, vh, cssW, cssH, wantCanvas, wantPic) => {
+      const [bw, bh] = cappedCanvasSize({ dispW, dispH, vw, vh, cssW, cssH, fit: mode });
+      expect([bw, bh]).toEqual(wantCanvas);
+      const L = fitLayout({ bw, bh, vw, vh, cssW, cssH, fit: mode, position: '50% 50%' }, blank());
+      expect([L.w, L.h]).toEqual(wantPic);
+    },
+  );
 });

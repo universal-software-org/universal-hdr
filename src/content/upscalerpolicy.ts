@@ -18,18 +18,14 @@ export class UpscalerPolicy {
   /** What the preset means right now, for the status. */
   resolved: Resolved | null = null;
 
-  /** Works out what the preset means for this frame and remembers it for the next. */
-  resolve(video: HTMLVideoElement, L: Layout, fps: number): Resolved {
+  /** Works out what the preset means right now without mutating Auto's remembered hysteresis state. */
+  peek(video: HTMLVideoElement, L: Layout, fps: number): Resolved {
     const settings = state.settings;
     const srcKey = `${video.videoWidth}x${video.videoHeight}`;
-    if (srcKey !== this.lastSrcKey) {
-      // a different video: Auto starts fresh instead of keeping the previous video's tier
-      this.lastSrcKey = srcKey;
-      this.lastTier = 'low';
-    }
+    const prevTier: Tier = srcKey === this.lastSrcKey ? this.lastTier : 'low';
     const cropU = L.u1 - L.u0;
     const cropV = L.v1 - L.v0;
-    const resolved = resolvePreset(settings.preset, {
+    return resolvePreset(settings.preset, {
       vsr: settings.vsr,
       dstW: L.w,
       dstH: L.h,
@@ -40,9 +36,22 @@ export class UpscalerPolicy {
       fps: video.paused ? 30 : fps,
       power: state.power,
       integratedGpu: integratedGpu(gpuStatus.adapterInfo),
-      prev: this.lastTier,
+      prev: prevTier,
       prevScale: this.lastScale,
     });
+  }
+
+  /** Works out what the preset means for this frame and remembers it for the next. */
+  resolve(video: HTMLVideoElement, L: Layout, fps: number): Resolved {
+    const srcKey = `${video.videoWidth}x${video.videoHeight}`;
+    if (srcKey !== this.lastSrcKey) {
+      // a different video: Auto starts fresh instead of keeping the previous video's tier
+      this.lastSrcKey = srcKey;
+      this.lastTier = 'low';
+    }
+    const cropU = L.u1 - L.u0;
+    const cropV = L.v1 - L.v0;
+    const resolved = this.peek(video, L, fps);
     this.lastScale = Math.min(L.w / (video.videoWidth * cropU), L.h / (video.videoHeight * cropV));
     this.resolved = resolved;
     this.lastTier = resolved.tier;

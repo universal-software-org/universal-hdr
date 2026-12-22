@@ -840,6 +840,54 @@ describe('settings', () => {
     expect(fd.live().some((o) => o.label === 'uhdr-mid')).toBe(false);
     expect(lastFrame()).toEqual(['finalDirect']);
   });
+
+  it('defers canvas resize when a draw is skipped and applies it once in-flight work finishes', async () => {
+    setStoredSettings({ preset: 'low', powerSource: 'plugged', hdr: true, vsr: false, adaptive: 0 });
+    const { ov, v } = await startOverlay();
+    expect([ov.canvas.width, ov.canvas.height]).toEqual([320, 180]);
+    // Hold 2 frames in flight, then switch to VSR on (wants 960x540): canvas must NOT clear/resize while skipped.
+    fd.holdWork = true;
+    v.frame();
+    v.frame();
+    setStoredSettings({ preset: 'low', powerSource: 'plugged', hdr: true, vsr: true, adaptive: 0 });
+    ov.applySettings();
+    expect([ov.canvas.width, ov.canvas.height]).toEqual([320, 180]);
+    // Finishing the in-flight work retries the deferred draw and applies the new canvas size.
+    fd.holdWork = false;
+    fd.finishWork();
+    await Promise.resolve();
+    expect([ov.canvas.width, ov.canvas.height]).toEqual([960, 540]);
+    expect(lastFrame()).toEqual(['easu', 'final']);
+    // A failed video frame import on an ABR resolution switch also leaves the existing canvas intact.
+    setStoredSettings({ preset: 'low', powerSource: 'plugged', hdr: true, vsr: false, adaptive: 0 });
+    ov.applySettings();
+    expect([ov.canvas.width, ov.canvas.height]).toEqual([320, 180]);
+    fd.importError = Object.assign(new Error("doesn't have back resource"), { name: 'OperationError' });
+    v.set({ videoWidth: 640, videoHeight: 360 });
+    v.frame();
+    expect([ov.canvas.width, ov.canvas.height]).toEqual([320, 180]);
+    fd.importError = null;
+    v.frame();
+    expect([ov.canvas.width, ov.canvas.height]).toEqual([640, 360]);
+  });
+
+  it('frees the direct-path thumbnail offscreen and recovers cleanly on device loss', async () => {
+    setStoredSettings({ preset: 'low', powerSource: 'plugged', hdr: true, vsr: false, adaptive: 1 });
+    const { ov } = await startOverlay();
+    expect(fd.live().some((o) => o.label === 'uhdr-thumb')).toBe(true);
+    intersections.at(-1)!([{ isIntersecting: false }]);
+    expect(fd.live().some((o) => o.label === 'uhdr-thumb')).toBe(false);
+    intersections.at(-1)!([{ isIntersecting: true }]);
+    expect(fd.live().some((o) => o.label === 'uhdr-thumb')).toBe(true);
+    const oldFd = fd;
+    freshGpu();
+    ov.onDeviceLost();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(oldFd.live()).toEqual([]);
+    expect(ov.destroyed).toBe(false);
+    expect(lastFrame()).toEqual(['toneLut', 'thumb', 'stats', 'finalDirect']);
+  });
 });
 
 // Keeps formal/overlay.qnt honest: the real Overlay driven through the model's events in random order, a getGPU() left pending until

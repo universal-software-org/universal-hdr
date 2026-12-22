@@ -90,3 +90,46 @@ export function fitLayout(i: FitInput, out: Layout): Layout {
   out.v1 = unit((y1 - oy) / dh);
   return out;
 }
+
+export interface CapInput {
+  /** Full display device-pixel size of the video's box. */
+  dispW: number;
+  dispH: number;
+  /** The video's intrinsic size. */
+  vw: number;
+  vh: number;
+  /** The video's content box in CSS pixels. */
+  cssW: number;
+  cssH: number;
+  /** Computed object-fit. */
+  fit: string;
+}
+
+/**
+ * Canvas backing-store size when upscaling (VSR) is off: caps each axis so the drawn picture never exceeds the source
+ * video's native pixel density (letting the OS/browser compositor handle display scaling in hardware) without ever
+ * shrinking the picture below native resolution for letterboxed, portrait or non-`cover` layouts.
+ */
+export function cappedCanvasSize(i: CapInput): [number, number] {
+  const { dispW, dispH, vw, vh } = i;
+  if (!vw || !vh || !dispW || !dispH) return [dispW, dispH];
+  const snap = (w: number, h: number): [number, number] =>
+    Math.abs(w - vw) <= 1 && Math.abs(h - vh) <= 1 ? [vw, vh] : [w, h];
+  const scaleBy = (s: number): [number, number] =>
+    s <= 1 ? [dispW, dispH] : snap(Math.max(1, Math.round(dispW / s)), Math.max(1, Math.round(dispH / s)));
+
+  switch (i.fit) {
+    case 'contain':
+      return scaleBy(Math.min(dispW / vw, dispH / vh));
+    case 'cover':
+      return scaleBy(Math.max(dispW / vw, dispH / vh));
+    case 'none':
+      return [Math.min(dispW, Math.max(1, Math.round(i.cssW))), Math.min(dispH, Math.max(1, Math.round(i.cssH)))];
+    case 'scale-down': {
+      const kx = dispW / Math.max(1, i.cssW);
+      return scaleBy(Math.min(Math.min(dispW / vw, dispH / vh), kx));
+    }
+    default: // fill
+      return [Math.min(dispW, vw), Math.min(dispH, vh)];
+  }
+}

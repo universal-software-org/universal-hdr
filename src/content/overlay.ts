@@ -9,7 +9,7 @@ import { aiWanted } from './aimath';
 import { UpscalerPolicy } from './upscalerpolicy';
 import { upscalerNote, upscalerStatus } from './upscalerstatus';
 import type { AiModel } from './aimodels';
-import { emptyLayout, fitLayout } from './fit';
+import { cappedCanvasSize, emptyLayout, fitLayout } from './fit';
 import { FramePump } from './framepump';
 import { aiBuildKey, ensureAi, ensureMicro, getGPU, microBuildKey } from './gpu';
 import type { GpuState } from './gpu';
@@ -126,6 +126,11 @@ export class Overlay {
   /** Full device-pixel size of the video's box; without VSR the canvas backing store is capped to native video resolution. */
   private displayW = 1;
   private displayH = 1;
+  /** Deferred canvas backing-store resize, applied right before getCurrentTexture() so a skipped draw never flashes black. */
+  private pendingW = 0;
+  private pendingH = 0;
+  /** A draw was skipped while in-flight frames were full; retry once the GPU finishes one. */
+  private needsRedraw = false;
   private resyncPending = false;
   private placeStamp = 0;
   private hover = false; // pointer over a video with native controls
@@ -189,7 +194,9 @@ export class Overlay {
       const dpr = window.devicePixelRatio || 1;
       this.displayW = Math.max(1, Math.min(MAX_DIM, Math.round(this.placement.cssW * dpr)));
       this.displayH = Math.max(1, Math.min(MAX_DIM, Math.round(this.placement.cssH * dpr)));
-      this.syncCanvasSize();
+      const [initW, initH] = this.targetCanvasSize();
+      this.canvas.width = initW;
+      this.canvas.height = initH;
 
       await this.initGPU();
       if (this.destroyed) return;
@@ -335,7 +342,7 @@ export class Overlay {
     }
     this.displayW = Math.max(1, Math.min(MAX_DIM, Math.round(w)));
     this.displayH = Math.max(1, Math.min(MAX_DIM, Math.round(h)));
-    this.syncCanvasSize();
+    this.queueCanvasSize();
     this.applyCanvasStyle();
     this.updateLayout();
     this.writeUniforms();
@@ -343,17 +350,43 @@ export class Overlay {
   }
 
   /**
-   * Sizes the canvas backing store: full display device pixels when upscaling (VSR on), or capped to the native video resolution
-   * when VSR is off so the compositor handles any display scaling in hardware without shading redundant pixels.
+   * Desired canvas backing-store size: full display device pixels when upscaling (VSR on), or capped to native video
+   * pixel density per CSS `object-fit` when VSR is off so the compositor handles display scaling in hardware.
    */
-  private syncCanvasSize(): boolean {
-    let w = this.displayW;
-    let h = this.displayH;
-    if (!state.settings.vsr && this.video.videoWidth > 0 && this.video.videoHeight > 0) {
-      const scale = Math.min(1, this.video.videoWidth / w, this.video.videoHeight / h);
-      w = Math.max(1, Math.round(w * scale));
-      h = Math.max(1, Math.round(h * scale));
+  private targetCanvasSize(): [number, number] {
+    if (state.settings.vsr || !this.video.videoWidth || !this.video.videoHeight) return [this.displayW, this.displayH];
+    const fit = getComputedStyle(this.video).objectFit || 'fill';
+    return cappedCanvasSize({
+      dispW: this.displayW,
+      dispH: this.displayH,
+      vw: this.video.videoWidth,
+      vh: this.video.videoHeight,
+      cssW: this.placement.cssW,
+      cssH: this.placement.cssH,
+      fit,
+    });
+  }
+
+  /** Schedules a backing-store resize to be applied right before drawing, avoiding a blank flash if the draw is skipped. */
+  private queueCanvasSize(): boolean {
+    const [w, h] = this.targetCanvasSize();
+    if (this.canvas.width === w && this.canvas.height === h) {
+      this.pendingW = 0;
+      this.pendingH = 0;
+      return false;
     }
+    this.pendingW = w;
+    this.pendingH = h;
+    return true;
+  }
+
+  /** Applies a queued backing-store resize once we know a frame is actually going to be drawn. */
+  private flushCanvasSize(): boolean {
+    if (!this.pendingW || !this.pendingH) return false;
+    const w = this.pendingW;
+    const h = this.pendingH;
+    this.pendingW = 0;
+    this.pendingH = 0;
     if (this.canvas.width === w && this.canvas.height === h) return false;
     this.canvas.width = w;
     this.canvas.height = h;
@@ -507,8 +540,8 @@ export class Overlay {
     const cs = getComputedStyle(this.video);
     fitLayout(
       {
-        bw: this.canvas.width,
-        bh: this.canvas.height,
+        bw: this.pendingW || this.canvas.width,
+        bh: this.pendingH || this.canvas.height,
         vw: this.video.videoWidth,
         vh: this.video.videoHeight,
         cssW: this.placement.cssW,
@@ -541,7 +574,7 @@ export class Overlay {
 
   applySettings(): void {
     if (this.destroyed || this.starting) return;
-    if (this.syncCanvasSize()) this.updateLayout();
+    if (this.queueCanvasSize()) this.updateLayout();
     this.writeUniforms();
     this.renderOnce();
   }
@@ -682,7 +715,7 @@ export class Overlay {
     if (this.lastVW !== video.videoWidth || this.lastVH !== video.videoHeight) {
       this.lastVW = video.videoWidth;
       this.lastVH = video.videoHeight;
-      this.syncCanvasSize();
+      this.queueCanvasSize();
       this.updateLayout();
       this.writeUniforms();
     }
@@ -694,19 +727,29 @@ export class Overlay {
     }
 
     // The GPU is behind: this frame is dropped, and what the last drawn frame left behind (previous frame, network output) still holds.
-    if (this.inFlight >= MAX_FRAMES_IN_FLIGHT) return;
+    // Only retry once the GPU catches up if a resize is waiting (e.g. VSR toggle on a paused video).
+    if (this.inFlight >= MAX_FRAMES_IN_FLIGHT) {
+      if (this.pendingW) this.needsRedraw = true;
+      return;
+    }
 
     const g = res.g;
     const device = g.device;
     const L = this.layout;
 
-    // Imported before the canvas texture is taken: a frame skipped here leaves the last picture up instead of a blank canvas.
+    // Imported before the canvas is resized or its texture is taken: a frame skipped here leaves the last picture up instead of a blank canvas.
     let external: GPUExternalTexture | null = null;
     if (L.w > 0 && L.h > 0) {
       const imported = this.importVideoFrame(device);
       if (imported === 'abort') return;
       external = imported;
     }
+
+    if (this.flushCanvasSize()) {
+      this.updateLayout();
+      this.writeUniforms();
+    }
+    this.needsRedraw = false;
 
     let canvasTexture: GPUTexture;
     let canvasView: GPUTextureView;
@@ -862,7 +905,12 @@ export class Overlay {
   private trackSubmitted(device: GPUDevice): void {
     this.inFlight += 1;
     const done = (): void => {
-      if (this.res?.g.device === device) this.inFlight = Math.max(0, this.inFlight - 1);
+      if (this.res?.g.device !== device) return;
+      this.inFlight = Math.max(0, this.inFlight - 1);
+      if (this.needsRedraw && !this.destroyed) {
+        this.needsRedraw = false;
+        this.renderOnce();
+      }
     };
     device.queue.onSubmittedWorkDone().then(done, done);
   }
@@ -1011,7 +1059,7 @@ export class Overlay {
 
   status(): OverlayStatus {
     const ran = this.hist.aiRan || this.hist.microRan;
-    const resolved = state.settings.vsr ? this.policy.resolved : this.policy.resolve(this.video, this.layout, this.fps);
+    const resolved = state.settings.vsr ? this.policy.resolved : this.policy.peek(this.video, this.layout, this.fps);
     const note = upscalerNote(resolved, state.settings.preset, state.settings.vsr, ran, this.buildError());
     let st = 'running';
     if (this.suspended) st = 'suspended (video fullscreen)';

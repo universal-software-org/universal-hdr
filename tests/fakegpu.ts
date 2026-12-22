@@ -27,8 +27,21 @@ export interface FakeObject {
   destroyed: boolean;
   width: number;
   height: number;
+  /** Textures only. */
+  format?: string;
+  usage?: number;
   destroy: () => void;
   createView: () => { of: FakeObject };
+}
+
+/** One dispatch of a compute pass, with what was set for it. */
+export interface Dispatch {
+  pipeline?: unknown;
+  /** Label of the texture and of the buffer bound at each binding. */
+  textures: Record<number, string>;
+  buffers: Record<number, string>;
+  /** dispatchWorkgroups' counts. */
+  counts: number[];
 }
 
 export interface EncodedPass {
@@ -39,6 +52,16 @@ export interface EncodedPass {
   pipeline?: unknown;
   draws: number;
   dispatches: number;
+  /** The workgroup counts of the last dispatch. */
+  dispatched?: number[];
+  /** Labels of all the color attachments. */
+  attachments: string[];
+  /** Label of the texture bound at each texture binding (from createBindGroup's entries). */
+  bound: Record<number, string>;
+  /** Every dispatch of a compute pass, in order (`dispatches` counts them). */
+  calls: Dispatch[];
+  /** The pass's `timestampWrites`, as the timer handed them out. */
+  timestamps?: unknown;
 }
 
 export interface FakeDevice {
@@ -55,11 +78,21 @@ export interface FakeDevice {
   finishWork: () => void;
   /** Makes `device.lost` resolve. */
   lose: (message?: string) => void;
+  /** Makes every pipeline whose shader module's source this answers for fail with the answer, as a compiler rejecting it would. */
+  refuse: ((code: string, entryPoint: string) => string | undefined) | null;
   /** Makes the next create* of this kind throw. */
   failNext: Partial<Record<'buffer' | 'texture' | 'bindGroup' | 'pipeline', Error>>;
   live: () => FakeObject[];
-  /** Pipelines created, by label, with the entry points they use, their bind-group layout entries and color target count. */
-  pipelines: { label: string; entryPoints: string[]; entries: GPUBindGroupLayoutEntry[]; targets: number }[];
+  /** Pipelines created, by label, with the entry points they use, their bind-group layout entries and color targets. */
+  pipelines: {
+    label: string;
+    entryPoints: string[];
+    entries: GPUBindGroupLayoutEntry[];
+    targets: number;
+    formats: string[];
+    /** The source of the shader module. */
+    code?: string;
+  }[];
   /** Fires the device's uncapturederror listeners. */
   uncaptured: (message: string) => void;
   /** What getCompilationInfo reports for the next shader modules. */
@@ -85,6 +118,7 @@ export function fakeDevice(): FakeDevice {
     holdWork: false,
     finishWork: () => held.splice(0).forEach((resolve) => resolve()),
     lose: (message = 'lost') => lose({ reason: 'unknown', message } as GPUDeviceLostInfo),
+    refuse: null,
     failNext: {},
     live: () => fd.objects.filter((o) => !o.destroyed),
     pipelines: [],
@@ -112,16 +146,23 @@ export function fakeDevice(): FakeDevice {
       const code = (st.module as unknown as { code?: string }).code;
       if (code !== undefined && !hasEntryPoint(code, st.entryPoint ?? ''))
         throw new Error(`${d.label}: no entry point ${st.entryPoint}`);
+      const why = code === undefined ? undefined : fd.refuse?.(code, st.entryPoint ?? '');
+      if (why) throw new Error(why);
     }
     fd.pipelines.push({
       label: d.label ?? '',
       entryPoints: stages.map((st) => st.entryPoint ?? ''),
       entries: (d.layout?.layouts ?? []).flatMap((l) => [...l.entries]),
       targets: [...((d.fragment as GPUFragmentState | undefined)?.targets ?? [])].length,
+      formats: [...((d.fragment as GPUFragmentState | undefined)?.targets ?? [])].map((t) => t!.format),
+      code: (stages.at(-1)?.module as unknown as { code?: string } | undefined)?.code,
     });
     return { name: d.label };
   };
-  const make = (kind: 'buffer' | 'texture', desc: { label?: string; size?: unknown }): FakeObject => {
+  const make = (
+    kind: 'buffer' | 'texture',
+    desc: { label?: string; size?: unknown; format?: string; usage?: number },
+  ): FakeObject => {
     const err = fd.failNext[kind];
     if (err) {
       delete fd.failNext[kind];
@@ -134,6 +175,8 @@ export function fakeDevice(): FakeDevice {
       destroyed: false,
       width: size[0] ?? 0,
       height: size[1] ?? 1,
+      format: desc.format,
+      usage: desc.usage,
       destroy: () => {
         o.destroyed = true;
       },
@@ -142,21 +185,45 @@ export function fakeDevice(): FakeDevice {
     fd.objects.push(o);
     return o;
   };
-  const passOf = (kind: EncodedPass['kind'], desc: { label?: string; colorAttachments?: { view: unknown }[] }) => {
+  const passOf = (
+    kind: EncodedPass['kind'],
+    desc: { label?: string; colorAttachments?: { view: unknown }[]; timestampWrites?: unknown },
+  ) => {
     const view = desc.colorAttachments?.[0]?.view as { of?: FakeObject } | undefined;
-    const p: EncodedPass = { kind, label: desc.label, target: view?.of?.label, draws: 0, dispatches: 0 };
+    const p: EncodedPass = {
+      kind,
+      label: desc.label,
+      target: view?.of?.label,
+      draws: 0,
+      dispatches: 0,
+      attachments: (desc.colorAttachments ?? []).map((c) => (c.view as { of?: FakeObject }).of?.label ?? ''),
+      bound: {},
+      calls: [],
+      timestamps: desc.timestampWrites,
+    };
+    let group: { textures?: Record<number, string>; buffers?: Record<number, string> } = {};
     return {
       record: p,
       api: {
         setPipeline: (pl: unknown) => {
           p.pipeline = pl;
         },
-        setBindGroup: () => {},
+        setBindGroup: (_: number, g: typeof group) => {
+          group = g;
+          Object.assign(p.bound, g.textures);
+        },
         draw: () => {
           p.draws++;
         },
-        dispatchWorkgroups: () => {
+        dispatchWorkgroups: (...counts: number[]) => {
+          p.dispatched = counts;
           p.dispatches++;
+          p.calls.push({
+            pipeline: p.pipeline,
+            textures: { ...group.textures },
+            buffers: { ...group.buffers },
+            counts,
+          });
         },
         end: () => {},
       },
@@ -164,6 +231,7 @@ export function fakeDevice(): FakeDevice {
   };
   const device = {
     lost,
+    limits: { maxTextureDimension2D: 8192, maxComputeWorkgroupsPerDimension: 65535 },
     addEventListener: (type: string, l: (ev: { error: { message: string } }) => void) => {
       if (type === 'uncapturederror') errorListeners.push(l);
     },
@@ -185,7 +253,26 @@ export function fakeDevice(): FakeDevice {
         delete fd.failNext.bindGroup;
         throw err;
       }
-      return { label: d.label };
+      // A real device wants exactly the layout's bindings. (The named stand-in layouts of fakeGpu have none to check.)
+      const entries = [...d.entries];
+      const wanted = (d.layout as { entries?: GPUBindGroupLayoutEntry[] }).entries;
+      if (wanted) {
+        const list = (of: { binding: number }[]) =>
+          of
+            .map((e) => e.binding)
+            .sort((a, b) => a - b)
+            .join();
+        if (list(entries) !== list([...wanted]))
+          throw new Error(`${d.label}: bindings ${list(entries)}, the layout has ${list([...wanted])}`);
+      }
+      const textures: Record<number, string> = {};
+      const buffers: Record<number, string> = {};
+      for (const e of entries) {
+        const { of, buffer } = e.resource as { of?: FakeObject; buffer?: FakeObject };
+        if (of) textures[e.binding] = of.label;
+        if (buffer?.label !== undefined) buffers[e.binding] = buffer.label;
+      }
+      return { label: d.label, textures, buffers };
     },
     importExternalTexture: () => {
       fd.imports++;
@@ -230,6 +317,9 @@ export function fakeGpu(fd: FakeDevice = fakeDevice(), canvasFormat: GPUTextureF
     adapter: named('adapter'),
     device: fd.device,
     timer: null,
+    hasF16: false,
+    hasSubgroupSize32: false,
+    hasFormatsTier1: false,
     module: named('module'),
     canvasFormat,
     ai: new Map(),

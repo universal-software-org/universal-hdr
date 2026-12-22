@@ -9,7 +9,6 @@ import { onBattery } from '../shared/power';
 import type { GpuInfo } from '../shared/types';
 import { createAiGpu } from './ai';
 import type { AiGpu } from './ai';
-import { aiShape } from './aimodels';
 import type { AiModel, MicroModel } from './aimodels';
 import { GpuTimer, timingRequested } from './gputimer';
 import { createMicroGpu } from './micro';
@@ -22,10 +21,16 @@ export interface GpuState {
   device: GPUDevice;
   /** Per-stage GPU timing, only when the page opted in (`gputimer.ts`) and the adapter supports `timestamp-query`. */
   timer: GpuTimer | null;
+  /** Whether the device has `shader-f16`: the AI networks then run as compute passes (aicompute.ts), else as fragment passes. */
+  hasF16: boolean;
+  /** Whether those passes may ask for SIMD32 (`subgroups`, `subgroup-size-control`, and subgroups that wide). */
+  hasSubgroupSize32: boolean;
+  /** Whether `r16float` can be a storage texture (`texture-formats-tier1`): the compute network then writes its output at 2W x 2H. */
+  hasFormatsTier1: boolean;
   module: GPUShaderModule;
   /** Canvas format the final pass renders to: rgba16float where supported (HDR), else the preferred 8-bit format (Firefox: SDR only). */
   canvasFormat: GPUTextureFormat;
-  /** AI upscaler pipelines per network shape (`aiShape`); a shape is added by `ensureAi` (lazily, only when a model of it is wanted). */
+  /** AI upscaler pipelines per model id; a model is added by `ensureAi` (lazily, only when it is wanted). */
   ai: Map<string, AiGpu>;
 
   /** MicroSR (Lite) pipelines per hidden width; added by `ensureMicro` the first time Lite is wanted. */
@@ -58,6 +63,7 @@ let generation = 0; // bumped by releaseGPU: a device still being set up then is
 const lostDevices = new WeakSet<GPUDevice>();
 let gpuErrorMsg: string | null = null;
 let adapterInfoCache: GpuInfo | null = null;
+let hasF16Cache = false;
 
 export const gpuStatus = {
   get error(): string | null {
@@ -68,6 +74,9 @@ export const gpuStatus = {
   },
   get adapterInfo(): GpuInfo | null {
     return adapterInfoCache;
+  },
+  get hasF16(): boolean {
+    return hasF16Cache;
   },
 };
 
@@ -99,9 +108,31 @@ async function createGPU(): Promise<GpuState> {
     : { vendor: '', architecture: '', device: '', description: '' };
 
   const wantTiming = timingRequested() && adapter.features.has('timestamp-query');
-  const device = await adapter.requestDevice(wantTiming ? { requiredFeatures: ['timestamp-query'] } : undefined);
+  // Optional: they only make the AI upscaler cheaper.
+  const extras = ['shader-f16', 'subgroups', 'subgroup-size-control', 'texture-formats-tier1'].filter((f) =>
+    adapter.features.has(f),
+  );
+  // The cast: TypeScript's DOM lib does not list every feature name yet.
+  const features = [...(wantTiming ? ['timestamp-query'] : []), ...extras] as GPUFeatureName[];
+  // Above the default of 8192: the r16float AI output is twice the video's size (ai.ts aiFits).
+  const maxTexture = adapter.limits.maxTextureDimension2D;
+  const wanted: GPUDeviceDescriptor = {
+    ...(features.length ? { requiredFeatures: features } : {}),
+    ...(maxTexture > 8192 ? { requiredLimits: { maxTextureDimension2D: maxTexture } } : {}),
+  };
+  const device = await adapter.requestDevice(Object.keys(wanted).length ? wanted : undefined);
+  const caps = {
+    hasF16: extras.includes('shader-f16'),
+    hasSubgroupSize32:
+      extras.includes('subgroups') &&
+      extras.includes('subgroup-size-control') &&
+      (info?.subgroupMinSize ?? 32) <= 32 &&
+      (info?.subgroupMaxSize ?? 32) >= 32,
+    hasFormatsTier1: extras.includes('texture-formats-tier1'),
+  };
+  hasF16Cache = caps.hasF16;
   try {
-    return await buildGPU(adapter, device, wantTiming);
+    return await buildGPU(adapter, device, wantTiming, caps);
   } catch (err) {
     device.destroy(); // nothing else holds it yet, and nothing would ever destroy it
     throw err;
@@ -109,7 +140,12 @@ async function createGPU(): Promise<GpuState> {
 }
 
 /** The shader module, layouts and pipelines on a device that createGPU has just been handed. */
-async function buildGPU(adapter: GPUAdapter, device: GPUDevice, wantTiming: boolean): Promise<GpuState> {
+async function buildGPU(
+  adapter: GPUAdapter,
+  device: GPUDevice,
+  wantTiming: boolean,
+  caps: Pick<GpuState, 'hasF16' | 'hasSubgroupSize32' | 'hasFormatsTier1'>,
+): Promise<GpuState> {
   // Watched from the start: building the pipelines can succeed on a device that is already lost.
   void device.lost.then((lostInfo) => {
     lostDevices.add(device);
@@ -260,6 +296,7 @@ async function buildGPU(adapter: GPUAdapter, device: GPUDevice, wantTiming: bool
     adapter,
     device,
     timer: wantTiming ? new GpuTimer(device) : null,
+    ...caps,
     module,
     canvasFormat,
     ai: new Map(),
@@ -327,24 +364,29 @@ export function releaseGPU(): void {
 /** Whether a device is held (or being set up). */
 export const holdsGPU = (): boolean => gpuPromise !== null || gpuState !== null;
 
-/** What names a lazy build in `builds` and `buildFailures`: the AI pipelines per network shape, the MicroSR one per hidden width. */
-export const aiBuildKey = (model: AiModel): string => `ai:${aiShape(model)}`;
+/** What names a lazy build in `builds` and `buildFailures`: the AI pipelines per model, the MicroSR one per hidden width. */
+export const aiBuildKey = (model: AiModel): string => `ai:${model.id}`;
 export const microBuildKey = (model: MicroModel): string => `micro:${model.hid}`;
 
-/** Builds the AI pipelines for the shape of `model` (once per device and shape). Resolves when `g.ai` has them; rejects on failure, which is kept. */
+/** Builds the AI pipelines of `model` (once per device and model). Resolves when `g.ai` has them; rejects on failure, which is kept. */
 export function ensureAi(g: GpuState, model: AiModel): Promise<void> {
-  const shape = aiShape(model);
-  if (g.ai.has(shape)) return Promise.resolve();
+  if (g.ai.has(model.id)) return Promise.resolve();
   return once(g, aiBuildKey(model), async () => {
-    g.ai.set(shape, await createAiGpu(g.device, g.module, model));
+    const ai = await createAiGpu(g, model);
+    g.ai.set(model.id, ai);
+    // For the measurements (gputimer.ts): which path the times that follow are of.
+    const path = ai.compute ? `compute f16${ai.compute.subgroup32 ? ', SIMD32' : ''}` : 'fragment';
+    if (g.timer) console.info(`[Universal HDR] AI ${model.id}: ${path}`);
   });
 }
 
-/** Builds the MicroSR pipeline of `model` (once per device and width). Resolves when `g.micro` has it; rejects on failure, which is kept. */
+/** Builds the MicroSR pipelines of `model` (once per device and width). Resolves when `g.micro` has it; rejects on failure, which is kept. */
 export function ensureMicro(g: GpuState, model: MicroModel): Promise<void> {
   if (g.micro.has(model.hid)) return Promise.resolve();
   return once(g, microBuildKey(model), async () => {
-    g.micro.set(model.hid, await createMicroGpu(g.device, g.module, model));
+    const micro = await createMicroGpu(g, model);
+    g.micro.set(model.hid, micro);
+    if (g.timer) console.info(`[Universal HDR] MicroSR ${model.id}: ${micro.fast ? 'f16 luma' : 'fragment'}`);
   });
 }
 

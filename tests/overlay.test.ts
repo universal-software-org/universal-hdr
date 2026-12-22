@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fakeDevice, fakeGpu, pipelineName } from './fakegpu';
 import type { FakeDevice } from './fakegpu';
 import type { GpuState } from '../src/content/gpu';
-import { MICRO_MODEL, aiShape } from '../src/content/aimodels';
+import { MICRO_MODEL } from '../src/content/aimodels';
 import { U } from '../src/content/uniforms';
 import { provideAssets } from '../src/content/assets';
 import WEIGHTS from 'virtual:ai-weights';
@@ -91,6 +91,8 @@ interface TestVideo extends HTMLVideoElement {
         | 'readyState'
         | 'videoWidth'
         | 'videoHeight'
+        | 'clientWidth'
+        | 'clientHeight'
         | 'mediaKeys'
         | 'currentSrc'
         | 'currentTime',
@@ -545,26 +547,39 @@ describe('the video element', () => {
 
 /** An AI build that fails the way gpu.ts records it: on the device, for every overlay on it. */
 const failingBuild = (g: GpuState, model: AiModel): Promise<void> => {
-  g.buildFailures.set(`ai:${aiShape(model)}`, 'pipeline failed');
+  g.buildFailures.set(`ai:${model.id}`, 'pipeline failed');
   return Promise.reject(new Error('pipeline failed'));
 };
 
 describe('AI upscaler', () => {
   const named = (name: string) => ({ name }) as never;
-  const fakeAi = (shape: string) => ({
-    shape,
+  const fakeAi = (model: AiModel) => ({
+    model,
     groups: 2,
-    layoutL0: named('l0-layout'),
-    layoutHidden: named('hidden-layout'),
-    layoutLast: named('last-layout'),
-    layoutResample: named('resample-layout'),
-    weights: named('weights'),
-    loaded: '',
-    l0: named('ai-l0'),
-    hidden: Array.from({ length: 12 }, () => named('ai-hidden')),
-    last: named('ai-last'),
-    resample: named('ai-resample'),
+    layoutPrepass: named('prepass-layout'),
+    layoutFinal: named('final-layout'),
+    prepass: named('ai-prepass'),
+    final: named('ai-final'),
+    compute: null,
+    fragment: {
+      layoutL0: named('l0-layout'),
+      layoutHidden: named('hidden-layout'),
+      layoutLast: named('last-layout'),
+      weights: named('weights'),
+      l0: named('ai-l0'),
+      hidden: Array.from({ length: model.mid + 1 }, () => named('ai-hidden')),
+      last: named('ai-last'),
+    },
   });
+  /** The pipelines are there at once, as after a finished build. */
+  const builtAi = () =>
+    gpu.ensureAi.mockImplementation((g: GpuState, model: AiModel) => {
+      g.ai.set(model.id, fakeAi(model) as never);
+      return Promise.resolve();
+    });
+  // Medium is c1f8: L0, two hidden layers, the last layer.
+  const NETWORK = ['ai-prepass', 'ai-l0', 'ai-hidden', 'ai-hidden', 'ai-last'];
+  const liveMid = () => fd.live().some((o) => o.label === 'uhdr-mid');
 
   it('builds the pipelines once, runs EASU until they exist, then the network', async () => {
     setStoredSettings({ preset: 'medium', powerSource: 'plugged', adaptive: 0 });
@@ -572,12 +587,12 @@ describe('AI upscaler', () => {
     gpu.ensureAi.mockImplementation((g: GpuState, model: AiModel) => {
       const build = new Promise<void>((r) => {
         done = () => {
-          g.builds.delete(`ai:${aiShape(model)}`);
-          g.ai.set(aiShape(model), fakeAi(aiShape(model)) as never);
+          g.builds.delete(`ai:${model.id}`);
+          g.ai.set(model.id, fakeAi(model) as never);
           r();
         };
       });
-      g.builds.set(`ai:${aiShape(model)}`, build);
+      g.builds.set(`ai:${model.id}`, build);
       return build;
     });
     const { ov, v } = await startOverlay();
@@ -586,16 +601,148 @@ describe('AI upscaler', () => {
     expect(gpu.ensureAi).toHaveBeenCalledOnce();
     done();
     await Promise.resolve();
-    expect(lastFrame()).toEqual(['ai-l0', ...lastFrame().slice(1, -3), 'ai-last', 'ai-resample', 'final']);
+    expect(lastFrame()).toEqual([...NETWORK, 'ai-final']);
     expect(ov.status()).toMatchObject({ tier: 'medium', upscaler: 'Medium', upscalerNote: null });
-    // A re-render of the same frame keeps the network output and only redoes the resample.
+    // A re-render of the same frame keeps the prepass and the network output and only redoes the final pass.
     ov.renderOnce();
-    expect(lastFrame()).toEqual(['ai-resample', 'final']);
+    expect(lastFrame()).toEqual(['ai-final']);
     // Plain EASU again: the feature maps are freed.
     setStoredSettings({ preset: 'low', powerSource: 'plugged', adaptive: 0 });
     ov.applySettings();
     expect(lastFrame()).toEqual(['easu', 'final']);
     expect(fd.objects.filter((o) => o.label.startsWith('uhdr-ai')).every((o) => o.destroyed)).toBe(true);
+    expect(liveMid()).toBe(true);
+  });
+
+  it('draws the AI picture straight to the canvas: no destination-size texture, a source-size 10-bit prepass instead', async () => {
+    setStoredSettings({ preset: 'low', powerSource: 'plugged', adaptive: 0 });
+    builtAi();
+    const { ov } = await startOverlay();
+    expect(liveMid()).toBe(true); // EASU so far
+    setStoredSettings({ preset: 'medium', powerSource: 'plugged', adaptive: 0 });
+    ov.applySettings(); // starts the build; EASU until it is there
+    await Promise.resolve();
+    expect(liveMid()).toBe(false);
+    expect(fd.frames.at(-1)!.at(-1)!.target).toBe('canvas');
+    expect(fd.live().find((o) => o.label === 'uhdr-ai-ycc')).toMatchObject({
+      width: 320,
+      height: 180,
+      format: 'rgb10a2unorm',
+    });
+  });
+
+  it('analyses the scene for adaptive HDR from the source thumbnail, at most every 100 ms', async () => {
+    const now = vi.spyOn(performance, 'now').mockReturnValue(1000);
+    setStoredSettings({ preset: 'medium', powerSource: 'plugged', adaptive: 1, hdr: true });
+    builtAi();
+    const { v } = await startOverlay();
+    await Promise.resolve();
+    v.set({ currentTime: 1 });
+    now.mockReturnValue(1200);
+    v.frame();
+    expect(lastFrame()).toEqual([...NETWORK, 'thumb', 'stats', 'ai-final']);
+    v.set({ currentTime: 2 });
+    now.mockReturnValue(1233);
+    v.frame();
+    expect(lastFrame()).toEqual([...NETWORK, 'ai-final']);
+  });
+
+  it('times the prepass and the network as one AI stage, then the final pass; there is no resample', async () => {
+    setStoredSettings({ preset: 'medium', powerSource: 'plugged', adaptive: 0 });
+    builtAi();
+    gpu.current.timer = {
+      free: true,
+      writes: (stage: string, part?: string) => (part ? `${stage} ${part}` : stage),
+      resolve: () => {},
+      read: () => {},
+    } as never;
+    const { v } = await startOverlay();
+    await Promise.resolve();
+    v.set({ currentTime: 1 });
+    v.frame();
+    expect(fd.frames.at(-1)!.flatMap((p) => (p.timestamps ? [[pipelineName(p), p.timestamps]] : []))).toEqual([
+      ['ai-prepass', 'ai begin'],
+      ['ai-last', 'ai end'],
+      ['ai-final', 'final'],
+    ]);
+  });
+
+  /** The network as compute passes, which skip the tiles that did not change since the frame before. */
+  const computeAi = (model: AiModel) => ({
+    ...fakeAi(model),
+    fragment: null,
+    compute: {
+      r16: false,
+      layoutL0: named('l0-layout'),
+      layoutHidden: named('hidden-layout'),
+      layoutLast: named('last-layout'),
+      layoutFlat: named('flat-layout'),
+      l0: named('ai-l0'),
+      hidden: Array.from({ length: model.mid + 1 }, () => named('ai-hidden')),
+      last: named('ai-last'),
+      flat: named('ai-flat'),
+      scheduler: {
+        layoutClassify: named('classify-layout'),
+        layoutDilate: named('dilate-layout'),
+        layoutRing: named('ring-layout'),
+        classify: named('ai-classify'),
+        dilate: named('ai-dilate'),
+        ring: named('ai-ring'),
+      },
+    },
+  });
+  it('runs every tile again after a seek or a new source, else only the ones that changed', async () => {
+    setStoredSettings({ preset: 'medium', powerSource: 'plugged', adaptive: 0 });
+    gpu.ensureAi.mockImplementation((g: GpuState, model: AiModel) => {
+      g.ai.set(model.id, computeAi(model) as never);
+      return Promise.resolve();
+    });
+    const { v } = await startOverlay();
+    await Promise.resolve();
+    /** Whether the last encoded frame ran every tile. */
+    const full = () => {
+      const params = fd.writes.filter((w) => (w.buffer as { label?: string }).label === 'uhdr-ai-sparse');
+      return (params.at(-1)!.data as Uint32Array)[2] === 1;
+    };
+    const next = (currentTime: number) => {
+      v.set({ currentTime });
+      v.frame();
+      return full();
+    };
+    expect(full()).toBe(true); // the first
+    expect(next(1)).toBe(false);
+    v.set({ currentTime: 9 });
+    v.dispatchEvent(new Event('seeked'));
+    expect(full()).toBe(true);
+    expect(next(10)).toBe(false);
+    v.set({ currentSrc: 'https://example.test/b.mp4', currentTime: 0 });
+    v.dispatchEvent(new Event('loadstart'));
+    expect(full()).toBe(true);
+    expect(next(1)).toBe(false);
+  });
+
+  it.each([
+    // 2W x 2H output: 8448 texels, over the default texture limit of 8192
+    [true, 4224, 2376, false],
+    // four samples per texel: the texture fits
+    [false, 4224, 2376, true],
+    // 180 x 405 tiles: the 2D dispatches only limit each side to 65535, not the product
+    [false, 5760, 3240, true],
+  ])('a source too large for the compute network stays on EASU (r16 %s, %i x %i)', async (r16, vw, vh, runs) => {
+    setStoredSettings({ preset: 'medium', powerSource: 'plugged', adaptive: 0 });
+    gpu.ensureAi.mockImplementation((g: GpuState, model: AiModel) => {
+      const ai = computeAi(model);
+      g.ai.set(model.id, { ...ai, compute: { ...ai.compute, r16 } } as never);
+      return Promise.resolve();
+    });
+    const v = makeVideo();
+    v.set({ videoWidth: vw, videoHeight: vh, clientWidth: 7680, clientHeight: 4320 });
+    const { ov } = await startOverlay(v);
+    await Promise.resolve();
+    expect(lastFrame().at(-1)).toBe(runs ? 'ai-final' : 'final');
+    expect(ov.status().upscalerNote?.text ?? null).toBe(
+      runs ? null : 'AI unavailable, using EASU: the video is too large for the GPU',
+    );
   });
 
   it('stays on EASU with a note when the build fails; tries again only for another model or a new device, not on any settings change', async () => {
@@ -644,9 +791,8 @@ describe('AI upscaler', () => {
     gpu.ensureMicro.mockImplementation((g: GpuState) => {
       g.micro.set(MICRO_MODEL.hid, {
         hid: MICRO_MODEL.hid,
-        layout: named('l'),
-        weights: named('w'),
-        pipeline: named('micro'),
+        fast: null,
+        fragment: { layout: named('l'), weights: named('w'), pipeline: named('micro') },
       });
       return Promise.resolve();
     });
@@ -654,6 +800,120 @@ describe('AI upscaler', () => {
     await Promise.resolve();
     expect(lastFrame()).toEqual(['micro', 'final']);
     expect(ov.status()).toMatchObject({ tier: 'lite', upscaler: 'Lite' });
+  });
+
+  describe('Lite with shader-f16', () => {
+    const builtMicro = () =>
+      gpu.ensureMicro.mockImplementation((g: GpuState) => {
+        g.micro.set(MICRO_MODEL.hid, {
+          hid: MICRO_MODEL.hid,
+          fragment: null,
+          fast: {
+            layoutPrepass: named('prepass-layout'),
+            layoutLuma: named('luma-layout'),
+            layoutFinal: named('final-layout'),
+            prepass: named('micro-prepass'),
+            luma: named('micro-luma'),
+            final: named('micro-final'),
+          },
+        });
+        return Promise.resolve();
+      });
+    const startLite = async (settings = {}) => {
+      setStoredSettings({ preset: 'lite', powerSource: 'plugged', adaptive: 0, ...settings });
+      builtMicro();
+      const started = await startOverlay();
+      await Promise.resolve();
+      return started;
+    };
+    const microTextures = () => fd.live().filter((o) => o.label.startsWith('uhdr-micro-'));
+    const mids = () => fd.live().filter((o) => o.label === 'uhdr-mid');
+
+    it('prepass at source size, luma at picture size, final straight to the canvas: no intermediate picture', async () => {
+      const { ov, v } = await startLite();
+      expect(lastFrame()).toEqual(['micro-prepass', 'micro-luma', 'micro-final']);
+      expect(microTextures().map((o) => [o.label, o.format, o.width, o.height])).toEqual([
+        ['uhdr-micro-ycc', 'rgb10a2unorm', 320, 180],
+        ['uhdr-micro-luma', 'r16float', 960, 540],
+      ]);
+      expect(mids()).toEqual([]);
+      const textures = fd.objects.length;
+      v.set({ currentTime: 1 });
+      v.frame();
+      expect(fd.objects.length).toBe(textures); // the same ones for the next frame
+      expect(ov.status()).toMatchObject({ tier: 'lite', upscaler: 'Lite' });
+    });
+
+    it('releases its textures for another upscaler, and takes them again', async () => {
+      const { ov } = await startLite();
+      setStoredSettings({ preset: 'low', powerSource: 'plugged', adaptive: 0 });
+      ov.applySettings();
+      expect(lastFrame()).toEqual(['easu', 'final']);
+      expect(microTextures()).toEqual([]);
+      expect(mids()).toHaveLength(1);
+      setStoredSettings({ preset: 'lite', powerSource: 'plugged', adaptive: 0 });
+      ov.applySettings();
+      expect(lastFrame()).toEqual(['micro-prepass', 'micro-luma', 'micro-final']);
+      expect(microTextures()).toHaveLength(2);
+      expect(mids()).toEqual([]);
+    });
+
+    it.each([
+      ['VSR off', () => ({ preset: 'lite', vsr: false }), 'finalDirect'],
+      ['an AI preset', () => ({ preset: 'medium' }), 'ai-final'],
+    ])('releases its textures with %s', async (_, settings, last) => {
+      const { ov } = await startLite();
+      gpu.ensureAi.mockImplementation((g: GpuState, model: AiModel) => {
+        g.ai.set(model.id, fakeAi(model) as never);
+        return Promise.resolve();
+      });
+      setStoredSettings({ powerSource: 'plugged', adaptive: 0, ...settings() } as never);
+      ov.applySettings();
+      await Promise.resolve();
+      expect(lastFrame().at(-1)).toBe(last);
+      expect(microTextures()).toEqual([]);
+    });
+
+    it('holds no texture offscreen or once destroyed', async () => {
+      const { ov } = await startLite();
+      intersections.at(-1)!([{ isIntersecting: false }]);
+      expect(microTextures()).toEqual([]);
+      intersections.at(-1)!([{ isIntersecting: true }]);
+      expect(microTextures()).toHaveLength(2);
+      ov.destroy('test', false);
+      expect(fd.live()).toEqual([]);
+    });
+
+    it('analyses the source thumbnail for Adaptive HDR', async () => {
+      const now = vi.spyOn(performance, 'now').mockReturnValue(1000);
+      const { v } = await startLite({ adaptive: 1, hdr: true });
+      now.mockReturnValue(1200); // an analysis is due again
+      v.set({ currentTime: 1 });
+      v.frame();
+      expect(lastFrame().filter((n) => n !== 'toneLut')).toEqual([
+        'micro-prepass',
+        'micro-luma',
+        'thumb',
+        'stats',
+        'micro-final',
+      ]);
+      expect(mids()).toEqual([]);
+    });
+
+    it('times the prepass and the luma network as one resample stage, then the final pass', async () => {
+      gpu.current.timer = {
+        free: true,
+        writes: (stage: string, part?: string) => (part ? `${stage} ${part}` : stage),
+        resolve: () => {},
+        read: () => {},
+      } as never;
+      await startLite();
+      expect(fd.frames.at(-1)!.flatMap((p) => (p.timestamps ? [[pipelineName(p), p.timestamps]] : []))).toEqual([
+        ['micro-prepass', 'resample begin'],
+        ['micro-luma', 'resample end'],
+        ['micro-final', 'final'],
+      ]);
+    });
   });
 
   it('does not upscale with a network when the picture is not enlarged enough', async () => {

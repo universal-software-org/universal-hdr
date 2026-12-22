@@ -5,6 +5,7 @@
 // texture only has to be added here, and a lost device is handled by dropping the whole object.
 import { B } from './bindings';
 import { AiTextures } from './ai';
+import { MicroTextures } from './micro';
 import type { GpuState } from './gpu';
 import { PixelProbe } from './probe';
 import { UNIFORM_FLOATS } from './uniforms';
@@ -45,6 +46,8 @@ export class FrameResources {
   mid: MidTarget | null = null;
   /** AI upscaler feature maps (empty unless the AI upscaler is running). */
   readonly ai = new AiTextures();
+  /** Lite's f16 path: the source copy and the upscaled luma (empty unless it is running). */
+  readonly micro = new MicroTextures();
   /** Output pixel read-back, only when the page asked for it (probe.ts). */
   readonly probe: PixelProbe | null = null;
   private readonly fixed: { destroy(): void }[] = [];
@@ -206,7 +209,7 @@ export class FrameResources {
   }
 
   /**
-   * Frees the textures sized by the video or the picture (the destination target, the AI feature maps) and the tone-map
+   * Frees the textures sized by the video or the picture (the destination target, Lite's and the AI upscaler's) and the tone-map
    * LUT, which are most of an overlay's GPU memory; the next frame makes them again. For an overlay whose video is offscreen, so that a page full of videos only
    * holds them for the ones on screen.
    */
@@ -218,6 +221,7 @@ export class FrameResources {
     this.toneLut = null;
     this.toneLutKey = '';
     this.ai.release();
+    this.micro.release();
   }
 
   /** Frees everything. Safe to call more than once and after the device was lost. */

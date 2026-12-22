@@ -3,8 +3,9 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 import { errMessage } from '../shared/errors';
 import type { OverlayStatus } from '../shared/types';
+import { aiFits } from './ai';
 import type { AiGpu } from './ai';
-import { MICRO_MODEL, aiModel, aiShape } from './aimodels';
+import { MICRO_MODEL, aiModel } from './aimodels';
 import { aiWanted } from './aimath';
 import { UpscalerPolicy } from './upscalerpolicy';
 import { upscalerNote, upscalerStatus } from './upscalerstatus';
@@ -13,6 +14,7 @@ import { cappedCanvasSize, emptyLayout, fitLayout } from './fit';
 import { FramePump } from './framepump';
 import { aiBuildKey, ensureAi, ensureMicro, getGPU, microBuildKey } from './gpu';
 import type { GpuState } from './gpu';
+import type { GpuTimer } from './gputimer';
 import { microPass } from './micro';
 import { B } from './bindings';
 import { fullscreenPass, CLEAR_BLACK } from './pass';
@@ -95,6 +97,8 @@ export class Overlay {
   private readonly policy = new UpscalerPolicy();
   /** The lazy build (buildKey) of the upscaler the last frame wanted, '' for EASU: its failure is the status note. */
   private wantedBuild = '';
+  /** The last frame wanted the AI upscaler, but the video is beyond the device's limits for it (aiFits). */
+  private tooLarge = false;
 
   private phase: Phase = 'starting';
   /** A frame has been drawn since start: until then the video stays visible (its poster or first frame) and the canvas hidden. */
@@ -162,6 +166,12 @@ export class Overlay {
     this.canvas.setAttribute('data-uhdr', COPY_ID); // found by restoreLeftovers; the id tells another copy whose it is
     this.hider = new VideoHider(video, () => this.placement.apply(this.showsPicture()));
     this.placement = new CanvasPlacement(video, this.canvas, this.hider);
+  }
+
+  /** Nothing from earlier frames applies any more: what FrameHistory keeps, and the frame the AI upscaler compares with. */
+  private restartHistory(): void {
+    this.hist.restart();
+    this.res?.ai.resetTemporal();
   }
 
   // lifecycle
@@ -270,7 +280,7 @@ export class Overlay {
     this.res?.destroy();
     this.res = null;
     this.res = new FrameResources(g, probe);
-    this.hist.restart();
+    this.restartHistory();
   }
 
   refreshHdrAvailable(): void {
@@ -310,7 +320,7 @@ export class Overlay {
       if (!this.visible && was) {
         this.pump.cancel(); // see FramePump: nothing may stay pending on an offscreen video
         this.res?.releaseFrameSized(); // its GPU memory, until it is back on screen
-        this.hist.restart(); // nothing of the freed frames carries over
+        this.restartHistory(); // nothing of the freed frames carries over
       } else if (this.visible && !was) {
         this.pump.arm();
         this.lastFrameStamp = performance.now(); // give the callback time to resume before the watchdog looks
@@ -425,7 +435,7 @@ export class Overlay {
   }
 
   onSeekedLike = (): void => {
-    this.hist.restart();
+    this.restartHistory();
     this.renderOnce();
   };
 
@@ -614,7 +624,7 @@ export class Overlay {
   onSourceChange = (): void => {
     if (this.destroyed || this.starting) return;
     this.source.reset(); // look at the new source's colour space on its first frame
-    this.hist.restart();
+    this.restartHistory();
     this.rearmFrameCallback();
     this.resyncPending = true; // redo placement and the canvas on the new video's first frame, once the site has laid it out
     this.renderOnce();
@@ -651,7 +661,7 @@ export class Overlay {
     console.warn('[Universal HDR] video frame callbacks stalled; re-arming');
     this.lastFrameStamp = performance.now();
     this.rearmFrameCallback();
-    this.hist.restart();
+    this.restartHistory();
     this.resync();
   }
 
@@ -802,30 +812,12 @@ export class Overlay {
 
     if (direct) {
       res.releaseMid();
+      res.micro.release();
       if (res.ai.ready) res.ai.release();
       this.wantedBuild = '';
+      this.tooLarge = false;
       this.encodeToneLut(encoder, res);
-      if (runStats) {
-        const thumb = res.ensureThumb();
-        const thumbBg = device.createBindGroup({
-          label: 'uhdr-thumb-bg',
-          layout: g.layoutEasu,
-          entries: [
-            { binding: B.UNIFORMS, resource: { buffer: res.uniformBuffer } },
-            { binding: B.SAMPLER, resource: g.sampler },
-            { binding: B.EXTERNAL, resource: external },
-          ],
-        });
-        fullscreenPass(encoder, { targets: [thumb.view], pipeline: g.thumbPipeline, bindGroup: thumbBg });
-        const cp = encoder.beginComputePass({ label: 'uhdr-analyze' });
-        cp.setBindGroup(0, thumb.bindGroupCompute);
-        cp.setPipeline(g.histPipeline);
-        cp.dispatchWorkgroups(1);
-        cp.setBindGroup(0, res.statsBindGroup);
-        cp.setPipeline(g.statsPipeline);
-        cp.dispatchWorkgroups(1);
-        cp.end();
-      }
+      if (runStats) this.encodeThumbStats(encoder, res, external);
       const finalBg = device.createBindGroup({
         label: 'uhdr-final-direct-bg',
         layout: g.layoutFinalDirect,
@@ -841,30 +833,41 @@ export class Overlay {
         targets: [canvasView],
         pipeline: g.finalDirectPipeline,
         bindGroup: finalBg,
-        timestampWrites: timer ? timer.writes() : undefined,
+        timestampWrites: timer?.writes('final'),
       });
     } else {
-      const mid = res.ensureMid(L.w, L.h);
-      // The external texture is only valid within this task: the passes that read it get fresh bind groups every frame.
       up = this.chooseUpscaler(g);
-      this.encodeUpscale(encoder, res, up, mid.view, external);
-      this.encodeToneLut(encoder, res);
-      if (runStats) {
-        const cp = encoder.beginComputePass({ label: 'uhdr-analyze' });
-        cp.setBindGroup(0, mid.bindGroupCompute);
-        cp.setPipeline(g.histPipeline);
-        cp.dispatchWorkgroups(1);
-        cp.setBindGroup(0, res.statsBindGroup);
-        cp.setPipeline(g.statsPipeline);
-        cp.dispatchWorkgroups(1);
-        cp.end();
+      if (up.kind === 'ai') {
+        // No destination-size texture: the final pass upscales as it draws.
+        res.releaseMid();
+        res.micro.release();
+        this.encodeNetwork(encoder, res, up, external, timer);
+        this.encodeToneLut(encoder, res);
+        // The scene analysis reads the source thumbnail, as on the direct path.
+        if (runStats) this.encodeThumbStats(encoder, res, external);
+        res.ai.final(encoder, g, up.ai, canvasView, res, timer?.writes('final'));
+      } else if (up.kind === 'micro' && up.micro.fast) {
+        // Only the luma is upscaled into a texture, a quarter of the bytes of `mid`; the final pass adds the chroma as it draws.
+        res.releaseMid();
+        if (res.ai.ready) res.ai.release();
+        const { videoWidth: w, videoHeight: h } = this.video;
+        res.micro.encode(encoder, g, up.micro.fast, external, res.uniformBuffer, w, h, L.w, L.h, timer);
+        this.encodeToneLut(encoder, res);
+        if (runStats) this.encodeThumbStats(encoder, res, external);
+        res.micro.final(encoder, g, up.micro.fast, canvasView, res, timer?.writes('final'));
+      } else {
+        res.micro.release();
+        const mid = res.ensureMid(L.w, L.h);
+        this.encodeUpscale(encoder, res, up, mid.view, external, timer);
+        this.encodeToneLut(encoder, res);
+        if (runStats) this.encodeStats(encoder, res, mid.bindGroupCompute);
+        fullscreenPass(encoder, {
+          targets: [canvasView],
+          pipeline: g.finalPipeline,
+          bindGroup: mid.bindGroupFinal,
+          timestampWrites: timer?.writes('final'),
+        });
       }
-      fullscreenPass(encoder, {
-        targets: [canvasView],
-        pipeline: g.finalPipeline,
-        bindGroup: mid.bindGroupFinal,
-        timestampWrites: timer ? timer.writes() : undefined,
-      });
     }
 
     timer?.resolve(encoder);
@@ -953,6 +956,7 @@ export class Overlay {
     const cropV = L.v1 - L.v0;
     const resolved = this.policy.resolve(video, L, this.fps);
     this.wantedBuild = '';
+    this.tooLarge = false;
     if (!aiWanted(resolved.upscaler, settings.vsr, L.w, L.h, video.videoWidth, video.videoHeight, cropU, cropV))
       return { kind: 'easu' };
     if (resolved.upscaler === 'micro') {
@@ -962,8 +966,11 @@ export class Overlay {
       return { kind: 'easu' };
     }
     const model = aiModel(resolved.model);
-    const ai = g.ai.get(aiShape(model));
-    if (ai) return { kind: 'ai', ai, model };
+    const ai = g.ai.get(model.id);
+    if (ai) {
+      this.tooLarge = !aiFits(g.device.limits, ai, video.videoWidth, video.videoHeight);
+      return this.tooLarge ? { kind: 'easu' } : { kind: 'ai', ai, model };
+    }
     this.build(g, aiBuildKey(model), 'AI', () => ensureAi(g, model));
     return { kind: 'easu' };
   }
@@ -983,35 +990,71 @@ export class Overlay {
     );
   }
 
-  /** Why the upscaler the last frame wanted is not running, when its build failed on this device. */
+  /** Why the upscaler the last frame wanted cannot run on this device: its build failed, or the video is beyond the limits. */
   private buildError(): string | null {
+    if (this.tooLarge) return 'the video is too large for the GPU';
     return (this.wantedBuild && this.res?.g.buildFailures.get(this.wantedBuild)) || null;
   }
 
-  /** The upscale into the destination-size target: the AI network plus its resample, the Lite pass, or EASU. */
+  /** The scene analysis of the picture `picture` binds (the upscaled target or the source thumbnail) into the smoothed stats. */
+  private encodeStats(encoder: GPUCommandEncoder, res: FrameResources, picture: GPUBindGroup): void {
+    const cp = encoder.beginComputePass({ label: 'uhdr-analyze' });
+    cp.setBindGroup(0, picture);
+    cp.setPipeline(res.g.histPipeline);
+    cp.dispatchWorkgroups(1);
+    cp.setBindGroup(0, res.statsBindGroup);
+    cp.setPipeline(res.g.statsPipeline);
+    cp.dispatchWorkgroups(1);
+    cp.end();
+  }
+
+  /** The scene analysis without an upscaled target: of a 128x72 thumbnail of the source, drawn first. */
+  private encodeThumbStats(encoder: GPUCommandEncoder, res: FrameResources, external: GPUExternalTexture): void {
+    const g = res.g;
+    const thumb = res.ensureThumb();
+    const bindGroup = g.device.createBindGroup({
+      label: 'uhdr-thumb-bg',
+      layout: g.layoutEasu,
+      entries: [
+        { binding: B.UNIFORMS, resource: { buffer: res.uniformBuffer } },
+        { binding: B.SAMPLER, resource: g.sampler },
+        { binding: B.EXTERNAL, resource: external },
+      ],
+    });
+    fullscreenPass(encoder, { targets: [thumb.view], pipeline: g.thumbPipeline, bindGroup });
+    this.encodeStats(encoder, res, thumb.bindGroupCompute);
+  }
+
+  /** The AI upscaler's prepass and network for this frame, unless their output is already there. */
+  private encodeNetwork(
+    encoder: GPUCommandEncoder,
+    res: FrameResources,
+    up: Extract<Upscale, { kind: 'ai' }>,
+    external: GPUExternalTexture,
+    timer: GpuTimer | null,
+  ): void {
+    const video = this.video;
+    // The network output only depends on the frame and the model, not on the tone uniforms: a re-render of the same
+    // frame (paused video: settings, resize, seek to the same time) keeps it and only redoes the final pass.
+    const aiKey = `${up.model.id}|${video.videoWidth}x${video.videoHeight}|${video.currentTime}`;
+    if (this.hist.aiRan && res.ai.ready && aiKey === this.hist.aiKey) return;
+    res.ai.encode(encoder, res.g, up.ai, external, video.videoWidth, video.videoHeight, timer);
+    this.hist.aiKey = aiKey;
+  }
+
+  /** The upscale into the destination-size target: the Lite pass or EASU. */
   private encodeUpscale(
     encoder: GPUCommandEncoder,
     res: FrameResources,
-    up: Upscale,
+    up: Exclude<Upscale, { kind: 'ai' }>,
     target: GPUTextureView,
     external: GPUExternalTexture,
+    timer: GpuTimer | null,
   ): void {
     const g = res.g;
-    const video = this.video;
-    if (up.kind !== 'ai' && res.ai.ready) res.ai.release();
-    if (up.kind === 'ai') {
-      // The network output only depends on the frame and the model, not on the tone uniforms: a re-render of the same
-      // frame (paused video: settings, resize, seek to the same time) keeps it and only redoes the resample and the final pass.
-      const aiKey = `${up.model.id}|${video.videoWidth}x${video.videoHeight}|${video.currentTime}`;
-      if (!this.hist.aiRan || !res.ai.ready || aiKey !== this.hist.aiKey) {
-        res.ai.encode(encoder, g, up.ai, up.model, res.uniformBuffer, external, video.videoWidth, video.videoHeight);
-        this.hist.aiKey = aiKey;
-      }
-      res.ai.resample(encoder, g, up.ai, target, res.uniformBuffer, external);
-      return;
-    }
-    if (up.kind === 'micro') {
-      microPass(encoder, g, up.micro, target, res.uniformBuffer, external);
+    if (res.ai.ready) res.ai.release();
+    if (up.kind === 'micro' && up.micro.fragment) {
+      microPass(encoder, g, up.micro.fragment, target, res.uniformBuffer, external, timer?.writes('resample'));
       return;
     }
     const bindGroup = g.device.createBindGroup({
@@ -1023,7 +1066,12 @@ export class Overlay {
         { binding: B.EXTERNAL, resource: external },
       ],
     });
-    fullscreenPass(encoder, { targets: [target], pipeline: g.easuPipeline, bindGroup });
+    fullscreenPass(encoder, {
+      targets: [target],
+      pipeline: g.easuPipeline,
+      bindGroup,
+      timestampWrites: timer?.writes('resample'),
+    });
   }
 
   /** Tone-map LUT: rebuilt only when what it depends on changes (saturation, strength, HDR flag), not with the per-frame scene adaptation. */

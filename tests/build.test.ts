@@ -32,7 +32,7 @@ describe('.output/chrome-mv3/', () => {
     expect(read('background.js').includes(JSON.stringify(wgsl)), 'exact WGSL string literal not found').toBe(true);
     // The content script runs in every frame of every page: the shaders and weights stay out of it (src/content/assets.ts).
     expect(read(CONTENT).includes('// Web host prelude')).toBe(false);
-    expect(read(CONTENT).length).toBeLessThan(150_000);
+    expect(read(CONTENT).length).toBeLessThan(190_000);
     expect(wgsl.includes('// Web host prelude')).toBe(true);
   });
 

@@ -56,7 +56,7 @@ export const aiVec4s = (m: AiModel): number => {
   const g = aiGroups(m);
   return 10 * g + (m.mid + 1) * (36 * g * g + g) + 36 * g + 1;
 };
-/** Shader entry point suffix: fs_ai_<shape>_l<k>. Models of one shape share their pipelines. */
+/** Entry point suffix of the fragment passes: fs_ai_<shape>_l<k>, one set per shape. */
 export const aiShape = (m: AiModel): string => `c${m.ch}m${m.mid}${m.residual ? 'r' : ''}${m.allRelu ? 'a' : ''}`;
 
 /** Blob size of a MicroSR net in vec4s (g = hid / 4): L1 20g + g, L2 4g^2 + g, L3 16g + 4. */

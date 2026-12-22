@@ -11,6 +11,9 @@ import { UNIFORM_FLOATS } from './uniforms';
 
 /** Nodes per side of the tone-map LUT (the error against the exact math is measured by tools/lut-harness.mjs). */
 export const TONE_LUT_SIZE = 65;
+/** Tiny thumbnail target (64x36 grid x 2x2 taps = 128x72, 36 KB) for direct-path Adaptive HDR analysis. */
+const THUMB_W = 128;
+const THUMB_H = 72;
 
 /** Frees a GPU object; a failure (the device is already gone) must not stop the others from being freed. */
 function free(o: { destroy(): void } | null | undefined): void {
@@ -47,6 +50,8 @@ export class FrameResources {
   private readonly fixed: { destroy(): void }[] = [];
   /** The tone-map LUT (65³ rgba16float, about 2 MB): made on first use, freed with the frame-sized textures. */
   private toneLut: { texture: GPUTexture; view: GPUTextureView; bindGroup: GPUBindGroup } | null = null;
+  /** Tiny 128x72 rgba8unorm thumbnail for direct-path Adaptive HDR (avoids binding texture_external in compute). */
+  private thumb: { texture: GPUTexture; view: GPUTextureView; bindGroupCompute: GPUBindGroup } | null = null;
   destroyed = false;
 
   constructor(g: GpuState, probe = false) {
@@ -166,6 +171,34 @@ export class FrameResources {
     }
   }
 
+  /** The 128x72 rgba8unorm thumbnail target for direct-path Adaptive HDR analysis, made on first use. */
+  ensureThumb(): { view: GPUTextureView; bindGroupCompute: GPUBindGroup } {
+    if (this.thumb) return this.thumb;
+    const { device } = this.g;
+    const texture = device.createTexture({
+      label: 'uhdr-thumb',
+      size: [THUMB_W, THUMB_H],
+      format: 'rgba8unorm',
+      usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
+    });
+    try {
+      const view = texture.createView();
+      const bindGroupCompute = device.createBindGroup({
+        label: 'uhdr-thumb-compute-bg',
+        layout: this.g.layoutCompute,
+        entries: [
+          { binding: B.MID, resource: view },
+          { binding: B.HIST, resource: { buffer: this.histBuffer } },
+        ],
+      });
+      this.thumb = { texture, view, bindGroupCompute };
+      return this.thumb;
+    } catch (err) {
+      free(texture);
+      throw err;
+    }
+  }
+
   /** Frees the intermediate upscaled target (used when switching from VSR to the direct single-pass HDR path). */
   releaseMid(): void {
     free(this.mid?.texture);
@@ -179,6 +212,8 @@ export class FrameResources {
    */
   releaseFrameSized(): void {
     this.releaseMid(); // before the LUT: its bind group refers to it
+    free(this.thumb?.texture);
+    this.thumb = null;
     free(this.toneLut?.texture);
     this.toneLut = null;
     this.toneLutKey = '';

@@ -38,16 +38,15 @@ export interface GpuState {
   layoutFinal: GPUBindGroupLayout;
   layoutFinalDirect: GPUBindGroupLayout;
   layoutCompute: GPUBindGroupLayout;
-  layoutComputeDirect: GPUBindGroupLayout;
   layoutStats: GPUBindGroupLayout;
   /** Tone-map LUT build (`cs_tone_lut`): the uniforms and the storage texture the table is written to. */
   layoutToneLut: GPUBindGroupLayout;
   sampler: GPUSampler;
   easuPipeline: GPURenderPipeline;
+  thumbPipeline: GPURenderPipeline;
   finalPipeline: GPURenderPipeline;
   finalDirectPipeline: GPURenderPipeline;
   histPipeline: GPUComputePipeline;
-  histDirectPipeline: GPUComputePipeline;
   statsPipeline: GPUComputePipeline;
   toneLutPipeline: GPUComputePipeline;
 }
@@ -156,14 +155,6 @@ async function buildGPU(adapter: GPUAdapter, device: GPUDevice, wantTiming: bool
       { binding: B.HIST, visibility: COMPUTE, buffer: { type: 'storage' } },
     ],
   });
-  const layoutComputeDirect = device.createBindGroupLayout({
-    label: 'uhdr-compute-direct-layout',
-    entries: [
-      { binding: B.UNIFORMS, visibility: COMPUTE, buffer: { type: 'uniform' } },
-      { binding: B.EXTERNAL, visibility: COMPUTE, externalTexture: {} },
-      { binding: B.HIST, visibility: COMPUTE, buffer: { type: 'storage' } },
-    ],
-  });
   const layoutStats = device.createBindGroupLayout({
     label: 'uhdr-stats-layout',
     entries: [
@@ -213,10 +204,10 @@ async function buildGPU(adapter: GPUAdapter, device: GPUDevice, wantTiming: bool
 
   const [
     easuPipeline,
+    thumbPipeline,
     finalPipeline,
     finalDirectPipeline,
     histPipeline,
-    histDirectPipeline,
     statsPipeline,
     toneLutPipeline,
   ] = await Promise.all([
@@ -225,6 +216,13 @@ async function buildGPU(adapter: GPUAdapter, device: GPUDevice, wantTiming: bool
       layout: device.createPipelineLayout({ bindGroupLayouts: [layoutEasu] }),
       vertex: { module, entryPoint: 'vs_main' },
       fragment: { module, entryPoint: 'fs_easu', targets: [{ format: 'rgba16float' }] },
+      primitive: { topology: 'triangle-list' },
+    }),
+    device.createRenderPipelineAsync({
+      label: 'uhdr-thumb',
+      layout: device.createPipelineLayout({ bindGroupLayouts: [layoutEasu] }),
+      vertex: { module, entryPoint: 'vs_main' },
+      fragment: { module, entryPoint: 'fs_thumb', targets: [{ format: 'rgba8unorm' }] },
       primitive: { topology: 'triangle-list' },
     }),
     device.createRenderPipelineAsync({
@@ -245,11 +243,6 @@ async function buildGPU(adapter: GPUAdapter, device: GPUDevice, wantTiming: bool
       label: 'uhdr-hist',
       layout: device.createPipelineLayout({ bindGroupLayouts: [layoutCompute] }),
       compute: { module, entryPoint: 'cs_hist' },
-    }),
-    device.createComputePipelineAsync({
-      label: 'uhdr-hist-direct',
-      layout: device.createPipelineLayout({ bindGroupLayouts: [layoutComputeDirect] }),
-      compute: { module, entryPoint: 'cs_hist_direct' },
     }),
     device.createComputePipelineAsync({
       label: 'uhdr-stats',
@@ -278,15 +271,14 @@ async function buildGPU(adapter: GPUAdapter, device: GPUDevice, wantTiming: bool
     layoutFinal,
     layoutFinalDirect,
     layoutCompute,
-    layoutComputeDirect,
     layoutStats,
     layoutToneLut,
     sampler,
     easuPipeline,
+    thumbPipeline,
     finalPipeline,
     finalDirectPipeline,
     histPipeline,
-    histDirectPipeline,
     statsPipeline,
     toneLutPipeline,
   };

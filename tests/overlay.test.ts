@@ -823,7 +823,7 @@ describe('settings', () => {
     // Video is 320x180 shown at 960x540: without VSR the canvas stays at native 320x180 and skips mid/EASU.
     expect([ov.canvas.width, ov.canvas.height]).toEqual([320, 180]);
     expect(fd.live().some((o) => o.label === 'uhdr-mid')).toBe(false);
-    expect(lastFrame()).toEqual(['toneLut', 'stats', 'finalDirect']);
+    expect(lastFrame()).toEqual(['toneLut', 'thumb', 'stats', 'finalDirect']);
     // Immediate next frame skips both toneLut and amortized stats, running only the single direct pass.
     v.frame();
     expect(lastFrame()).toEqual(['finalDirect']);

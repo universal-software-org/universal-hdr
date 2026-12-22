@@ -649,41 +649,13 @@ fn cs_hist(@builtin(local_invocation_id) lid: vec3<u32>) {
   }
 }
 
-@compute @workgroup_size(64)
-fn cs_hist_direct(@builtin(local_invocation_id) lid: vec3<u32>) {
-  if (lid.x == 0u) {
-    atomicStore(&lcount, 0u);
-  }
-  workgroupBarrier();
-  let idim = src_raw_dims();
-  let dims = vec2<f32>(idim);
-  let mx = vec2<i32>(idim) - vec2<i32>(1);
+// Tiny 128x72 thumbnail of the cropped source for direct-path Adaptive HDR scene analysis (keeps texture_external in
+// fragment stage only, avoiding D3D12 compute+fragment external-texture hazards on some Chromium/Brave builds).
+@fragment
+fn fs_thumb(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
   let rectSize = P.srcRect.zw - P.srcRect.xy;
-  var found = 0u;
-  for (var gy = 0u; gy < 36u; gy = gy + 1u) {
-    var ymin = 1.0;
-    var ymax = 0.0;
-    var mean = vec3<f32>(0.0);
-    for (var k = 0u; k < 4u; k = k + 1u) {
-      let o = vec2<f32>(select(-0.25, 0.25, (k & 1u) != 0u), select(-0.25, 0.25, (k & 2u) != 0u));
-      let cell = (vec2<f32>(f32(lid.x), f32(gy)) + vec2<f32>(0.5) + o) / vec2<f32>(64.0, 36.0);
-      let uv = P.srcRect.xy + cell * rectSize;
-      let c = ext_load(vec2<i32>(uv * dims), mx);
-      let yl = clamp(dot(c, vec3<f32>(0.2126, 0.7152, 0.0722)), 0.0, 1.0);
-      ymin = min(ymin, yl);
-      ymax = max(ymax, yl);
-      mean = mean + 0.25 * c;
-    }
-    let spread = max(mean.r, max(mean.g, mean.b)) - min(mean.r, min(mean.g, mean.b));
-    if (ymin >= 0.93 && ymax - ymin <= 0.02 && spread <= 0.3) {
-      found = found + 1u;
-    }
-  }
-  atomicAdd(&lcount, found);
-  workgroupBarrier();
-  if (lid.x == 0u) {
-    atomicAdd(&hist[0], atomicLoad(&lcount));
-  }
+  let uv = P.srcRect.xy + (pos.xy / vec2<f32>(128.0, 72.0)) * rectSize;
+  return vec4<f32>(ext_sample(uv), 1.0);
 }
 
 @compute @workgroup_size(1)

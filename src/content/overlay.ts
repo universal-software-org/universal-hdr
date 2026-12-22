@@ -763,18 +763,20 @@ export class Overlay {
       this.wantedBuild = '';
       this.encodeToneLut(encoder, res);
       if (runStats) {
-        const histBg = device.createBindGroup({
-          label: 'uhdr-hist-direct-bg',
-          layout: g.layoutComputeDirect,
+        const thumb = res.ensureThumb();
+        const thumbBg = device.createBindGroup({
+          label: 'uhdr-thumb-bg',
+          layout: g.layoutEasu,
           entries: [
             { binding: B.UNIFORMS, resource: { buffer: res.uniformBuffer } },
+            { binding: B.SAMPLER, resource: g.sampler },
             { binding: B.EXTERNAL, resource: external },
-            { binding: B.HIST, resource: { buffer: res.histBuffer } },
           ],
         });
+        fullscreenPass(encoder, { targets: [thumb.view], pipeline: g.thumbPipeline, bindGroup: thumbBg });
         const cp = encoder.beginComputePass({ label: 'uhdr-analyze' });
-        cp.setBindGroup(0, histBg);
-        cp.setPipeline(g.histDirectPipeline);
+        cp.setBindGroup(0, thumb.bindGroupCompute);
+        cp.setPipeline(g.histPipeline);
         cp.dispatchWorkgroups(1);
         cp.setBindGroup(0, res.statsBindGroup);
         cp.setPipeline(g.statsPipeline);

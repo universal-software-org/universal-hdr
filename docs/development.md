@@ -46,7 +46,7 @@ from before this existed cannot be taken over, so already-open pages that still 
 
 ## AI upscaler
 
-The popup's "Upscaler" dropdown is a preset: **Auto** (default), **Low**, **Lite**, **Medium**, **High**, **Max**. When upscaling (VSR) is off, HDR runs on a single-pass direct path (`fs_final_direct`, `cs_hist_direct` at ~10 Hz) with no intermediate `rgba16float` texture and the canvas backing store capped to native video resolution (see [`power.md`](power.md#single-pass-direct-hdr-and-irreducible-floor-intel-arc-b390)). When VSR is on, Low is plain EASU (no AI). Lite is a tiny one-pass network that replaces EASU itself
+The popup's "Upscaler" dropdown is a preset: **Auto** (default), **Low**, **Lite**, **Medium**, **High**, **Max**. When upscaling (VSR) is off, HDR runs on a single-pass direct path (`fs_final_direct`, with a 10 Hz 128×72 `fs_thumb` + `cs_hist` pass for Adaptive HDR) with no full-size intermediate `rgba16float` texture and the canvas backing store capped to native video resolution (see [`power.md`](power.md#single-pass-direct-hdr-and-irreducible-floor-intel-arc-b390)). When VSR is on, Low is plain EASU (no AI). Lite is a tiny one-pass network that replaces EASU itself
 (`fs_easu_micro_12`). Medium, High and Max run a small neural net on the luma channel before the normal upscale (`src/content/ai.ts`, passes `fs_ai_*` / `fs_easu_ai` in `shared/shaders_ai.wgsl`).
 The AI presets only run when the picture is scaled up by more than 1.3x and fall back to EASU while their pipelines build. Preset -> model is `presets` and `micro` in `shared/ai/models.json`; the architectures are described in [`shared/ai/README.md`](../shared/ai/README.md):
 

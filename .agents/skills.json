@@ -1,5 +1,3 @@
 {
-  "entries": [
-    { "path": ".claude/skills" }
-  ]
+  "entries": [{ "path": ".claude/skills" }]
 }

@@ -157,7 +157,7 @@ On battery the popup's battery settings apply in place of the usual ones (`apply
 
 With HDR and the upscaler both off (by their own switches, or on battery by their battery switches) the extension leaves videos alone, as if it were disabled: a pass that changes neither would only cost power. So turning both battery switches off means "do not run on battery"; there is no separate switch for it. A stored setting from the older **Run on battery** switch, if it was off, turns both battery switches off.
 
-A battery switch only turns its part off; it never turns on what the main switch (Enable SDR to HDR, Enable Upscale) has off. While it applies, the popup dims that section and says so.
+A battery switch only turns its part off; it never turns on what the main switch (SDR to HDR, Super Resolution) has off. While it applies, the popup dims that section and says so.
 
 A plug or unplug re-applies the settings on the open pages (the overlays are removed or brought back as needed), but the GPU adapter stays the one picked when the page started. The state comes from, in order:
 

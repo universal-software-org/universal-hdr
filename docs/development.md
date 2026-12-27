@@ -17,7 +17,7 @@ The build is [WXT](https://wxt.dev/) (`wxt.config.ts` holds the manifest).
 Layout:
 
 - `src/content/` content script (GPU setup, `Overlay` and the GPU objects it owns (`resources.ts`), object-fit layout (`fit.ts`), video scanner, bootstrap, `__uhdrStatus` hook)
-- `src/popup/` the popup in Preact: `view.tsx` (markup, drawn from a `PopupModel`), `app.tsx` (state, storage, browser APIs), `status.ts` (the Status panel as data)
+- `src/popup/` the popup in Preact: `view.tsx` (markup, drawn from a `PopupModel`), `ui.css` (styles and colour tokens), `app.tsx` (state, storage, browser APIs), `status.ts` (the Status panel as data)
 - `src/background/` service worker (display / monitor-profile resolution, the shader and weight assets; all listeners at top level)
 - `src/entrypoints/` the WXT entrypoints (background, content script, popup page) that start the code above
 - `src/shared/` settings (single `DEFAULTS`), shared types

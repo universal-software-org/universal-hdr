@@ -7,7 +7,7 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium, expect, test } from '@playwright/test';
-import type { BrowserContext, Page, Worker } from '@playwright/test';
+import type { BrowserContext, BrowserContextOptions, Page, Worker } from '@playwright/test';
 import type { Settings, StatusFrame } from '../src/shared/types';
 
 export const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -35,11 +35,16 @@ export const PAGE = `<!doctype html><meta charset=utf-8>
 </script>`;
 
 /** Launches Chromium with the built extension(s) and software WebGPU, and serves the test page at ORIGIN. */
-export async function launch(extensions: string[] = [extension], page: string = PAGE): Promise<BrowserContext> {
+export async function launch(
+  extensions: string[] = [extension],
+  page: string = PAGE,
+  options: BrowserContextOptions = {},
+): Promise<BrowserContext> {
   const list = extensions.join(',');
   const context = await chromium.launchPersistentContext('', {
     channel: 'chromium',
     viewport: { width: 1000, height: 600 },
+    ...options,
     args: [
       `--disable-extensions-except=${list}`,
       `--load-extension=${list}`,

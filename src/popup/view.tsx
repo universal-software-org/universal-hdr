@@ -2,9 +2,10 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 // The popup's markup as Preact components. Everything here is drawn from `PopupModel` and reports through `PopupActions`; the state,
-// storage and the browser APIs are in app.tsx. The styles stay in src/entrypoints/popup/index.html.
+// storage and the browser APIs are in app.tsx. The styles are in ui.css.
 import { AUTHOR, PRIVACY, SOURCE } from './about';
-import type { ComponentChildren } from 'preact';
+import type { ComponentChildren, JSX } from 'preact';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import type { Platform } from '../shared/platform';
 import type { PowerSource } from '../shared/power';
 import { PEAK_PRESETS } from '../shared/presets';
@@ -13,7 +14,7 @@ import { SLIDERS } from './status';
 import type { BrowserSupport } from './support';
 import type { SliderKey, StatusBlock, StatusLine } from './status';
 
-export type Tab = 'Settings' | 'About';
+export type Tab = 'HDR' | 'VSR' | 'Setup' | 'Status';
 export type Check = 'enabled' | 'hdr' | 'vsr' | 'batteryVsr' | 'batteryHdr';
 
 /** What the popup shows, computed by app.tsx. */
@@ -46,7 +47,10 @@ export interface PopupModel {
   paperWhiteHint: string;
   paperWhiteWin: string;
   preset: string;
+  /** One line under the upscaler ... */
   presetNote: string;
+  /** ... and the full account of the chosen preset, behind a disclosure. */
+  presetDetail: string;
   /** The page runs on battery (or the power state is unknown), so the battery switches apply. */
   onBattery: boolean;
   /** What this browser can run at all (src/popup/support.ts). */
@@ -73,22 +77,26 @@ export interface PopupActions {
   reset(): void;
 }
 
-/** What each section of the Settings tab reads: its slice of the model, so a section cannot depend on the rest. */
-type GeneralModel = Pick<
+/** What each tab reads: its slice of the model, so a tab cannot depend on the rest. */
+type HeaderModel = Pick<
   PopupModel,
+  'title' | 'checks' | 'onBattery' | 'support' | 'siteLabel' | 'siteOff' | 'siteOffDisabled'
+>;
+type SetupModel = Pick<
+  PopupModel,
+  | 'title'
+  | 'version'
   | 'companionConnected'
   | 'companionDetail'
   | 'companionOffered'
   | 'companionStatus'
   | 'powerNote'
   | 'powerSource'
-  | 'siteLabel'
-  | 'siteOff'
-  | 'siteOffDisabled'
-  | 'checks'
-  | 'onBattery'
-  | 'support'
-  | 'platform'
+  | 'monitorName'
+  | 'profileId'
+  | 'profileOn'
+  | 'profileOnDisabled'
+  | 'profiles'
 >;
 type HdrModel = Pick<
   PopupModel,
@@ -104,8 +112,10 @@ type HdrModel = Pick<
   | 'onBattery'
   | 'support'
 >;
-type VsrModel = Pick<PopupModel, 'preset' | 'presetNote' | 'checks' | 'sliders' | 'onBattery' | 'support'>;
-type ProfilesModel = Pick<PopupModel, 'monitorName' | 'profileId' | 'profileOn' | 'profileOnDisabled' | 'profiles'>;
+type VsrModel = Pick<
+  PopupModel,
+  'preset' | 'presetNote' | 'presetDetail' | 'checks' | 'sliders' | 'onBattery' | 'support'
+>;
 
 export function Line({ line }: { line: StatusLine }) {
   return (
@@ -172,24 +182,104 @@ function Slider({
   );
 }
 
-function Checkbox({
+/** A checkbox drawn as a toggle switch. The input covers the whole box, so the box is the touch target. */
+function Switch({
+  id,
+  checked: on,
+  disabled,
+  onChange,
+}: {
+  id: string;
+  checked: boolean;
+  disabled?: boolean;
+  onChange: (on: boolean) => void;
+}) {
+  return (
+    <span class="switch">
+      <input
+        type="checkbox"
+        role="switch"
+        id={id}
+        checked={on}
+        disabled={disabled}
+        onChange={(e) => onChange(checked(e))}
+      />
+      <span class="track" aria-hidden="true" />
+    </span>
+  );
+}
+
+/** A label and its switch on one row. */
+function SwitchRow({
   id,
   label,
   m,
   on,
+  heading,
 }: {
   id: Check;
   label: string;
   m: Pick<PopupModel, 'checks'>;
   on: Pick<PopupActions, 'check'>;
+  /** The switch heads its card. */
+  heading?: boolean;
 }) {
+  const name = (
+    <label class="name" for={id}>
+      {label}
+    </label>
+  );
   return (
-    <>
-      <label class="name" for={id}>
-        {label}
-      </label>
-      <input type="checkbox" id={id} checked={m.checks[id]} onChange={(e) => on.check(id, checked(e))} />
-    </>
+    <div class="row">
+      {heading ? <h2>{name}</h2> : name}
+      <Switch id={id} checked={m.checks[id]} onChange={(v) => on.check(id, v)} />
+    </div>
+  );
+}
+
+/** A button that does nothing until a second click, on the confirmation that takes its place. */
+function TwoStep({
+  trigger,
+  question,
+  confirmLabel,
+  confirmId,
+  onConfirm,
+}: {
+  trigger: JSX.IntrinsicElements['button'];
+  question: string;
+  confirmLabel: string;
+  confirmId?: string;
+  onConfirm: () => void;
+}) {
+  const [asking, setAsking] = useState(false);
+  const open = useRef<HTMLButtonElement>(null);
+  const cancel = useRef<HTMLButtonElement>(null);
+  const asked = useRef(false);
+  // The clicked button is replaced, so move the focus to what takes its place (Cancel: the safe choice).
+  useEffect(() => {
+    if (asking) cancel.current?.focus();
+    else if (asked.current) open.current?.focus();
+    asked.current = asking;
+  }, [asking]);
+  if (!asking) return <button {...trigger} type="button" ref={open} onClick={() => setAsking(true)} />;
+  return (
+    <span class="confirm" role="group" aria-label={question}>
+      <span class="question">{question}</span>
+      <button type="button" ref={cancel} onClick={() => setAsking(false)}>
+        Cancel
+      </button>
+      <button
+        type="button"
+        class="danger"
+        id={confirmId}
+        onClick={() => {
+          setAsking(false);
+          onConfirm();
+        }}
+      >
+        {confirmLabel}
+      </button>
+    </span>
   );
 }
 
@@ -252,42 +342,60 @@ function sectionState(
 /** Why the section's part cannot run in this browser, under its heading. */
 function UnsupportedNote({ id, why }: { id: string; why: string | null }) {
   return why ? (
-    <p class="hint warn" id={id}>
+    <p class="hint note warn" id={id}>
       {why}
     </p>
   ) : null;
 }
 
-function GeneralSection({
-  m,
-  on,
-}: {
-  m: GeneralModel;
-  on: Pick<PopupActions, 'check' | 'companion' | 'powerSource' | 'siteOff'>;
-}) {
+/** What the extension does on this page right now, in two words, from the switches, the power state and the browser. */
+function liveState(m: HeaderModel): { text: string; tone: 'good' | 'warn' | 'bad' | 'off' } {
+  const hdr = !m.support.hdr && partRuns(m, 'hdr', 'batteryHdr');
+  const vsr = !m.support.vsr && partRuns(m, 'vsr', 'batteryVsr');
+  if (m.support.hdr && m.support.vsr) return { text: 'Unsupported', tone: 'bad' };
+  if (!m.checks.enabled) return { text: 'Off', tone: 'off' };
+  if (m.siteOff) return { text: 'Paused here', tone: 'warn' };
+  if (hdr && vsr) return { text: 'Active', tone: 'good' };
+  if (hdr) return { text: 'HDR only', tone: 'good' };
+  if (vsr) return { text: 'VSR only', tone: 'good' };
+  return { text: 'Nothing on', tone: 'warn' };
+}
+
+function Header({ m, on }: { m: HeaderModel; on: Pick<PopupActions, 'check' | 'siteOff'> }) {
+  const state = liveState(m);
   return (
-    <section>
-      <div class="row">
-        <Checkbox id="enabled" label="Enabled" m={m} on={on} />
+    <>
+      <header>
+        <img src="/icons/icon-48.png" alt="" width="24" height="24" />
+        <h1 title={m.title}>{m.title}</h1>
+        <label class="sr-only" for="enabled">
+          Enabled
+        </label>
+        <Switch id="enabled" checked={m.checks.enabled} onChange={(v) => on.check('enabled', v)} />
+      </header>
+      <div class="subbar">
+        <span class={`pill ${state.tone}`} id="statePill">
+          {state.text}
+        </span>
+        <label class="site" for="siteOff" id="siteLabel" title={m.siteLabel}>
+          {m.siteLabel}
+        </label>
+        <Switch id="siteOff" checked={m.siteOff} disabled={m.siteOffDisabled} onChange={(v) => on.siteOff(v)} />
       </div>
       {nothingRuns(m) && (
-        <p class="hint warn" id="nothingRuns">
+        <p class="banner" id="nothingRuns">
           SDR to HDR and Super Resolution are both off{m.onBattery ? ' on battery' : ''}, so videos are left as they
           are.
         </p>
       )}
-      <div class="row">
-        <label class="name" for="siteOff" id="siteLabel">
-          {m.siteLabel}
-        </label>
-        <input
-          type="checkbox"
-          id="siteOff"
-          checked={m.siteOff}
-          disabled={m.siteOffDisabled}
-          onChange={(e) => on.siteOff(checked(e))}
-        />
-      </div>
+    </>
+  );
+}
+
+function PowerCard({ m, on }: { m: SetupModel; on: Pick<PopupActions, 'companion' | 'powerSource'> }) {
+  return (
+    <section class="card">
+      <h2>Power & Companion</h2>
       <div class="row">
         <label class="name" for="powerSource">
           Power
@@ -304,7 +412,7 @@ function GeneralSection({
       {m.companionOffered && (
         <>
           <div class="row">
-            <span>
+            <span class="name">
               Companion app:{' '}
               <span class="val" id="companionStatus">
                 {m.companionStatus}
@@ -314,72 +422,64 @@ function GeneralSection({
               {m.companionConnected ? 'Disconnect' : 'Connect'}
             </button>
           </div>
-          <p class="hint" id="companionDetail">
-            {m.companionDetail}
-          </p>
-          <p class="hint">
-            The optional companion app tells the extension what the browser cannot: whether the PC is plugged in, and
-            each monitor's real peak brightness and SDR white level. Connecting asks the browser for permission to talk
-            to it. Without it, the Power setting relies on the browser's own battery information (if it has any) and
-            Peak brightness uses the sliders.
-          </p>
+          {m.companionDetail && (
+            <p class="hint" id="companionDetail">
+              {m.companionDetail}
+            </p>
+          )}
+          <details>
+            <summary>About the companion app</summary>
+            <p class="hint">
+              The optional companion app tells the extension what the browser cannot: whether the PC is plugged in, and
+              each monitor's real peak brightness and SDR white level. Connecting asks the browser for permission to
+              talk to it. Without it, the Power setting relies on the browser's own battery information (if it has any)
+              and Peak brightness uses the sliders.
+            </p>
+          </details>
         </>
       )}
     </section>
   );
 }
 
-function ProfilesSection({ m, on }: { m: ProfilesModel; on: Pick<PopupActions, 'deleteProfile' | 'profileOn'> }) {
+function ProfilesCard({ m, on }: { m: SetupModel; on: Pick<PopupActions, 'deleteProfile' | 'profileOn'> }) {
   return (
-    <section>
-      <div class="row">
-        <span>
-          Monitor:{' '}
-          <span class="val" id="monitorName">
-            {m.monitorName}
-          </span>
-        </span>
-      </div>
-      <div class="row">
-        <span>
-          Profile ID:{' '}
-          <span class="val" id="profileId">
-            {m.profileId}
-          </span>
-        </span>
-      </div>
+    <section class="card">
+      <h2>Monitor Profile</h2>
+      <dl>
+        <dt>Monitor</dt>
+        <dd id="monitorName">{m.monitorName}</dd>
+        <dt>Profile ID</dt>
+        <dd id="profileId">{m.profileId}</dd>
+      </dl>
       <div class="row">
         <label class="name" for="profileOn">
           Separate profile for this monitor
         </label>
-        <input
-          type="checkbox"
-          id="profileOn"
-          checked={m.profileOn}
-          disabled={m.profileOnDisabled}
-          onChange={(e) => on.profileOn(checked(e))}
-        />
+        <Switch id="profileOn" checked={m.profileOn} disabled={m.profileOnDisabled} onChange={(v) => on.profileOn(v)} />
       </div>
-      <details class="help">
+      <details>
         <summary>
           Saved profiles (<span data-testid="profileCount">{m.profiles.length}</span>)
         </summary>
         <div id="profileList">
           {m.profiles.length === 0 && <p class="hint">No saved profiles.</p>}
           {m.profiles.map((p) => (
-            <div class="row" key={p.id}>
+            <div class="row profile" key={p.id}>
               <span class="pname" title={p.label}>
                 {p.label}
               </span>
-              <button
-                type="button"
-                class="del"
-                title={`Delete profile ${p.label}`}
-                aria-label={`Delete profile ${p.label}`}
-                onClick={() => on.deleteProfile(p.id)}
-              >
-                {'✕'}
-              </button>
+              <TwoStep
+                trigger={{
+                  class: 'del',
+                  title: `Delete profile ${p.label}`,
+                  'aria-label': `Delete profile ${p.label}`,
+                  children: '\u2715',
+                }}
+                question="Delete?"
+                confirmLabel="Confirm"
+                onConfirm={() => on.deleteProfile(p.id)}
+              />
             </div>
           ))}
         </div>
@@ -388,93 +488,122 @@ function ProfilesSection({ m, on }: { m: ProfilesModel; on: Pick<PopupActions, '
   );
 }
 
+function About({ m }: { m: Pick<PopupModel, 'title' | 'version'> }) {
+  return (
+    <footer>
+      <p>
+        {m.title} <span data-testid="aboutVersion">{m.version && `v${m.version}`}</span>
+      </p>
+      <p>
+        A{' '}
+        <a data-testid="aboutPublisher" href={SOURCE} target="_blank" rel="noopener noreferrer">
+          Universal Software
+        </a>{' '}
+        project by {AUTHOR}
+      </p>
+      <p>
+        SDR-to-HDR inverse tone mapping and super resolution (EASU, MicroSR and small neural networks) for any HTML5
+        video, run on your GPU with WebGPU. Nothing leaves your computer.
+      </p>
+      <p class="links">
+        <a href={SOURCE} target="_blank" rel="noopener noreferrer">
+          Source code and issues
+        </a>
+        <a href={PRIVACY} target="_blank" rel="noopener noreferrer">
+          Privacy
+        </a>
+      </p>
+      <p>Mozilla Public License 2.0. Includes AMD FidelityFX FSR 1 (MIT); see THIRD_PARTY_NOTICES in the source.</p>
+    </footer>
+  );
+}
+
 function HdrSection({ m, on }: { m: HdrModel; on: Pick<PopupActions, 'check' | 'slide' | 'slideEnd' | 'peakPreset'> }) {
   const hdr = sectionState(m, 'hdr', 'batteryHdr');
   return (
     <section data-testid="hdrSection" class={hdr.class} inert={hdr.disabled}>
-      <h2>HDR</h2>
-      <UnsupportedNote id="hdrUnsupported" why={hdr.unsupported} />
-      <div class="row switch">
-        <Checkbox id="hdr" label="Enable SDR to HDR" m={m} on={on} />
-      </div>
-      <div class="row switch">
-        <Checkbox id="batteryHdr" label="SDR to HDR on battery" m={m} on={on} />
-      </div>
-      {offOnBattery(m, 'hdr', 'batteryHdr') && (
-        <p class="hint switch" data-testid="hdrBatteryNote">
-          Off while on battery. Tick SDR to HDR on battery to keep it on.
-        </p>
-      )}
-      <div class="dim" inert={hdr.off}>
-        <div class="row">
-          <label class="name" for="peakPreset">
-            Display peak preset
-          </label>
-          <select id="peakPreset" value={m.peakPreset} onChange={(e) => on.peakPreset(val(e))}>
-            {/* kept while chosen, so a build without the companion app does not leave the dropdown blank */}
-            <option value="auto" hidden={!m.companionOffered && m.peakPreset !== 'auto'}>
-              Auto (from companion app)
-            </option>
-            <option value="custom" hidden disabled>
-              Custom
-            </option>
-            {PEAK_PRESETS.map(([peak, white], i) => (
-              <option value={String(peak)} key={peak}>
-                {i === 0 ? `${peak} nits (SDR white ${white})` : `${peak} nits (${white})`}
+      <div class="card">
+        <SwitchRow id="hdr" label="SDR to HDR" heading m={m} on={on} />
+        <UnsupportedNote id="hdrUnsupported" why={hdr.unsupported} />
+        <div class="dim" inert={hdr.off}>
+          <div class="field">
+            <label for="peakPreset">Display peak preset</label>
+            <select id="peakPreset" value={m.peakPreset} onChange={(e) => on.peakPreset(val(e))}>
+              {/* kept while chosen, so a build without the companion app does not leave the dropdown blank */}
+              <option value="auto" hidden={!m.companionOffered && m.peakPreset !== 'auto'}>
+                Auto (from companion app)
               </option>
-            ))}
-          </select>
+              <option value="custom" hidden disabled>
+                Custom
+              </option>
+              {PEAK_PRESETS.map(([peak, white], i) => (
+                <option value={String(peak)} key={peak}>
+                  {i === 0 ? `${peak} nits (SDR white ${white})` : `${peak} nits (${white})`}
+                </option>
+              ))}
+            </select>
+          </div>
+          <p class="hint" id="peakNote">
+            {m.peakNote || null}
+          </p>
+          <Slider id="paperWhite" label="SDR white (set equal to OS)" disabled={m.peakAuto} m={m} on={on} />
+          <p class="hint" id="paperWhiteHint">
+            {m.paperWhiteHint}
+          </p>
+          {m.platform === 'windows' && (
+            <p class="hint" id="paperWhiteWin">
+              {m.paperWhiteWin}
+            </p>
+          )}
+          <Slider id="peakNits" label="Peak brightness" disabled={m.peakAuto} m={m} on={on} />
+          <Slider id="hdrStrength" label="HDR strength" m={m} on={on} />
+          <Slider id="adaptive" label="Adaptive HDR (ease white pages)" m={m} on={on} />
+          <details id="advancedPanel">
+            <summary>Advanced</summary>
+            <Slider id="saturation" label="Saturation" m={m} on={on} />
+            <Slider id="blackFloor" label="Black floor" m={m} on={on} />
+            <Slider id="shadowGamma" label="Shadow gamma" m={m} on={on} />
+          </details>
+          <details>
+            <summary>HDR & OS setup help</summary>
+            <p class="hint">
+              Adaptive HDR eases the highlight boost when much of the picture is a flat, bright white or cream area,
+              such as a white page, slide, paper or plain bright wall, so it does not blaze at full peak. Textured
+              bright scenes (snow, sky, a white car) and strongly coloured areas are left alone. 0 turns it off and
+              skips the scene analysis.
+            </p>
+            <p class="hint">
+              Washed out? Under Advanced, raise Black floor or Saturation. Dark and crushed? Lower Black floor.
+            </p>
+            <p class="hint">
+              Set SDR white equal to your OS{'\u2019'}s SDR white level. It does not change brightness {'\u2014'} use
+              the OS brightness control for that. It only sets the highlight headroom (Peak {'\u00f7'} SDR white); a
+              higher value means less highlight expansion.
+            </p>
+            <OsHint os="windows" m={m}>
+              Windows: SDR white = 80 + {'\u201c'}SDR content brightness{'\u201d'} slider {'\u00d7'} 4 nits (0 = 80, 31{' '}
+              {'\u2248'} 203, 100 = 480). Turn HDR on in Settings {'\u2192'} System {'\u2192'} Display {'\u2192'} Use
+              HDR.
+            </OsHint>
+            <OsHint os="mac" m={m}>
+              macOS: SDR white follows your display brightness, and the HDR headroom above it shrinks as brightness goes
+              up, so lower brightness leaves more room for highlights. Built-in XDR displays are always HDR-capable; on
+              external displays turn on {'\u201c'}High Dynamic Range{'\u201d'} in System Settings {'\u2192'} Displays.
+            </OsHint>
+            <OsHint os="mac" m={m}>
+              MacBook Pro XDR: pick the 1500 nits preset, then set SDR white to match your current brightness.
+            </OsHint>
+            <p class="hint">Tested on Windows and macOS.</p>
+          </details>
         </div>
-        <p class="hint" id="peakNote">
-          {m.peakNote}
-        </p>
-        <Slider id="paperWhite" label="SDR white (set equal to OS)" disabled={m.peakAuto} m={m} on={on} />
-        <p class="hint" id="paperWhiteHint">
-          {m.paperWhiteHint}
-        </p>
-        {m.platform === 'windows' && (
-          <p class="hint" id="paperWhiteWin">
-            {m.paperWhiteWin}
+      </div>
+      <div class="card">
+        <SwitchRow id="batteryHdr" label="SDR to HDR on battery" m={m} on={on} />
+        {offOnBattery(m, 'hdr', 'batteryHdr') && (
+          <p class="hint note" data-testid="hdrBatteryNote">
+            Off while on battery. Turn on SDR to HDR on battery to keep it on.
           </p>
         )}
-        <Slider id="peakNits" label="Peak brightness" disabled={m.peakAuto} m={m} on={on} />
-        <Slider id="hdrStrength" label="HDR strength" m={m} on={on} />
-        <Slider id="adaptive" label="Adaptive HDR (ease white pages)" m={m} on={on} />
-        <p class="hint">
-          Eases the highlight boost when much of the picture is a flat, bright white or cream area, such as a white
-          page, slide, paper or plain bright wall, so it does not blaze at full peak. Textured bright scenes (snow, sky,
-          a white car) and strongly coloured areas are left alone. 0 turns it off and skips the scene analysis.
-        </p>
-        <details class="help" id="advancedPanel">
-          <summary>Advanced</summary>
-          <Slider id="saturation" label="Saturation" m={m} on={on} />
-          <Slider id="blackFloor" label="Black floor" m={m} on={on} />
-          <Slider id="shadowGamma" label="Shadow gamma" m={m} on={on} />
-        </details>
-        <details class="help">
-          <summary>HDR help</summary>
-          <p class="hint">
-            Washed out? Under Advanced, raise Black floor or Saturation. Dark and crushed? Lower Black floor.
-          </p>
-          <p class="hint">
-            Set SDR white equal to your OS{'’'}s SDR white level. It does not change brightness {'—'} use the OS
-            brightness control for that. It only sets the highlight headroom (Peak {'÷'} SDR white); a higher value
-            means less highlight expansion.
-          </p>
-          <OsHint os="windows" m={m}>
-            Windows: SDR white = 80 + {'“'}SDR content brightness{'”'} slider {'×'} 4 nits (0 = 80, 31 {'≈'} 203, 100 =
-            480). Turn HDR on in Settings {'→'} System {'→'} Display {'→'} Use HDR.
-          </OsHint>
-          <OsHint os="mac" m={m}>
-            macOS: SDR white follows your display brightness, and the HDR headroom above it shrinks as brightness goes
-            up, so lower brightness leaves more room for highlights. Built-in XDR displays are always HDR-capable; on
-            external displays turn on {'“'}High Dynamic Range{'”'} in System Settings {'→'} Displays.
-          </OsHint>
-          <OsHint os="mac" m={m}>
-            MacBook Pro XDR: pick the 1500 nits preset, then set SDR white to match your current brightness.
-          </OsHint>
-          <p class="hint">Tested on Windows and macOS.</p>
-        </details>
       </div>
     </section>
   );
@@ -484,123 +613,77 @@ function VsrSection({ m, on }: { m: VsrModel; on: Pick<PopupActions, 'check' | '
   const vsr = sectionState(m, 'vsr', 'batteryVsr');
   return (
     <section data-testid="vsrSection" class={vsr.class} inert={vsr.disabled}>
-      <h2>Super Resolution</h2>
-      <UnsupportedNote id="vsrUnsupported" why={vsr.unsupported} />
-      <div class="row switch">
-        <Checkbox id="vsr" label="Enable Upscale" m={m} on={on} />
-      </div>
-      <div class="row switch">
-        <Checkbox id="batteryVsr" label="Upscale on battery" m={m} on={on} />
-      </div>
-      <p class="hint switch" data-testid="vsrBatteryNote">
-        {offOnBattery(m, 'vsr', 'batteryVsr')
-          ? 'Off while on battery. Tick Upscale on battery to keep it on.'
-          : 'On battery the upscaler is plain EASU (Low), never a network.'}
-      </p>
-      <div class="dim" inert={vsr.off}>
-        <div class="row">
-          <label class="name" for="preset">
-            Upscaler (plugged in)
-          </label>
-          <select id="preset" value={m.preset} onChange={(e) => on.preset(val(e))}>
-            {PRESET_OPTIONS.map(([v, label]) => (
-              <option value={v} key={v}>
-                {label}
-              </option>
-            ))}
-          </select>
+      <div class="card">
+        <SwitchRow id="vsr" label="Super Resolution" heading m={m} on={on} />
+        <UnsupportedNote id="vsrUnsupported" why={vsr.unsupported} />
+        <div class="dim" inert={vsr.off}>
+          <div class="field">
+            <label for="preset">Upscaler (plugged in)</label>
+            <select id="preset" value={m.preset} onChange={(e) => on.preset(val(e))}>
+              {PRESET_OPTIONS.map(([v, label]) => (
+                <option value={v} key={v}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </div>
+          <p class="hint" id="presetNote">
+            {m.presetNote}
+          </p>
+          <details>
+            <summary>How Auto & AI upscalers work</summary>
+            <p class="hint" id="presetDetail">
+              {m.presetDetail}
+            </p>
+            <p class="hint">
+              AI adds detail with a small neural network on the brightness channel and only kicks in when the picture is
+              scaled up by more than 1.3{'\u00d7'}. Colour still comes from EASU, except with Lite, which filters colour
+              itself. The Status tab shows what Auto picked and why.
+            </p>
+          </details>
+          <Slider id="sharpness" label="Sharpness" m={m} on={on} />
         </div>
-        <p class="hint" id="presetNote">
-          {m.presetNote}
+      </div>
+      <div class="card">
+        <SwitchRow id="batteryVsr" label="Upscale on battery" m={m} on={on} />
+        <p class="hint note" data-testid="vsrBatteryNote">
+          {offOnBattery(m, 'vsr', 'batteryVsr')
+            ? 'Off while on battery. Turn on Upscale on battery to keep it on.'
+            : 'On battery the upscaler is plain EASU (Low), never a network.'}
         </p>
-        <p class="hint">
-          AI adds detail with a small neural network on the brightness channel and only kicks in when the picture is
-          scaled up by more than 1.3{'×'}. Colour still comes from EASU, except with Lite, which filters colour itself.
-          The Status section below shows what Auto picked and why.
-        </p>
-        <Slider id="sharpness" label="Sharpness" m={m} on={on} />
       </div>
     </section>
   );
 }
 
 function StatusSection({ m }: { m: Pick<PopupModel, 'power' | 'status'> }) {
+  const lines = m.status.filter((b) => !Array.isArray(b));
+  const groups = m.status.filter((b) => Array.isArray(b));
   return (
-    <section>
-      <h2>Status</h2>
+    <>
       <div id="status">
-        <StatusLines blocks={m.status} />
+        {lines.length > 0 && (
+          <section class="card">
+            <h2>Pipeline</h2>
+            <StatusLines blocks={lines} />
+          </section>
+        )}
+        <StatusLines blocks={groups} />
       </div>
-      <div data-testid="powerStatus">
-        <StatusLines blocks={m.power} />
-      </div>
-    </section>
+      <section class="card">
+        <h2>Power</h2>
+        <div data-testid="powerStatus">
+          <StatusLines blocks={m.power} />
+        </div>
+      </section>
+    </>
   );
 }
 
-function SettingsTab({ m, on }: { m: PopupModel; on: PopupActions }) {
+function Panel({ tab, current, children }: { tab: Tab; current: Tab; children: ComponentChildren }) {
   return (
-    <div
-      class="tabpanel"
-      id="tabSettings"
-      role="tabpanel"
-      aria-labelledby="tabBtnSettings"
-      hidden={m.tab !== 'Settings'}
-    >
-      <GeneralSection m={m} on={on} />
-      <ProfilesSection m={m} on={on} />
-      <HdrSection m={m} on={on} />
-      <VsrSection m={m} on={on} />
-      <StatusSection m={m} />
-
-      <button id="reset" type="button" onClick={() => on.reset()}>
-        Reset to defaults
-      </button>
-      <div class="hint" id="saveMsg" role="status" aria-live="polite">
-        {m.saveMsg}
-      </div>
-    </div>
-  );
-}
-
-function AboutTab({ m }: { m: PopupModel }) {
-  return (
-    <div class="tabpanel" id="tabAbout" role="tabpanel" aria-labelledby="tabBtnAbout" hidden={m.tab !== 'About'}>
-      <section>
-        <h2>About</h2>
-        <p class="tight">
-          {m.title}{' '}
-          <span class="val" data-testid="aboutVersion">
-            {m.version && `v${m.version}`}
-          </span>
-        </p>
-        <p class="tight">
-          A{' '}
-          <a data-testid="aboutPublisher" href={SOURCE} target="_blank" rel="noopener noreferrer">
-            Universal Software
-          </a>{' '}
-          project by {AUTHOR}
-        </p>
-        <p class="hint flush">
-          SDR-to-HDR inverse tone mapping and super resolution (EASU, MicroSR and small neural networks) for any HTML5
-          video, run on your GPU with WebGPU. Nothing leaves your computer.
-        </p>
-      </section>
-      <section>
-        <h2>Links and licences</h2>
-        <p class="tight">
-          <a href={SOURCE} target="_blank" rel="noopener noreferrer">
-            Source code and issues
-          </a>
-          {' · '}
-          <a href={PRIVACY} target="_blank" rel="noopener noreferrer">
-            Privacy
-          </a>
-        </p>
-        <p class="hint flush">
-          Mozilla Public License 2.0. Includes AMD FidelityFX FSR 1 (MIT); see THIRD_PARTY_NOTICES in the source.
-        </p>
-      </section>
+    <div class="tabpanel" id={`tab${tab}`} role="tabpanel" aria-labelledby={`tabBtn${tab}`} hidden={current !== tab}>
+      {children}
     </div>
   );
 }
@@ -621,13 +704,14 @@ function tabKey(e: KeyboardEvent, tabs: Tab[], current: Tab, on: PopupActions): 
   document.getElementById(`tabBtn${tabs[to]}`)?.focus();
 }
 
+const TABS: Tab[] = ['HDR', 'VSR', 'Setup', 'Status'];
+
 export function PopupView({ m, on }: { m: PopupModel; on: PopupActions }) {
-  const tabs: Tab[] = ['Settings', 'About'];
   return (
     <>
-      <h1>{m.title}</h1>
+      <Header m={m} on={on} />
       <div class="tabs" role="tablist">
-        {tabs.map((t) => (
+        {TABS.map((t) => (
           <button
             type="button"
             role="tab"
@@ -637,14 +721,40 @@ export function PopupView({ m, on }: { m: PopupModel; on: PopupActions }) {
             tabIndex={m.tab === t ? 0 : -1}
             key={t}
             onClick={() => on.tab(t)}
-            onKeyDown={(e) => tabKey(e, tabs, m.tab, on)}
+            onKeyDown={(e) => tabKey(e, TABS, m.tab, on)}
           >
             {t}
           </button>
         ))}
       </div>
-      <SettingsTab m={m} on={on} />
-      <AboutTab m={m} />
+      <main>
+        <div id="saveMsg" role="status" aria-live="polite">
+          {m.saveMsg || null}
+        </div>
+        <Panel tab="HDR" current={m.tab}>
+          <HdrSection m={m} on={on} />
+        </Panel>
+        <Panel tab="VSR" current={m.tab}>
+          <VsrSection m={m} on={on} />
+        </Panel>
+        <Panel tab="Setup" current={m.tab}>
+          <PowerCard m={m} on={on} />
+          <ProfilesCard m={m} on={on} />
+          <div class="reset">
+            <TwoStep
+              trigger={{ id: 'reset', children: 'Reset to defaults' }}
+              question="Reset settings to defaults?"
+              confirmLabel="Confirm reset"
+              confirmId="resetConfirm"
+              onConfirm={() => on.reset()}
+            />
+          </div>
+          <About m={m} />
+        </Panel>
+        <Panel tab="Status" current={m.tab}>
+          <StatusSection m={m} />
+        </Panel>
+      </main>
     </>
   );
 }

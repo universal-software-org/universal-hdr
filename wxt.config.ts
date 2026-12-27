@@ -50,10 +50,10 @@ export default defineConfig({
         : { minimum_chrome_version: '120', optional_permissions: ['system.display', 'nativeMessaging'] }),
       permissions: ['storage', 'scripting'],
       host_permissions: ['<all_urls>'],
-      icons: { 16: 'icons/icon-16.png', 48: 'icons/icon-48.png', 128: 'icons/icon-128.png' },
+      icons: { 16: 'icons/icon-16.png', 32: 'icons/icon-32.png', 48: 'icons/icon-48.png', 128: 'icons/icon-128.png' },
       action: {
         default_title: name,
-        default_icon: { 16: 'icons/icon-16.png', 48: 'icons/icon-48.png' },
+        default_icon: { 16: 'icons/icon-16.png', 32: 'icons/icon-32.png', 48: 'icons/icon-48.png' },
       },
       ...(sideload ? { key: fs.readFileSync('static/sideload-key.pub', 'utf8').trim() } : {}),
     };

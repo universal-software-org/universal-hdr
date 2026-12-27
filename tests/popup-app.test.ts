@@ -6,6 +6,13 @@ import { App, unlessSame } from '../src/popup/app';
 import { PAPER_WHITE_RANGE, PEAK_RANGE } from '../src/shared/presets';
 import { SETTINGS_KEY } from '../src/shared/settings';
 
+/** What the GPU probe answers (happy-dom has no WebGPU); null: the real probe. */
+const probe = vi.hoisted(() => ({ answer: null as { hdr: string | null; vsr: string | null } | null }));
+vi.mock('../src/popup/support', async (original) => {
+  const real = await original<typeof import('../src/popup/support')>();
+  return { ...real, probeSupport: () => (probe.answer ? Promise.resolve(probe.answer) : real.probeSupport()) };
+});
+
 let stored: Record<string, unknown>;
 let saved: Record<string, unknown>[];
 let executeScript: ReturnType<typeof vi.fn>;
@@ -28,6 +35,7 @@ const flush = async (ms = 20) => {
 
 beforeEach(() => {
   vi.useFakeTimers();
+  probe.answer = null;
   stored = { [SETTINGS_KEY]: { hdr: false } };
   saved = [];
   displayRes = null;
@@ -210,6 +218,8 @@ describe('popup app & markup contracts', () => {
     expect(lastSaved()).toMatchObject({ disabledSites: ['example.com'] });
     $<HTMLButtonElement>(root, 'reset').click();
     await flush(50);
+    $<HTMLButtonElement>(root, 'resetConfirm').click();
+    await flush(50);
     expect(lastSaved()).toMatchObject({
       disabledSites: ['example.com'],
       profiles: { '7': { values: { preset: 'auto' } } },
@@ -218,5 +228,119 @@ describe('popup app & markup contracts', () => {
     const prev = [{ key: 'GPU', value: 'x' }];
     expect(unlessSame([{ key: 'GPU', value: 'x' }])(prev)).toBe(prev);
     expect(unlessSame([{ key: 'GPU', value: 'y' }])(prev)).not.toBe(prev);
+  });
+});
+
+const button = (root: ParentNode, text: string): HTMLButtonElement =>
+  Array.from(root.querySelectorAll('button')).find(
+    (b) => b.textContent === text || b.getAttribute('aria-label') === text,
+  )!;
+const click = async (el: HTMLElement) => {
+  el.click();
+  await flush(20);
+};
+
+describe('popup layout & interactions', () => {
+  it('moves between the four tabs with the arrow, Home and End keys, keeping every panel mounted', async () => {
+    const root = await mount();
+    const tabs = () => Array.from(root.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
+    const panels = () => Array.from(root.querySelectorAll<HTMLElement>('[role="tabpanel"]'));
+    const shown = () =>
+      panels()
+        .filter((p) => !p.hidden)
+        .map((p) => p.id);
+    expect(tabs().map((t) => t.textContent)).toEqual(['HDR', 'VSR', 'Setup', 'Status']);
+    expect(panels()).toHaveLength(4);
+    expect(shown()).toEqual(['tabHDR']);
+    const press = async (key: string) => {
+      tabs()
+        .find((t) => t.getAttribute('aria-selected') === 'true')!
+        .dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
+      await flush(20);
+    };
+    for (const [key, panel] of [
+      ['ArrowRight', 'tabVSR'],
+      ['End', 'tabStatus'],
+      ['ArrowRight', 'tabHDR'],
+      ['ArrowLeft', 'tabStatus'],
+      ['Home', 'tabHDR'],
+    ] as const) {
+      await press(key);
+      expect(shown()).toEqual([panel]);
+      expect(document.activeElement?.id).toBe(`tabBtn${panel.slice(3)}`);
+    }
+  });
+
+  it('resets only after a second, confirming click, without window.confirm', async () => {
+    const root = await mount();
+    await click($(root, 'reset'));
+    expect(saved).toEqual([]);
+    expect(root.textContent).toContain('Reset settings to defaults?');
+    expect(document.activeElement?.textContent).toBe('Cancel');
+    await click(button(root, 'Cancel'));
+    expect(saved).toEqual([]);
+    expect(document.activeElement?.id).toBe('reset');
+    await click($(root, 'reset'));
+    await click($(root, 'resetConfirm'));
+    expect(lastSaved()).toMatchObject({ hdr: true });
+    expect($(root, 'reset')).not.toBeNull();
+  });
+
+  it('deletes a saved profile only after confirming it inline', async () => {
+    stored = { [SETTINGS_KEY]: { profiles: { '3': { name: 'Dell', enabled: true, values: {} } } } };
+    const root = await mount();
+    const list = () => $(root, 'profileList');
+    const del = 'Delete profile Dell [3]';
+    await click(button(list(), del));
+    await click(button(list(), 'Cancel'));
+    expect(saved).toEqual([]);
+    await click(button(list(), del));
+    await click(button(list(), 'Confirm'));
+    expect(lastSaved()).toMatchObject({ profiles: {} });
+    expect(Object.keys(lastSaved()!.profiles as object)).toEqual([]);
+  });
+
+  it('shows the state in the pill and leaves out blank hints', async () => {
+    probe.answer = { hdr: null, vsr: null };
+    stored = { [SETTINGS_KEY]: {} };
+    companionRes = { type: 'uhdr-companion', status: 'connected', state: { ac: true, displays: [] }, detail: '' };
+    const root = await mount();
+    const pill = () => $(root, 'statePill').textContent;
+    expect(root.querySelector('#companionDetail')).toBeNull();
+    expect($(root, 'peakNote').childNodes).toHaveLength(0);
+    expect(pill()).toBe('Active');
+    for (const [id, value, text] of [
+      ['vsr', false, 'HDR only'],
+      ['hdr', false, 'Nothing on'],
+      ['vsr', true, 'VSR only'],
+      ['siteOff', true, 'Paused here'],
+      ['enabled', false, 'Off'],
+    ] as const) {
+      choose(root, id, value);
+      await flush(20);
+      expect(pill()).toBe(text);
+    }
+    probe.answer = { hdr: 'no WebGPU', vsr: 'no WebGPU' };
+    expect($(await mount(), 'statePill').textContent).toBe('Unsupported');
+  });
+
+  it('marks Android on the root element, for 44px targets whatever pointer it reports', async () => {
+    for (const [agent, android] of [
+      ['Mozilla/5.0 (X11; Linux x86_64) Gecko/141.0 Firefox/141.0', false],
+      ['Mozilla/5.0 (Android 14; Mobile; rv:141.0) Gecko/141.0 Firefox/141.0', true],
+    ] as const) {
+      vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(agent);
+      const app = document.createElement('div');
+      app.id = 'app';
+      document.body.append(app);
+      mounted.push(app);
+      vi.resetModules();
+      await import('../src/entrypoints/popup/main');
+      expect(document.documentElement.classList.contains('android')).toBe(android);
+      render(null, app);
+      app.remove();
+    }
+    document.documentElement.classList.remove('android');
+    vi.restoreAllMocks();
   });
 });

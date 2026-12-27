@@ -33,7 +33,15 @@ import type { BrowserSupport } from './support';
 import { PopupView } from './view';
 import type { PopupActions, PopupModel, Tab } from './view';
 
-const PRESET_NOTES: Record<string, string> = {
+const PRESET_SUMMARIES: Record<string, string> = {
+  auto: 'Picks the best quality per watt for each video.',
+  low: 'Plain FSR 1 upscaling, no AI. Cheapest.',
+  lite: 'Tiny AI network. Cheapest AI at small upscales.',
+  medium: 'Small AI network. Best for text and screen content.',
+  high: 'Larger AI network, for a desktop GPU.',
+  max: 'Heaviest network. May stutter on weaker GPUs.',
+};
+const PRESET_DETAILS: Record<string, string> = {
   auto: 'Chooses for each video, by how much picture quality each extra watt buys. Plugged in on a discrete GPU it picks between Low, Lite, Medium and High (never Max). On battery, with unknown power or on an integrated GPU it goes no higher than Lite, and uses plain EASU for big or fast videos. Plain EASU too when the picture is scaled up by 1.3x or less.',
   low: 'Plain EASU upscaling (AMD FSR 1), no AI: the cheapest, and all you need for clean, sharp footage or when the picture is scaled up by 1.3x or less.',
   lite: "A tiny one-pass network (about 600 weights) that replaces EASU and filters colour too. The cheapest AI option at small upscales (about 9% of Max's work at 1.4x), but its cost grows with the square of the scale: from 2x up it costs more than Medium. Adds about 0.7 dB over Low at 1.4x, less at larger scales.",
@@ -43,12 +51,11 @@ const PRESET_NOTES: Record<string, string> = {
   max: 'The largest network (about 12,000 weights, seven passes): 2.8 times the work of High for roughly 0.15 dB more at 1.4x. Auto never picks it, and it may stutter on weaker GPUs.',
 };
 const POWER_NOTES: Record<string, string> = {
-  auto: 'Detected for you: from the companion app if it is connected, otherwise from the browser. On battery the battery options in the HDR and Super Resolution sections apply.',
+  auto: 'From the companion app if connected, else the browser. On battery, the battery switches apply.',
   // the same in builds without the companion app (see companionOffered)
-  autoNoApp:
-    'Detected for you by the browser. On battery the battery options in the HDR and Super Resolution sections apply.',
-  plugged: 'Always treated as plugged in: the battery options are not used.',
-  battery: 'Always treated as on battery: the battery options apply.',
+  autoNoApp: 'Detected by the browser. On battery, the battery switches apply.',
+  plugged: 'Always treated as plugged in: the battery switches are not used.',
+  battery: 'Always treated as on battery: the battery switches apply.',
 };
 const BATTERY_CHECKS = ['batteryVsr', 'batteryHdr'] as const;
 const COMPANION_TEXT: Record<CompanionStatus, string> = {
@@ -165,7 +172,7 @@ export function App() {
 
 function Popup({ loaded }: { loaded: Loaded }) {
   const [settings, setSettings] = useState(loaded.settings);
-  const [tab, setTab] = useState<Tab>('Settings');
+  const [tab, setTab] = useState<Tab>('HDR');
   const [hasDisplayAccess, setHasDisplayAccess] = useState(loaded.hasDisplayAccess);
   const [display, setDisplay] = useState<DisplayRef | null>(null);
   const [companion, setCompanion] = useState<Companion>({
@@ -323,7 +330,7 @@ function Popup({ loaded }: { loaded: Loaded }) {
         (s) => {
           if (!unmounted) setSupport(unlessSame(s));
         },
-        () => undefined, // unknown: keep assuming it works, the Status section reports what fails
+        () => undefined, // unknown: keep assuming it works, the Status tab reports what fails
       );
       // The companion's numbers decide what Auto shows, so have them before the first draw (a stalled background must not hold the popup up).
       if (loaded.companionAccess)
@@ -381,17 +388,17 @@ function Popup({ loaded }: { loaded: Loaded }) {
     if (settings.powerSource !== 'auto') return POWER_NOTES[settings.powerSource] ?? '';
     if (hasBatteryApi() || companion.state) return POWER_NOTES[app ? 'auto' : 'autoNoApp']!;
     return app
-      ? 'This browser has no battery information and the companion app is not connected, so the power state is treated as on battery and the battery options apply. Pick Plugged in, or connect the companion app.'
-      : 'This browser has no battery information, so the power state is treated as on battery and the battery options apply. Pick Plugged in if this computer is not on battery.';
+      ? 'No battery information (and no companion app), so this counts as on battery. Pick Plugged in, or connect the app.'
+      : 'No battery information, so this counts as on battery. Pick Plugged in if this computer is not on battery.';
   };
 
   /** The note under the peak preset: where Auto's numbers come from, or why it uses the sliders. */
   const peakNote = (): string => {
     if (!getValue('peakAuto')) return '';
     if (!autoValues())
-      return 'Auto: no data from the companion app for this monitor (not connected, or the monitor is not in HDR mode), so the values below are used.';
+      return 'Auto: no companion app data for this monitor (not connected, or not in HDR mode), so the sliders are used.';
     if (!companion.state) return "Auto: using the companion app's last report until it connects.";
-    return 'Auto: peak brightness and SDR white come from the companion app for this monitor (its fixed panel peak and the Windows SDR white level).';
+    return 'Auto: panel peak and Windows SDR white from the companion app.';
   };
 
   if (!ready) return null;
@@ -446,7 +453,8 @@ function Popup({ loaded }: { loaded: Loaded }) {
     paperWhiteHint: paperWhiteHint(effective('paperWhite'), effective('peakNits'), getValue('shadowGamma')),
     paperWhiteWin: windowsSdrHint(effective('paperWhite')),
     preset,
-    presetNote: PRESET_NOTES[preset] ?? '',
+    presetNote: PRESET_SUMMARIES[preset] ?? '',
+    presetDetail: PRESET_DETAILS[preset] ?? '',
     onBattery: onBattery(power.state),
     support,
     status,

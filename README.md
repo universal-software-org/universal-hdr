@@ -30,9 +30,9 @@ Chrome and Firefox MV3 extension: WebGPU SDR-to-HDR inverse tone mapping and FSR
 2. **Install the extension** from the [Chrome Web Store](https://chromewebstore.google.com/detail/universal-hdr-+-vsr/epnnbgjjelbmioigmbheeciacbgihoho) or [Firefox Add-ons](https://addons.mozilla.org/en-US/firefox/addon/universal-hdr-vsr/). To build it yourself instead, see [Develop](#develop).
 3. **Pin it.** Click the puzzle-piece icon in Chrome's toolbar and pin Universal HDR + VSR so its popup is one click away.
 4. **Play any video** (YouTube, a streaming site, a local file in a tab). The picture is processed automatically; no reload needed.
-5. **Open the popup and check Status.** It shows whether HDR and the upscaler are active and why, if not. Chrome must be using the GPU (WebGPU) and the window must be on an HDR display.
+5. **Open the popup and check the Status tab.** It shows whether HDR and the upscaler are active and why, if not. Chrome must be using the GPU (WebGPU) and the window must be on an HDR display.
    The toolbar badge says the same at a glance: green = HDR output, amber = SDR display, grey = off or the source is already HDR, red = failed; its text is the running upscaler (`LOW`, `LITE`, `MED`, `HIGH`, `MAX`, `OFF`), `HDR` when the source is already HDR, or `ERR` when a video could not be processed.
-6. **Match your display.** Pick the Display peak preset closest to your monitor, then set SDR white equal to your OS's SDR white level (Windows: 80 + the "SDR content brightness" slider x 4 nits; the popup's HDR help explains macOS). Raise or lower HDR strength to taste.
+6. **Match your display.** Pick the Display peak preset closest to your monitor, then set SDR white equal to your OS's SDR white level (Windows: 80 + the "SDR content brightness" slider x 4 nits; the popup's HDR & OS setup help explains macOS). Raise or lower HDR strength to taste.
 7. **Washed out or too dark?** Under Advanced, adjust Black floor, Saturation or Shadow gamma. Use "Disable on this site" for pages where you don't want it, and "Reset to defaults" to start over.
 
 ## Comparison

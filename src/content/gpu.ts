@@ -56,27 +56,29 @@ export interface GpuState {
   toneLutPipeline: GPUComputePipeline;
 }
 
-let gpuPromise: Promise<GpuState> | null = null;
-let gpuState: GpuState | null = null;
-let generation = 0; // bumped by releaseGPU: a device still being set up then is not kept
-/** Devices whose `lost` has resolved: one lost while the pipelines were still being built must not become the singleton. */
-const lostDevices = new WeakSet<GPUDevice>();
-let gpuErrorMsg: string | null = null;
-let adapterInfoCache: GpuInfo | null = null;
-let hasF16Cache = false;
+const gpu = {
+  promise: null as Promise<GpuState> | null,
+  state: null as GpuState | null,
+  generation: 0, // bumped by releaseGPU: a device still being set up then is not kept
+  /** Devices whose `lost` has resolved: one lost while the pipelines were still being built must not become the singleton. */
+  lostDevices: new WeakSet<GPUDevice>(),
+  error: null as string | null,
+  adapterInfo: null as GpuInfo | null,
+  hasF16: false,
+};
 
 export const gpuStatus = {
   get error(): string | null {
-    return gpuErrorMsg;
+    return gpu.error;
   },
   set error(v: string | null) {
-    gpuErrorMsg = v;
+    gpu.error = v;
   },
   get adapterInfo(): GpuInfo | null {
-    return adapterInfoCache;
+    return gpu.adapterInfo;
   },
   get hasF16(): boolean {
-    return hasF16Cache;
+    return gpu.hasF16;
   },
 };
 
@@ -98,7 +100,7 @@ async function createGPU(): Promise<GpuState> {
   } catch {
     /* ignore */
   }
-  adapterInfoCache = info
+  gpu.adapterInfo = info
     ? {
         vendor: info.vendor || '',
         architecture: info.architecture || '',
@@ -130,7 +132,7 @@ async function createGPU(): Promise<GpuState> {
       (info?.subgroupMaxSize ?? 32) >= 32,
     hasFormatsTier1: extras.includes('texture-formats-tier1'),
   };
-  hasF16Cache = caps.hasF16;
+  gpu.hasF16 = caps.hasF16;
   try {
     return await buildGPU(adapter, device, wantTiming, caps);
   } catch (err) {
@@ -148,10 +150,10 @@ async function buildGPU(
 ): Promise<GpuState> {
   // Watched from the start: building the pipelines can succeed on a device that is already lost.
   void device.lost.then((lostInfo) => {
-    lostDevices.add(device);
-    if (gpuState?.device !== device) return; // still being set up: getGPU sees lostDevices and fails instead
-    gpuState = null;
-    gpuPromise = null;
+    gpu.lostDevices.add(device);
+    if (gpu.state?.device !== device) return; // still being set up: getGPU sees lostDevices and fails instead
+    gpu.state = null;
+    gpu.promise = null;
     console.warn('[Universal HDR] GPU device lost:', lostInfo && lostInfo.message);
     for (const ov of Array.from(overlays)) ov.onDeviceLost();
   });
@@ -324,29 +326,29 @@ async function buildGPU(
 }
 
 export function getGPU(): Promise<GpuState> {
-  if (gpuState) return Promise.resolve(gpuState);
-  gpuPromise ??= (async () => {
-    const gen = generation;
+  if (gpu.state) return Promise.resolve(gpu.state);
+  gpu.promise ??= (async () => {
+    const gen = gpu.generation;
     try {
       const g = await createGPU();
-      if (gen !== generation) {
+      if (gen !== gpu.generation) {
         g.device.destroy();
         throw new Error('GPU released during setup');
       }
-      if (lostDevices.has(g.device)) throw new Error('GPU device lost during setup');
-      gpuState = g;
-      gpuErrorMsg = null;
+      if (gpu.lostDevices.has(g.device)) throw new Error('GPU device lost during setup');
+      gpu.state = g;
+      gpu.error = null;
       return g;
     } catch (err) {
       // A setup that was released meanwhile leaves alone what a newer one has put there.
-      if (gen === generation) {
-        gpuPromise = null; // the next call tries again
-        gpuErrorMsg = errMessage(err);
+      if (gen === gpu.generation) {
+        gpu.promise = null; // the next call tries again
+        gpu.error = errMessage(err);
       }
       throw err;
     }
   })();
-  return gpuPromise;
+  return gpu.promise;
 }
 
 /**
@@ -354,15 +356,15 @@ export function getGPU(): Promise<GpuState> {
  * a discrete GPU can power down. The next getGPU makes a new one. Callers make sure no overlay uses it any more.
  */
 export function releaseGPU(): void {
-  generation += 1;
-  const g = gpuState;
-  gpuState = null;
-  gpuPromise = null;
+  gpu.generation += 1;
+  const g = gpu.state;
+  gpu.state = null;
+  gpu.promise = null;
   g?.device.destroy(); // its `lost` then resolves for a device that is no longer the singleton: no overlay hears of it
 }
 
 /** Whether a device is held (or being set up). */
-export const holdsGPU = (): boolean => gpuPromise !== null || gpuState !== null;
+export const holdsGPU = (): boolean => gpu.promise !== null || gpu.state !== null;
 
 /** What names a lazy build in `builds` and `buildFailures`: the AI pipelines per model, the MicroSR one per hidden width. */
 export const aiBuildKey = (model: AiModel): string => `ai:${model.id}`;
